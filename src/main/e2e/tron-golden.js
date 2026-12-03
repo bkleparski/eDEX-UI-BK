@@ -38,11 +38,16 @@ const TRON_PROPERTIES = Object.freeze([
   'border-color',
   'border-width',
   'border-style',
+  'border-radius',
   'box-shadow',
   'text-shadow',
   'font-family',
+  'font-size',
   'font-weight',
   'letter-spacing',
+  'text-transform',
+  'content',
+  'display',
   'opacity',
   // Sparkline'y telemetrii to SVG - ich kolor siedzi w stroke, nie w color.
   'stroke'
@@ -104,8 +109,13 @@ const TRON_SELECTORS = Object.freeze([
   '.shortcut-legend kbd',
   '#systemGroupToggle',
   '#scanlinesToggle',
-  // Nakładki
+  // Nakładki i warstwy ekranowe (pominięte: .terminal-splitter, .tty-pane-chip,
+  // .tty-tab:not(.is-active) — na czystym starcie z 1 kartą i 1 panelem brak ich w DOM)
+  '.vignette',
+  '.scanlines',
   '#settingsDialog .settings-panel',
+  '#sshDialog',
+  '#onscreenKeyboard .kb-key',
   '#ttyContextMenu',
   '#terminalSearchBar'
 ]);
@@ -173,7 +183,15 @@ function collectScript(selectors, properties, tokenNames, includeInlineTokens) {
     }
     const tokens = {};
     for (const name of [...names].sort()) tokens[name] = rootStyle.getPropertyValue(name).trim();
-    return { viewport: { width: window.innerWidth, height: window.innerHeight }, styles, tokens };
+    const terminalOptions = window.tabsApi?.activeSession?.()?.terminal?.options;
+    const xterm = terminalOptions ? {
+      theme: terminalOptions.theme ? { ...terminalOptions.theme } : null,
+      fontFamily: terminalOptions.fontFamily,
+      fontSize: terminalOptions.fontSize,
+      lineHeight: terminalOptions.lineHeight,
+      letterSpacing: terminalOptions.letterSpacing
+    } : null;
+    return { viewport: { width: window.innerWidth, height: window.innerHeight }, styles, tokens, xterm };
   })()`;
 }
 
@@ -217,6 +235,30 @@ function diffTokens(expected, actual) {
   return differences;
 }
 
+// Snapshot opcji xterm.js aktywnej sesji (theme + typografia canvas).
+function diffXtermOptions(expected, actual) {
+  const differences = [];
+  if (!expected && !actual) return differences;
+  if (!expected || !actual) {
+    differences.push(`xterm: ${!expected ? 'brak w golden' : 'brak w próbce'}`);
+    return differences;
+  }
+  for (const key of ['fontFamily', 'fontSize', 'lineHeight', 'letterSpacing']) {
+    if (expected[key] !== actual[key]) {
+      differences.push(`xterm.${key}\n    golden: ${JSON.stringify(expected[key])}\n    teraz:  ${JSON.stringify(actual[key])}`);
+    }
+  }
+  const wantTheme = expected.theme || {};
+  const gotTheme = actual.theme || {};
+  const themeKeys = new Set([...Object.keys(wantTheme), ...Object.keys(gotTheme)]);
+  for (const key of [...themeKeys].sort()) {
+    if (wantTheme[key] !== gotTheme[key]) {
+      differences.push(`xterm.theme.${key}\n    golden: ${JSON.stringify(wantTheme[key])}\n    teraz:  ${JSON.stringify(gotTheme[key])}`);
+    }
+  }
+  return differences;
+}
+
 function goldenPath() {
   return path.join(app.getAppPath(), GOLDEN_RELATIVE_PATH);
 }
@@ -230,7 +272,11 @@ async function takeStableSnapshot(webContents, { tokenNames, includeInlineTokens
   const first = await webContents.executeJavaScript(script);
   await delay(1_000);
   const second = await webContents.executeJavaScript(script);
-  const drift = [...diffComputedStyles(first.styles, second.styles), ...diffTokens(first.tokens, second.tokens)];
+  const drift = [
+    ...diffComputedStyles(first.styles, second.styles),
+    ...diffTokens(first.tokens, second.tokens),
+    ...diffXtermOptions(first.xterm, second.xterm)
+  ];
   if (drift.length > 0) {
     throw new Error(`Snapshot niestabilny - dwie próbki co 1 s różnią się:\n  ${drift.join('\n  ')}`);
   }
@@ -260,17 +306,19 @@ async function runTronGolden(window, mode) {
   if (updating) {
     const missing = Object.entries(snapshot.styles).filter(([, value]) => value === null).map(([selector]) => selector);
     if (missing.length > 0) throw new Error(`Selektory bez elementu w DOM: ${missing.join(', ')}`);
+    if (!snapshot.xterm) throw new Error('Brak opcji xterm aktywnej sesji');
     const payload = {
       version: GOLDEN_VERSION,
       description: 'Golden getComputedStyle motywu Tron/GRID. Odświeżanie: docs/tron-golden.md.',
       viewport: snapshot.viewport,
       properties: [...TRON_PROPERTIES],
       styles: snapshot.styles,
-      tokens: snapshot.tokens
+      tokens: snapshot.tokens,
+      xterm: snapshot.xterm
     };
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, `${JSON.stringify(payload, null, 2)}\n`);
-    console.log(`Tron golden zapisany: ${file} (${TRON_SELECTORS.length} selektorów x ${TRON_PROPERTIES.length} właściwości, ${Object.keys(snapshot.tokens).length} tokenów)`);
+    console.log(`Tron golden zapisany: ${file} (${TRON_SELECTORS.length} selektorów x ${TRON_PROPERTIES.length} właściwości, ${Object.keys(snapshot.tokens).length} tokenów, xterm OK)`);
     return;
   }
 
@@ -282,11 +330,15 @@ async function runTronGolden(window, mode) {
   if (golden.viewport?.width !== snapshot.viewport.width || golden.viewport?.height !== snapshot.viewport.height) {
     differences.push(`viewport ${snapshot.viewport.width}x${snapshot.viewport.height}, golden ${golden.viewport?.width}x${golden.viewport?.height} (EDEX_VISUAL_WIDTH/HEIGHT?)`);
   }
-  differences.push(...diffComputedStyles(golden.styles, snapshot.styles), ...diffTokens(golden.tokens, snapshot.tokens));
+  differences.push(
+    ...diffComputedStyles(golden.styles, snapshot.styles),
+    ...diffTokens(golden.tokens, snapshot.tokens),
+    ...diffXtermOptions(golden.xterm, snapshot.xterm)
+  );
   if (differences.length > 0) {
     throw new Error(`Tron golden: ${differences.length} różnic(e)\n  ${differences.join('\n  ')}`);
   }
-  console.log(`Tron golden: PASS (${TRON_SELECTORS.length} selektorów x ${TRON_PROPERTIES.length} właściwości, ${Object.keys(golden.tokens).length} tokenów - zgodne 1:1)`);
+  console.log(`Tron golden: PASS (${TRON_SELECTORS.length} selektorów x ${TRON_PROPERTIES.length} właściwości, ${Object.keys(golden.tokens).length} tokenów, xterm OK - zgodne 1:1)`);
 }
 
 function runTronGoldenTest(window, { mode }) {
@@ -303,4 +355,4 @@ function runTronGoldenTest(window, { mode }) {
   });
 }
 
-module.exports = { TRON_PROPERTIES, TRON_SELECTORS, diffComputedStyles, diffTokens, runTronGoldenTest };
+module.exports = { TRON_PROPERTIES, TRON_SELECTORS, diffComputedStyles, diffTokens, diffXtermOptions, runTronGoldenTest };
