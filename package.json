@@ -52,6 +52,7 @@
     "test:assistant-ui": "EDEX_ASSISTANT_VISUAL_TEST=1 electron .",
     "test:files": "EDEX_FILES_TEST=1 electron .",
     "test:panes": "EDEX_PANES_TEST=1 electron .",
+    "test:shortcuts": "EDEX_SHORTCUTS_TEST=1 electron .",
     "test:storage": "EDEX_STORAGE_TEST=1 electron ."
   },
   "dependencies": {

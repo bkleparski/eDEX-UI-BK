@@ -39,8 +39,9 @@ const isAssistantVisualTest = process.env.EDEX_ASSISTANT_VISUAL_TEST === '1';
 const forceOfflineTest = process.env.EDEX_FORCE_OFFLINE_TEST === '1';
 const isFilesTest = process.env.EDEX_FILES_TEST === '1';
 const isPanesTest = process.env.EDEX_PANES_TEST === '1';
+const isShortcutsTest = process.env.EDEX_SHORTCUTS_TEST === '1';
 const isStorageTest = ['1', 'verify'].includes(process.env.EDEX_STORAGE_TEST);
-const isAutomatedTest = isSmokeTest || isVisualTest || isAssistantVisualTest || isFilesTest || isPanesTest || isStorageTest;
+const isAutomatedTest = isSmokeTest || isVisualTest || isAssistantVisualTest || isFilesTest || isPanesTest || isShortcutsTest || isStorageTest;
 const visualTestWidth = Math.max(960, Number.parseInt(process.env.EDEX_VISUAL_WIDTH, 10) || 1440);
 const visualTestHeight = Math.max(640, Number.parseInt(process.env.EDEX_VISUAL_HEIGHT, 10) || 900);
 const minimumVisualTerminalWidthWithFilesPanel = visualTestWidth < 1200 ? 260 : 350;
@@ -791,7 +792,7 @@ function createWindow() {
   window.loadFile(
     path.join(__dirname, 'renderer', 'index.html'),
     isAutomatedTest
-      ? { query: { test: isSmokeTest ? 'smoke' : isAssistantVisualTest ? 'assistant' : isFilesTest ? 'files' : isPanesTest ? 'panes' : 'visual' } }
+      ? { query: { test: isSmokeTest ? 'smoke' : isAssistantVisualTest ? 'assistant' : isFilesTest ? 'files' : isPanesTest ? 'panes' : isShortcutsTest ? 'shortcuts' : 'visual' } }
       : undefined
   );
 
@@ -820,6 +821,10 @@ function createWindow() {
 
   if (isPanesTest) {
     require('./main/e2e/panes-test').runPanesTest(window);
+  }
+
+  if (isShortcutsTest) {
+    require('./main/e2e/shortcuts-test').runShortcutsTest(window);
   }
 }
 

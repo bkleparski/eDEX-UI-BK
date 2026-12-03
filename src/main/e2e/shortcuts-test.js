@@ -1,0 +1,157 @@
+'use strict';
+
+// E2E skrótów klawiszowych (EDEX_SHORTCUTS_TEST=1). Panes/visual pokrywają
+// ⌘D ⇧⌘D ⇧⌘↵ ⌥⌘strzałki ⇧⌘W ⌘T ⌘1 ⌘2 ⇧⌘L ⇧⌘S ⇧⌘.; ten test dokłada resztę:
+// ⌘K ⇧⌘K ⌘F (terminal) ⌘3 ⇧⌘H oraz skróty panelu FILES (⌘F ⇧⌘N ⌘A ⌘C ⌘↑)
+// i wspólne klawisze ⌘F (pierwszeństwo FILES, gdy fokus jest w panelu).
+// Zdarzenia idą na `document` jak w pozostałych testach e2e - bez ruchu myszą.
+
+const { app } = require('electron');
+
+function runShortcutsTest(window) {
+  window.webContents.once('did-finish-load', () => {
+    setTimeout(async () => {
+      try {
+        const report = await window.webContents.executeJavaScript(`new Promise((resolve, reject) => {
+          const started = Date.now();
+          const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+          const press = (code, modifiers = {}) => document.dispatchEvent(new KeyboardEvent('keydown', {
+            code, metaKey: true, bubbles: true, cancelable: true, ...modifiers
+          }));
+          const pressKey = (target, key) => target.dispatchEvent(new KeyboardEvent('keydown', {
+            key, code: key, bubbles: true, cancelable: true
+          }));
+          const waitUntil = async (condition, label, timeoutMs = 15_000) => {
+            const deadline = Date.now() + timeoutMs;
+            while (!condition()) {
+              if (Date.now() > deadline) throw new Error('timeout: ' + label);
+              await wait(100);
+            }
+          };
+          const evidence = {};
+          let clears = 0;
+          const originalClear = Terminal.prototype.clear;
+          Terminal.prototype.clear = function patchedClear(...args) {
+            clears += 1;
+            return originalClear.apply(this, args);
+          };
+          const visible = (id) => !document.getElementById(id).hidden;
+          const rows = () => [...document.querySelectorAll('#fileList .file-row')];
+
+          const step = async () => {
+            await waitUntil(() => document.body.classList.contains('boot-complete')
+              && document.getElementById('shellStatus').dataset.state === 'online', 'LINK ONLINE');
+
+            // --- ⌘K czyści scrollback aktywnego panelu; ⇧⌘K to klawiatura ekranowa
+            document.body.focus();
+            press('KeyK');
+            evidence.cmdKClearsScrollback = clears === 1;
+            const foreign = document.createElement('input');
+            document.body.append(foreign);
+            foreign.focus();
+            press('KeyK');
+            evidence.cmdKIgnoredInForeignInput = clears === 1;
+            foreign.remove();
+            const keyboardWasOn = document.body.classList.contains('keyboard-on');
+            press('KeyK', { shiftKey: true });
+            evidence.shiftCmdKTogglesKeyboard = document.body.classList.contains('keyboard-on') !== keyboardWasOn
+              && clears === 1;
+            press('KeyK', { shiftKey: true });
+            evidence.shiftCmdKRestores = document.body.classList.contains('keyboard-on') === keyboardWasOn;
+            await wait(300);
+
+            // --- ⌘F poza panelem FILES otwiera wyszukiwanie w terminalu
+            press('KeyF');
+            evidence.cmdFOpensTerminalSearch = visible('terminalSearchBar');
+            pressKey(document.getElementById('terminalSearchInput'), 'Escape');
+            evidence.escClosesTerminalSearch = !visible('terminalSearchBar');
+            const foreignF = document.createElement('input');
+            document.body.append(foreignF);
+            foreignF.focus();
+            press('KeyF');
+            evidence.cmdFIgnoredInForeignInput = !visible('terminalSearchBar');
+            foreignF.remove();
+
+            // --- ⌘3 panel AI, ⇧⌘H launcher SSH (przełączniki, dwa naciśnięcia = stan wyjściowy)
+            const assistantWas = visible('assistantPanel');
+            press('Digit3');
+            await wait(150);
+            evidence.cmd3TogglesAssistant = visible('assistantPanel') !== assistantWas;
+            press('Digit3');
+            await wait(150);
+            evidence.cmd3Restores = visible('assistantPanel') === assistantWas;
+            press('KeyH', { shiftKey: true });
+            evidence.shiftCmdHOpensSsh = visible('sshDialog');
+            press('KeyH', { shiftKey: true });
+            evidence.shiftCmdHClosesSsh = !visible('sshDialog');
+
+            // --- panel FILES: otwarcie i skróty z fokusem w panelu
+            if (!visible('filesPanel')) press('Digit2');
+            await waitUntil(() => visible('filesPanel') && rows().length > 0, 'wiersze FILES');
+            document.getElementById('fileList').focus();
+            evidence.fileListFocused = document.activeElement === document.getElementById('fileList');
+
+            press('KeyF');
+            evidence.cmdFInFilesOpensFilter = visible('fileFilterBar') && !visible('terminalSearchBar');
+            pressKey(document.getElementById('fileFilterInput'), 'Escape');
+            evidence.escClosesFilter = !visible('fileFilterBar');
+            document.getElementById('fileList').focus();
+
+            press('KeyN', { shiftKey: true });
+            evidence.shiftCmdNOpensNewFolder = visible('fileRenamePopover');
+            pressKey(document.getElementById('fileRenameInput'), 'Escape');
+            evidence.escClosesNewFolder = !visible('fileRenamePopover');
+            await wait(200);
+            document.getElementById('fileList').focus();
+
+            press('KeyA');
+            const selectedCount = document.querySelectorAll('#fileList .file-row.is-selected').length;
+            evidence.cmdASelectsAll = selectedCount > 0 && selectedCount === selectableEntries().length;
+            press('KeyC');
+            evidence.cmdCFillsFileClipboard = document.getElementById('fileStatusClipboard').textContent.trim() !== '';
+
+            // ⌘A/⌘C nie działają, gdy fokus jest poza panelem FILES (zostają terminalowi)
+            document.querySelectorAll('#fileList .file-row.is-selected').forEach((row) => row.classList.remove('is-selected'));
+            document.body.focus();
+            const beforeOutside = document.getElementById('fileStatusSelection').textContent;
+            press('KeyA');
+            evidence.cmdAIgnoredOutsideFiles = document.getElementById('fileStatusSelection').textContent === beforeOutside;
+            document.getElementById('fileList').focus();
+
+            const modeBefore = document.body.dataset.fileBrowserMode;
+            press('ArrowUp');
+            await waitUntil(() => document.body.dataset.fileBrowserMode === 'browsing', 'przejście do katalogu nadrzędnego');
+            evidence.cmdUpBrowsesParent = modeBefore === 'live' && document.body.dataset.fileBrowserMode === 'browsing';
+
+            // ⇧⌘. przełącza ukryte pliki (panel FILES otwarty)
+            const dotsBefore = document.body.dataset.dotfilesVisible;
+            press('Period', { shiftKey: true });
+            evidence.shiftCmdDotTogglesDotfiles = document.body.dataset.dotfilesVisible !== dotsBefore;
+            press('Period', { shiftKey: true });
+            evidence.shiftCmdDotRestores = document.body.dataset.dotfilesVisible === dotsBefore;
+
+            // ⇧⌘P zostaje wolne (przyszła paleta komend)
+            const reserved = new KeyboardEvent('keydown', { code: 'KeyP', metaKey: true, shiftKey: true, bubbles: true, cancelable: true });
+            document.dispatchEvent(reserved);
+            evidence.shiftCmdPUnclaimed = reserved.defaultPrevented === false;
+
+            if (Date.now() - started > 55_000) throw new Error('shortcuts test timed out');
+            resolve(evidence);
+          };
+          step().catch(reject);
+        })`);
+        console.log(`Shortcuts diagnostics: ${JSON.stringify(report)}`);
+        const failures = Object.entries(report).filter(([, value]) => value !== true).map(([key]) => key);
+        if (failures.length) throw new Error(`failed checks: ${failures.join(', ')}`);
+        console.log('Shortcuts test passed: terminal, FILES and global shortcuts behave as specified.');
+        process.exitCode = 0;
+      } catch (error) {
+        console.error(`Shortcuts test failed: ${error.message}`);
+        process.exitCode = 1;
+      }
+      app.quit();
+    }, 3_500);
+  });
+}
+
+module.exports = { runShortcutsTest };
