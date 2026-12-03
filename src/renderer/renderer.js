@@ -981,6 +981,11 @@ async function initializeTerminal() {
 
   window.terminalApi.onMetadata(updateTerminalMetadata);
 
+  window.tabsApi.onDisposeSession((session) => {
+    paneResizeObserver.unobserve(session.container);
+    if (getPasteWarningSessionId() === session.id) hidePasteWarning({ refocusTerminal: false });
+  });
+
   // Wynik smoke testu: pierwsze wyjście PTY przed ukończeniem testu = porażka.
   window.terminalApi.onExit(({ sessionId }) => window.tabsApi.handleExit(sessionId, {
     stopAfterRemoval: () => {

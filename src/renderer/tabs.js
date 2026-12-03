@@ -34,13 +34,47 @@ function allocateFreeSessionNumber(occupiedSessions, startFrom = 1, maxNumber = 
   return { number: null, nextStart: start };
 }
 
-if (typeof window !== 'undefined') (() => {
+function createTabsStore(deps = {}) {
   const MAX_SESSIONS = 8;
-  // Rejestry żywe: konsumenci tylko czytają (get/values/has/size/keys);
-  // zapis idzie wyłącznie przez addSession, createTab i handleExit.
+  // Rejestry udostępnione jako żywe instancje Map dla istniejących konsumentów
+  // w rendererze; konwencja: konsumenci tylko czytają, mutacje idą przez API.
   const sessionMap = new Map();
   const tabMap = new Map();
-  const testMode = new URLSearchParams(window.location.search).get('test');
+  const disposeListeners = new Set();
+  if (typeof deps.onDisposeSession === 'function') disposeListeners.add(deps.onDisposeSession);
+
+  const testMode = 'testMode' in deps
+    ? deps.testMode
+    : new URLSearchParams(window.location.search).get('test');
+  const getDoc = () => deps.doc || document;
+  const getStorage = () => ('storage' in deps ? deps.storage : window.localStorage);
+  const getTerminalApi = () => deps.terminalApi || window.terminalApi;
+  const serializeWorkspace = (payload) => (deps.serializeWorkspaceSession || serializeWorkspaceSession)(payload);
+  const parseWorkspace = (raw) => (deps.parseWorkspaceSession || parseWorkspaceSession)(raw);
+  const workspaceVersion = 'workspaceSessionVersion' in deps ? deps.workspaceSessionVersion : WORKSPACE_SESSION_VERSION;
+  const workspaceStorageKey = 'workspaceSessionStorageKey' in deps ? deps.workspaceSessionStorageKey : WORKSPACE_SESSION_STORAGE_KEY;
+
+  const ui = {
+    getTtyContextSessionId: () => (deps.getTtyContextSessionId || getTtyContextSessionId)(),
+    hideTTYContextMenu: () => (deps.hideTTYContextMenu || hideTTYContextMenu)(),
+    getTtyRenameSessionId: () => (deps.getTtyRenameSessionId || getTtyRenameSessionId)(),
+    hideTTYRename: () => (deps.hideTTYRename || hideTTYRename)(),
+    getTerminalSearchSessionId: () => (deps.getTerminalSearchSessionId || getTerminalSearchSessionId)(),
+    closeTerminalSearch: (opts) => (deps.closeTerminalSearch || closeTerminalSearch)(opts),
+    getZoomedSessionId: () => (deps.getZoomedSessionId || getZoomedSessionId)(),
+    exitPaneZoom: () => (deps.exitPaneZoom || exitPaneZoom)(),
+    removePaneContainer: (container) => (deps.removePaneContainer || removePaneContainer)(container),
+    renderTabLabel: (tabId) => (deps.renderTabLabel || renderTabLabel)(tabId),
+    showTTYContextMenu: (sessionId, x, y) => (deps.showTTYContextMenu || showTTYContextMenu)(sessionId, x, y),
+    getFileBrowserMode: () => (deps.getFileBrowserMode || getFileBrowserMode)(),
+    resumeLiveFileBrowser: (opts) => (deps.resumeLiveFileBrowser || resumeLiveFileBrowser)(opts),
+    refreshFileBrowser: () => (deps.refreshFileBrowser || refreshFileBrowser)(),
+    renderFileBrowser: (data) => (deps.renderFileBrowser || renderFileBrowser)(data),
+    focusTerminal: () => (deps.focusTerminal || focusTerminal)(),
+    fitActiveTerminal: () => (deps.fitActiveTerminal || fitActiveTerminal)(),
+    createTerminalSession: (opts) => (deps.createTerminalSession || createTerminalSession)(opts)
+  };
+
   let activeSessionId = null;
   let activeTabId = null;
   let nextSessionNumber = 1;
@@ -73,14 +107,14 @@ if (typeof window !== 'undefined') (() => {
         }))
       });
     }
-    const serialized = serializeWorkspaceSession({
-      version: WORKSPACE_SESSION_VERSION,
+    const serialized = serializeWorkspace({
+      version: workspaceVersion,
       activeTabIndex,
       tabs
     });
     if (!serialized) return;
     try {
-      window.localStorage.setItem(WORKSPACE_SESSION_STORAGE_KEY, serialized);
+      getStorage().setItem(workspaceStorageKey, serialized);
     } catch {
       // Ignore storage quota / disabled storage errors.
     }
@@ -106,8 +140,10 @@ if (typeof window !== 'undefined') (() => {
 
   function updateShellStatus() {
     const session = sessionMap.get(activeSessionId);
-    const status = document.getElementById('shellStatus');
-    const label = document.getElementById('shellStatusText');
+    const doc = getDoc();
+    const status = doc.getElementById('shellStatus');
+    const label = doc.getElementById('shellStatusText');
+    if (!status || !label) return;
     if (!session) {
       status.dataset.state = 'offline';
       label.textContent = 'LINK OFFLINE';
@@ -123,36 +159,37 @@ if (typeof window !== 'undefined') (() => {
   function switchTerminalSession(sessionId) {
     const nextSession = sessionMap.get(sessionId);
     if (!nextSession) return;
+    const doc = getDoc();
     const sessionChanged = sessionId !== activeSessionId;
-    const resumedFromBrowsing = sessionChanged && getFileBrowserMode() === 'browsing';
-    const currentSearchSessionId = getTerminalSearchSessionId();
+    const resumedFromBrowsing = sessionChanged && ui.getFileBrowserMode() === 'browsing';
+    const currentSearchSessionId = ui.getTerminalSearchSessionId();
     if (sessionChanged && currentSearchSessionId && currentSearchSessionId !== sessionId) {
-      closeTerminalSearch({ refocusTerminal: false });
+      ui.closeTerminalSearch({ refocusTerminal: false });
     }
-    if (sessionChanged && getZoomedSessionId()) exitPaneZoom();
+    if (sessionChanged && ui.getZoomedSessionId()) ui.exitPaneZoom();
     nextSession.completedCommandBadge = false;
     activeSessionId = sessionId;
     activeTabId = nextSession.tabId;
     const activeTab = tabMap.get(activeTabId);
     if (activeTab) activeTab.activePaneId = sessionId;
-    if (sessionChanged) resumeLiveFileBrowser({ refresh: false });
-    if (resumedFromBrowsing) document.body.dataset.fileBrowserTabResumeObserved = 'true';
+    if (sessionChanged) ui.resumeLiveFileBrowser({ refresh: false });
+    if (resumedFromBrowsing) doc.body.dataset.fileBrowserTabResumeObserved = 'true';
     for (const [tabId, tab] of tabMap) {
       const active = tabId === activeTabId;
       tab.view.hidden = !active;
       tab.button.classList.toggle('is-active', active);
       tab.button.setAttribute('aria-selected', String(active));
       tab.button.tabIndex = active ? 0 : -1;
-      renderTabLabel(tabId);
+      ui.renderTabLabel(tabId);
     }
     for (const session of sessionMap.values()) {
       session.container.classList.toggle('is-active-pane', session.id === sessionId);
     }
-    document.body.dataset.activePaneId = sessionId;
-    window.terminalApi.setActive(sessionId);
+    doc.body.dataset.activePaneId = sessionId;
+    getTerminalApi().setActive(sessionId);
     updateShellStatus();
-    refreshFileBrowser();
-    focusTerminal();
+    ui.refreshFileBrowser();
+    ui.focusTerminal();
     saveWorkspaceSessionNow();
   }
 
@@ -161,6 +198,7 @@ if (typeof window !== 'undefined') (() => {
   function handleTerminalExit(sessionId, { stopAfterRemoval } = {}) {
     const session = sessionMap.get(sessionId);
     if (!session) return;
+    const doc = getDoc();
     const tabId = session.tabId;
     const tabOrder = [...tabMap.keys()];
     const tabIndex = tabOrder.indexOf(tabId);
@@ -168,15 +206,17 @@ if (typeof window !== 'undefined') (() => {
     const paneIndex = paneOrder.indexOf(session);
     const wasActive = sessionId === activeSessionId;
 
-    if (getTtyContextSessionId() === sessionId) hideTTYContextMenu();
-    if (getTtyRenameSessionId() === sessionId) hideTTYRename();
-    if (getTerminalSearchSessionId() === sessionId) closeTerminalSearch({ refocusTerminal: false });
-    if (getZoomedSessionId() === sessionId) exitPaneZoom();
+    if (ui.getTtyContextSessionId() === sessionId) ui.hideTTYContextMenu();
+    if (ui.getTtyRenameSessionId() === sessionId) ui.hideTTYRename();
+    if (ui.getTerminalSearchSessionId() === sessionId) ui.closeTerminalSearch({ refocusTerminal: false });
+    if (ui.getZoomedSessionId() === sessionId) ui.exitPaneZoom();
+
+    for (const listener of disposeListeners) listener(session);
 
     sessionMap.delete(sessionId);
     session.terminal.dispose();
-    removePaneContainer(session.container);
-    document.body.dataset.terminalExitCount = String((Number(document.body.dataset.terminalExitCount) || 0) + 1);
+    ui.removePaneContainer(session.container);
+    doc.body.dataset.terminalExitCount = String((Number(doc.body.dataset.terminalExitCount) || 0) + 1);
 
     if (stopAfterRemoval?.() === true) return;
     if (shuttingDown) return;
@@ -189,10 +229,10 @@ if (typeof window !== 'undefined') (() => {
       if (tab && !sessionMap.has(tab.activePaneId)) tab.activePaneId = fallback.id;
       if (wasActive) switchTerminalSession(fallback.id);
       else {
-        renderTabLabel(tabId);
-        refreshFileBrowser();
+        ui.renderTabLabel(tabId);
+        ui.refreshFileBrowser();
       }
-      fitActiveTerminal();
+      ui.fitActiveTerminal();
       saveWorkspaceSessionNow();
       return;
     }
@@ -201,7 +241,7 @@ if (typeof window !== 'undefined') (() => {
     const remainingTabs = [...tabMap.keys()];
     if (remainingTabs.length > 0) {
       if (wasActive) switchTerminalTab(remainingTabs[Math.min(tabIndex, remainingTabs.length - 1)]);
-      else refreshFileBrowser();
+      else ui.refreshFileBrowser();
       saveWorkspaceSessionNow();
       return;
     }
@@ -209,27 +249,28 @@ if (typeof window !== 'undefined') (() => {
     activeSessionId = null;
     activeTabId = null;
     updateShellStatus();
-    renderFileBrowser(null);
-    document.body.dataset.terminalRespawnCount = String((Number(document.body.dataset.terminalRespawnCount) || 0) + 1);
-    createTerminalSession().catch((error) => console.error('Terminal respawn failed:', error));
+    ui.renderFileBrowser(null);
+    doc.body.dataset.terminalRespawnCount = String((Number(doc.body.dataset.terminalRespawnCount) || 0) + 1);
+    Promise.resolve(ui.createTerminalSession()).catch((error) => console.error('Terminal respawn failed:', error));
   }
 
   function createTerminalTab() {
+    const doc = getDoc();
     const tabNumber = nextTabNumber;
     nextTabNumber += 1;
     const tabId = `tab-${String(tabNumber).padStart(2, '0')}`;
 
-    const button = document.createElement('button');
+    const button = doc.createElement('button');
     button.className = 'tty-tab hud-label';
     button.type = 'button';
     button.id = `${tabId}-tab`;
     button.dataset.tabId = tabId;
     button.setAttribute('role', 'tab');
     button.setAttribute('aria-controls', `${tabId}-view`);
-    const index = document.createElement('span');
+    const index = doc.createElement('span');
     index.className = 'tty-index';
     index.textContent = String(tabNumber).padStart(2, '0');
-    const context = document.createElement('span');
+    const context = doc.createElement('span');
     context.className = 'tty-context';
     context.textContent = '~';
     button.append(index, context);
@@ -238,25 +279,25 @@ if (typeof window !== 'undefined') (() => {
       event.preventDefault();
       event.stopPropagation();
       const tab = tabMap.get(tabId);
-      if (tab?.activePaneId) showTTYContextMenu(tab.activePaneId, event.clientX, event.clientY);
+      if (tab?.activePaneId) ui.showTTYContextMenu(tab.activePaneId, event.clientX, event.clientY);
     });
 
     // Once a tab is split, every pane gets its own chip in the bar so it can be
     // focused, renamed and closed on its own.
-    const group = document.createElement('div');
+    const group = doc.createElement('div');
     group.className = 'tty-tab-group';
     group.dataset.tabId = tabId;
     group.append(button);
-    document.getElementById('ttyTabs').append(group);
+    doc.getElementById('ttyTabs').append(group);
 
-    const view = document.createElement('div');
+    const view = doc.createElement('div');
     view.className = 'terminal-tab-view';
     view.id = `${tabId}-view`;
     view.dataset.tabId = tabId;
     view.setAttribute('role', 'tabpanel');
     view.setAttribute('aria-labelledby', `${tabId}-tab`);
     view.hidden = true;
-    document.getElementById('terminalSessions').append(view);
+    doc.getElementById('terminalSessions').append(view);
 
     const tab = { id: tabId, number: tabNumber, button, group, view, activePaneId: null };
     tabMap.set(tabId, tab);
@@ -287,7 +328,7 @@ if (typeof window !== 'undefined') (() => {
     if (testMode) return false;
     let saved = null;
     try {
-      saved = parseWorkspaceSession(window.localStorage.getItem(WORKSPACE_SESSION_STORAGE_KEY));
+      saved = parseWorkspace(getStorage().getItem(workspaceStorageKey));
     } catch {
       // Ignore unavailable storage and start with a single fresh pane.
     }
@@ -300,7 +341,7 @@ if (typeof window !== 'undefined') (() => {
       let activeInThisTab = null;
       for (let paneIdx = 0; paneIdx < savedTab.panes.length; paneIdx += 1) {
         const pane = savedTab.panes[paneIdx];
-        const created = await createTerminalSession({
+        const created = await ui.createTerminalSession({
           splitFrom: firstSessionInTab ? firstSessionInTab.id : null,
           direction: pane.direction === 'column' ? 'column' : 'row',
           initialCwd: pane.cwd,
@@ -323,7 +364,7 @@ if (typeof window !== 'undefined') (() => {
     return true;
   }
 
-  window.tabsApi = Object.freeze({
+  return Object.freeze({
     MAX_SESSIONS,
     sessions: sessionMap,
     tabs: tabMap,
@@ -345,6 +386,11 @@ if (typeof window !== 'undefined') (() => {
     addSession(session) {
       sessionMap.set(session.id, session);
     },
+    onDisposeSession(listener) {
+      if (typeof listener !== 'function') return () => {};
+      disposeListeners.add(listener);
+      return () => disposeListeners.delete(listener);
+    },
     switchSession: switchTerminalSession,
     switchTab: switchTerminalTab,
     handleExit: handleTerminalExit,
@@ -358,8 +404,12 @@ if (typeof window !== 'undefined') (() => {
       shuttingDown = true;
     }
   });
-})();
+}
+
+if (typeof window !== 'undefined') {
+  window.tabsApi = createTabsStore();
+}
 
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { allocateFreeSessionNumber };
+  module.exports = { createTabsStore, allocateFreeSessionNumber };
 }

@@ -3,7 +3,7 @@
 /* exported
   PASTE_PREVIEW_LINES, beginSplitterDrag, beginTTYRename, closeActivePane, closeTTYSession,
   closeTerminalSearch, commitTTYRename, confirmPasteWarning, createPaneChip, createSplitter,
-  enterPaneZoom, exitPaneZoom, focusPaneInDirection, getTerminalSearchSessionId,
+  enterPaneZoom, exitPaneZoom, focusPaneInDirection, getPasteWarningSessionId, getTerminalSearchSessionId,
   getTtyContextSessionId, getTtyRenameSessionId, getZoomedSessionId,
   handleTerminalPasteCapture, hidePasteWarning, hideTTYContextMenu, hideTTYRename,
   initializePasteWarning, initializeTTYContextMenu, initializeTerminalSearch,
@@ -220,6 +220,10 @@ const PASTE_PREVIEW_LINES = 5;
 let pasteWarningSessionId = null;
 let pasteWarningText = '';
 
+function getPasteWarningSessionId() {
+  return pasteWarningSessionId;
+}
+
 function showPasteWarning(session, text) {
   pasteWarningSessionId = session.id;
   pasteWarningText = text;
@@ -237,14 +241,14 @@ function showPasteWarning(session, text) {
   document.getElementById('pasteWarningCancel').focus();
 }
 
-function hidePasteWarning() {
+function hidePasteWarning(options = {}) {
   const popover = document.getElementById('pasteWarningPopover');
   if (popover.hidden) return;
   popover.hidden = true;
   popover.setAttribute('aria-hidden', 'true');
   pasteWarningSessionId = null;
   pasteWarningText = '';
-  focusTerminal();
+  if (options?.refocusTerminal !== false) focusTerminal();
 }
 
 function confirmPasteWarning() {
