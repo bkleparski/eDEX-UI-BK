@@ -426,14 +426,21 @@ function registerTerminalIpc() {
     // than leaving an empty string sitting there as the clipboard's contents.
     if (smokeClipboardBackup) clipboard.writeText(smokeClipboardBackup);
     else clipboard.clear();
+    const details = result?.details && typeof result.details === 'object'
+      ? {
+        stage: typeof result.details.stage === 'string' ? result.details.stage : null,
+        reason: typeof result.details.reason === 'string' ? result.details.reason : null,
+        smokeOutputTail: typeof result.details.smokeOutputTail === 'string' ? result.details.smokeOutputTail.slice(-400) : ''
+      }
+      : null;
     process.exitCode = result?.ok === true && clipboardOk ? 0 : 1;
     if (result?.ok === true && clipboardOk) {
       console.log('PTY smoke test passed: xterm renderer received output from /bin/zsh through node-pty.');
       console.log('OSC 52 smoke test passed: a clipboard escape from the pty reached the system clipboard.');
     } else if (result?.ok === true) {
-      console.error('OSC 52 smoke test failed: the clipboard escape never reached the system clipboard.');
+      console.error('OSC 52 smoke test failed: the clipboard escape never reached the system clipboard.', details ? JSON.stringify(details) : '');
     } else {
-      console.error('PTY smoke test failed.');
+      console.error('PTY smoke test failed.', details ? JSON.stringify(details) : '');
     }
     app.quit();
   });

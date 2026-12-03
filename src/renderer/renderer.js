@@ -740,18 +740,24 @@ async function handleOsc52Clipboard(data) {
 // IPC hop — is exercised for real; main then checks whether the bytes landed
 // on the actual system clipboard (see terminal:smoke-result).
 const SMOKE_CLIPBOARD_BASE64 = 'RURFWF9PU0M1Ml9PSw=='; // "EDEX_OSC52_OK"
+// Zrównany z budżetem smoke-test.js (15 s, 1 s zapasu na IPC z diagnostyką).
+const SMOKE_CLIPBOARD_TIMEOUT_MS = 14_000;
+
+function smokeDiagnostics(stage, reason) {
+  return { stage, reason, smokeOutputTail: smokeOutput.slice(-400) };
+}
 
 function runSmokeClipboardCheck(sessionId) {
   const before = clipboardWriteCount;
   window.terminalApi.write(sessionId, `printf '\\033]52;c;${SMOKE_CLIPBOARD_BASE64}\\a'\r`);
-  const deadline = Date.now() + 5_000;
+  const deadline = Date.now() + SMOKE_CLIPBOARD_TIMEOUT_MS;
   const poll = () => {
     if (clipboardWriteCount > before) {
-      window.terminalApi.reportSmokeResult(true);
+      window.terminalApi.reportSmokeResult(true, smokeDiagnostics('osc52', 'ok'));
       return;
     }
     if (Date.now() > deadline) {
-      window.terminalApi.reportSmokeResult(false);
+      window.terminalApi.reportSmokeResult(false, smokeDiagnostics('osc52', 'clipboard_timeout'));
       return;
     }
     setTimeout(poll, 100);
@@ -942,7 +948,10 @@ async function createTerminalSession({
     }
     window.tabsApi.saveNow();
     if (isSmokeTest && sessionNumber === 1) {
-      window.terminalApi.write(sessionId, `command -v ai >/dev/null && command -v search >/dev/null && printf '${smokeMarker}\\n'\r`);
+      // Rozbijamy literał markera, żeby lokalne echo TTY nie dawało fałszywego trafienia przed wykonaniem polecenia.
+      const markerPrefix = smokeMarker.slice(0, 11);
+      const markerSuffix = smokeMarker.slice(11);
+      window.terminalApi.write(sessionId, `command -v ai >/dev/null && command -v search >/dev/null && printf '%s%s\\n' '${markerPrefix}' '${markerSuffix}'\r`);
     } else if (isVisualTest) {
       window.terminalApi.write(sessionId, "clear; printf 'PTY LINK VERIFIED / ZSH READY\\n'\r");
     }
@@ -951,7 +960,9 @@ async function createTerminalSession({
     session.failed = true;
     terminal.write(`\r\n[ZSH START FAILED: ${error.message}]\r\n`);
     window.tabsApi.updateShellStatus();
-    if (isSmokeTest && !smokeCompleted) window.terminalApi.reportSmokeResult(false);
+    if (isSmokeTest && !smokeCompleted) {
+      window.terminalApi.reportSmokeResult(false, smokeDiagnostics('pty_start', error?.message || 'start_failed'));
+    }
   }
   return session;
 }
@@ -991,7 +1002,7 @@ async function initializeTerminal() {
     stopAfterRemoval: () => {
       if (!isSmokeTest || smokeCompleted) return false;
       smokeCompleted = true;
-      window.terminalApi.reportSmokeResult(false);
+      window.terminalApi.reportSmokeResult(false, smokeDiagnostics('pty_exit', 'exited_before_marker'));
       return true;
     }
   }));
@@ -1062,6 +1073,6 @@ initializeTerminal().catch((error) => {
   console.error('Terminal initialization failed:', error);
   if (isSmokeTest && !smokeCompleted) {
     smokeCompleted = true;
-    window.terminalApi.reportSmokeResult(false);
+    window.terminalApi.reportSmokeResult(false, smokeDiagnostics('init', error?.message || 'init_failed'));
   }
 });

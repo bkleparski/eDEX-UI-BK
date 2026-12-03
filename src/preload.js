@@ -26,7 +26,10 @@ contextBridge.exposeInMainWorld('terminalApi', Object.freeze({
   onData: (callback) => subscribe('terminal:data', callback),
   onMetadata: (callback) => subscribe('terminal:metadata', callback),
   onExit: (callback) => subscribe('terminal:exit', callback),
-  reportSmokeResult: (ok) => ipcRenderer.send('terminal:smoke-result', { ok: ok === true })
+  reportSmokeResult: (ok, details = null) => ipcRenderer.send('terminal:smoke-result', {
+    ok: ok === true,
+    details: details && typeof details === 'object' ? details : null
+  })
 }));
 
 // OSC 52 writes go through main rather than navigator.clipboard: the browser

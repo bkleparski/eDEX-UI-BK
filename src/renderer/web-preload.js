@@ -121,7 +121,10 @@
     onData: (callback) => subscribe('terminal:data', callback),
     onMetadata: (callback) => subscribe('terminal:metadata', callback),
     onExit: (callback) => subscribe('terminal:exit', callback),
-    reportSmokeResult: (ok) => send('terminalApi', 'reportSmokeResult', [ok === true])
+    reportSmokeResult: (ok, details = null) => send('terminalApi', 'reportSmokeResult', [
+      ok === true,
+      details && typeof details === 'object' ? details : null
+    ])
   }));
 
   // The one API that deliberately does NOT cross the socket. The server may
