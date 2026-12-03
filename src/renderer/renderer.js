@@ -668,7 +668,7 @@ function updateTerminalMetadata(updates) {
     session.autoTitle = metadata.idle ? metadata.cwd || metadata.command || context : metadata.command || context;
     session.runningSsh = metadata.processName === 'ssh';
     if (shouldPersistTerminalCwd(session, metadata)) {
-      session.lastCwd = metadata.cwd;
+      session.lastCwd = persistableTerminalCwd(metadata);
       window.tabsApi.scheduleSave();
     }
     renderTerminalTabLabel(session);

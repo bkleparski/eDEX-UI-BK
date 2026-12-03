@@ -234,6 +234,15 @@ async function collectTerminalMetadata(terminal, state, now, platform = process.
     } catch {
       // Preserve the last known directory if lsof is temporarily unavailable.
     }
+  } else if (processInfo.idle && state.cwdSource === 'osc7' && now - (state.processCwdCheckedAt || 0) >= 1_000) {
+    // OSC 7 steruje etykietą, ale pochodzi z niezaufanego outputu terminala.
+    // Katalog do zapisu sesji (restore) odpytujemy osobno z procesu PTY.
+    state.processCwdCheckedAt = now;
+    try {
+      state.processCwd = await terminalWorkingDirectory(terminal);
+    } catch {
+      // Zostaw ostatni znany katalog procesu.
+    }
   }
   const completedCommand = detectCompletedCommand(state, processInfo, now);
 
@@ -243,6 +252,8 @@ async function collectTerminalMetadata(terminal, state, now, platform = process.
     idle: processInfo.idle,
     cwd: state.cwd || null,
     cwdSource: state.cwd ? (state.cwdSource || 'pty') : null,
+    // Katalog wolno zapisać do sesji tylko z procesu PTY, nigdy z OSC 7.
+    persistableCwd: state.cwdSource === 'osc7' ? (state.processCwd || null) : (state.cwd || null),
     // Idle with a known cwd shows the compacted path; idle with no cwd
     // (win32 today — see terminalWorkingDirectory above) falls back to the
     // process name, same as the non-idle case, instead of a misleading '~'.

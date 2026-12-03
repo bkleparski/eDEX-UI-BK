@@ -273,3 +273,14 @@ test('defaultStartupCwd falls back to the home directory when no candidate is a 
     assert.equal(defaultStartupCwd(home), home);
   });
 });
+
+test('collectTerminalMetadata przy OSC 7 odpytuje osobno katalog procesu do persystencji', async () => {
+  const terminal = { pid: undefined, process: 'zsh' };
+  const state = { cwd: '/reported/by/osc7', cwdSource: 'osc7', cwdCheckedAt: 0, processCwd: '/from/pty', processCwdCheckedAt: 0, commandStartedAt: null, commandName: null };
+  const meta = await collectTerminalMetadata(terminal, state, 12345);
+  assert.equal(state.processCwdCheckedAt, 12345, 'katalog procesu odpytywany mimo OSC 7');
+  assert.equal(meta.cwd, '/reported/by/osc7', 'etykieta nadal z OSC 7');
+  assert.equal(meta.persistableCwd, '/from/pty', 'do zapisu tylko katalog procesu');
+  const plain = { cwd: '/pty', cwdSource: null, cwdCheckedAt: 99999999, commandStartedAt: null, commandName: null };
+  assert.equal((await collectTerminalMetadata(terminal, plain, 12345)).persistableCwd, '/pty');
+});

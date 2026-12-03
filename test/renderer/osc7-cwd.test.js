@@ -74,3 +74,12 @@ test('shouldPersistTerminalCwd akceptuje wyłącznie cwd z procesu PTY dla lokal
     false
   );
 });
+
+test('persistableTerminalCwd przy aktywnym OSC 7 bierze katalog procesu PTY, nie etykietę z OSC 7', () => {
+  const { persistableTerminalCwd } = require('../../src/renderer/osc7-cwd.js');
+  const session = { sshAlias: null, runningSsh: false, lastCwd: '/Users/bartek' };
+  const meta = { idle: true, cwd: '/tmp/untrusted', cwdSource: 'osc7', persistableCwd: '/Users/bartek/Projekty' };
+  assert.equal(persistableTerminalCwd(meta), '/Users/bartek/Projekty');
+  assert.equal(shouldPersistTerminalCwd(session, meta), true);
+  assert.equal(shouldPersistTerminalCwd(session, { ...meta, persistableCwd: null }), false);
+});

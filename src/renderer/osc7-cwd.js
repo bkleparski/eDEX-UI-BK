@@ -1,6 +1,6 @@
 'use strict';
 
-/* exported parseOsc7Cwd, shouldPersistTerminalCwd */
+/* exported parseOsc7Cwd, persistableTerminalCwd, shouldPersistTerminalCwd */
 
 // OSC 7 (ESC ]7;<uri> BEL) is a de-facto standard prompt hook that reports
 // the shell's current directory as a file:// URI — used here for Windows,
@@ -68,13 +68,23 @@ function parseOsc7Cwd(uri, platform = currentPlatform()) {
 // Persystujemy wyłącznie katalog potwierdzony przez proces PTY (lsof/procfs).
 // Sekwencje OSC 7 pochodzą z outputu terminala (np. cat pliku lub zdalny host),
 // więc mogą aktualizować etykietę UI, ale nigdy startowe cwd po przywróceniu sesji.
+// Main zwraca persistableCwd: przy aktywnym OSC 7 to osobno odpytany katalog
+// procesu PTY. Starsze metadane bez tego pola: cwd tylko gdy nie pochodzi z OSC 7.
+function persistableTerminalCwd(metadata) {
+  if (!metadata) return null;
+  const cwd = Object.prototype.hasOwnProperty.call(metadata, 'persistableCwd')
+    ? metadata.persistableCwd
+    : (metadata.cwdSource === 'osc7' ? null : metadata.cwd);
+  return typeof cwd === 'string' && cwd.length > 0 ? cwd : null;
+}
+
 function shouldPersistTerminalCwd(session, metadata) {
   if (!session || !metadata) return false;
   if (!metadata.idle || session.sshAlias || session.runningSsh) return false;
-  if (metadata.cwdSource === 'osc7') return false;
-  return typeof metadata.cwd === 'string' && metadata.cwd.length > 0 && metadata.cwd !== session.lastCwd;
+  const cwd = persistableTerminalCwd(metadata);
+  return cwd !== null && cwd !== session.lastCwd;
 }
 
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { parseOsc7Cwd, shouldPersistTerminalCwd };
+  module.exports = { parseOsc7Cwd, persistableTerminalCwd, shouldPersistTerminalCwd };
 }
