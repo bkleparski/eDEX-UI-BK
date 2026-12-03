@@ -8,8 +8,8 @@ const globals = require('globals');
 // telemetry-ui.js, terminal-panes.js, file-browser.js, panel-resizer.js,
 // renderer.js) declare top-level functions/consts that other renderer
 // scripts call as bare globals; the others (assistant-ui.js, filesystem-ui.js,
-// theme-ui.js, ssh-launcher.js, actions.js) wrap everything in an IIFE and
-// only ever *consume* those globals.
+// theme-ui.js, ssh-launcher.js, actions.js, tabs.js) wrap everything in an
+// IIFE and only ever *consume* those globals.
 //
 // This is the full cross-file surface. Each "owner" file below gets this
 // list MINUS its own names — for sourceType:'script', a file's top-level
@@ -32,8 +32,6 @@ const rendererSharedGlobals = {
   WORKSPACE_SESSION_STORAGE_KEY: 'readonly',
   WORKSPACE_SESSION_VERSION: 'readonly',
   accentById: 'readonly',
-  activeSessionId: 'readonly',
-  activeTabId: 'readonly',
   applyHudTokens: 'readonly',
   applyPlatformShortcutGlyphs: 'readonly',
   applySelectionClasses: 'readonly',
@@ -64,7 +62,6 @@ const rendererSharedGlobals = {
   createPanelResizer: 'readonly',
   createSplitter: 'readonly',
   createTerminalSession: 'readonly',
-  createTerminalTab: 'readonly',
   currentDirectoryPath: 'readonly',
   currentTheme: 'readonly',
   dropTestMarker: 'readonly',
@@ -115,7 +112,6 @@ const rendererSharedGlobals = {
   handleCommandCompleted: 'readonly',
   handleFileBrowserKeydown: 'readonly',
   handleRowSelection: 'readonly',
-  handleTerminalExit: 'readonly',
   handleTerminalPasteCapture: 'readonly',
   hasFileDrag: 'readonly',
   hideFileContextMenu: 'readonly',
@@ -161,9 +157,6 @@ const rendererSharedGlobals = {
   listeners: 'readonly',
   loadWebglAddon: 'readonly',
   matchesFileFilter: 'readonly',
-  maxTerminalSessions: 'readonly',
-  nextSessionNumber: 'readonly',
-  nextTabNumber: 'readonly',
   normalizeTheme: 'readonly',
   numeric: 'readonly',
   openFileEntry: 'readonly',
@@ -198,7 +191,6 @@ const rendererSharedGlobals = {
   registerFileBrowserActions: 'readonly',
   removeBootListeners: 'readonly',
   removePaneContainer: 'readonly',
-  removeTerminalTab: 'readonly',
   renderConnections: 'readonly',
   renderCoreLoads: 'readonly',
   renderCurrentFileBrowserResult: 'readonly',
@@ -208,7 +200,6 @@ const rendererSharedGlobals = {
   renderProcesses: 'readonly',
   renderTabLabel: 'readonly',
   renderTerminalTabLabel: 'readonly',
-  rendererShuttingDown: 'readonly',
   resetTTYName: 'readonly',
   resumeLiveFileBrowser: 'readonly',
   runFileContextAction: 'readonly',
@@ -216,9 +207,7 @@ const rendererSharedGlobals = {
   runTerminalSearch: 'readonly',
   sanitizeWorkspaceSession: 'readonly',
   saveTheme: 'readonly',
-  saveWorkspaceSessionNow: 'readonly',
   scheduleImagePreview: 'readonly',
-  scheduleWorkspaceSessionSave: 'readonly',
   secondaryPlatformModifier: 'readonly',
   selectableEntries: 'readonly',
   serializeWorkspaceSession: 'readonly',
@@ -251,9 +240,6 @@ const rendererSharedGlobals = {
   stopFileBrowserPolling: 'readonly',
   stopFileBrowserWatching: 'readonly',
   storageKeys: 'readonly',
-  switchTerminalSession: 'readonly',
-  switchTerminalTab: 'readonly',
-  tabSessions: 'readonly',
   telemetryHistory: 'readonly',
   terminalAppearance: 'readonly',
   terminalColorById: 'readonly',
@@ -263,8 +249,6 @@ const rendererSharedGlobals = {
   terminalSearchDecorations: 'readonly',
   terminalSearchOptions: 'readonly',
   terminalSearchSessionId: 'readonly',
-  terminalSessions: 'readonly',
-  terminalTabs: 'readonly',
   terminalTheme: 'readonly',
   testMode: 'readonly',
   themedTerminalPalette: 'readonly',
@@ -283,13 +267,10 @@ const rendererSharedGlobals = {
   updateFileBrowserMode: 'readonly',
   updateFileStatusBar: 'readonly',
   updateScanlines: 'readonly',
-  updateShellStatus: 'readonly',
   updateSortIndicators: 'readonly',
   updateSound: 'readonly',
   updateTerminalMetadata: 'readonly',
   updateTerminalSearchCount: 'readonly',
-  visibleSessions: 'readonly',
-  workspaceSessionSaveTimer: 'readonly',
   writeSetting: 'readonly',
   zoomedSessionId: 'readonly'
 };
@@ -501,38 +482,35 @@ module.exports = [
       globals: {
         ...rendererEnvGlobals,
         ...withoutOwn(
-          'activeSessionId', 'activeTabId', 'applyTerminalAppearance', 'audioContext', 'bootActive',
-          'bootTimer', 'clearFileDropTarget', 'createTerminalSession', 'createTerminalTab',
-          'dropTestMarker', 'dropTestMime', 'dropTestOutput', 'droppedFilePaths', 'ensureAudioContext',
-          'fileDragDepth', 'finishBoot', 'fitActiveTerminal', 'fitSession', 'focusTerminal',
-          'handleBootClick', 'handleBootInput', 'handleCommandCompleted', 'handleTerminalExit',
-          'hasFileDrag', 'initializeAudio', 'initializeBoot', 'initializeControls',
-          'initializeFileDrop', 'initializeTerminal', 'insertDroppedPaths', 'internalFilePathMime',
-          'isSmokeTest', 'isTypingInForeignInput', 'isVisualTest', 'loadWebglAddon',
-          'maxTerminalSessions', 'nextSessionNumber', 'nextTabNumber', 'paneResizeObserver',
-          'panelDropTestMarker', 'playCommandCompleteSound', 'playInputSound',
-          'readSetting', 'recordSystemVisibilityState', 'removeBootListeners', 'removeTerminalTab',
-          'rendererShuttingDown', 'saveWorkspaceSessionNow', 'scheduleWorkspaceSessionSave',
+          'applyTerminalAppearance', 'audioContext', 'bootActive', 'bootTimer', 'clearFileDropTarget',
+          'createTerminalSession', 'dropTestMarker', 'dropTestMime', 'dropTestOutput',
+          'droppedFilePaths', 'ensureAudioContext', 'fileDragDepth', 'finishBoot', 'fitActiveTerminal',
+          'fitSession', 'focusTerminal', 'handleBootClick', 'handleBootInput',
+          'handleCommandCompleted', 'hasFileDrag', 'initializeAudio', 'initializeBoot',
+          'initializeControls', 'initializeFileDrop', 'initializeTerminal', 'insertDroppedPaths',
+          'internalFilePathMime', 'isSmokeTest', 'isTypingInForeignInput', 'isVisualTest',
+          'loadWebglAddon', 'paneResizeObserver', 'panelDropTestMarker', 'playCommandCompleteSound',
+          'playInputSound', 'readSetting', 'recordSystemVisibilityState', 'removeBootListeners',
           'setFileDropTarget', 'setSystemGroupVisible', 'showClipboardToast', 'smokeCompleted',
-          'smokeMarker', 'smokeOutput', 'soundEnabled', 'storageKeys', 'switchTerminalSession',
-          'switchTerminalTab', 'tabSessions', 'terminalFitFrame', 'terminalFocusRequested',
-          'terminalSessions', 'terminalTabs', 'terminalTheme', 'testMode', 'themedTerminalPalette',
-          'toggleScanlines', 'toggleSound', 'toggleSystemGroup', 'updateScanlines',
-          'updateShellStatus', 'updateSound', 'updateTerminalMetadata', 'visibleSessions',
-          'workspaceSessionSaveTimer', 'writeSetting'
+          'smokeMarker', 'smokeOutput', 'soundEnabled', 'storageKeys', 'terminalFitFrame',
+          'terminalFocusRequested', 'terminalTheme', 'testMode', 'themedTerminalPalette',
+          'toggleScanlines', 'toggleSound', 'toggleSystemGroup', 'updateScanlines', 'updateSound',
+          'updateTerminalMetadata', 'writeSetting'
         )
       }
     },
     rules: rendererRules
   },
   {
-    // assistant-ui.js, filesystem-ui.js, theme-ui.js, ssh-launcher.js and
-    // actions.js each wrap their whole body in an IIFE — they only ever
-    // *consume* the shared renderer globals, never declare any of them, so no
-    // filtering needed here. actions.js exposes window.actionsApi instead.
+    // assistant-ui.js, filesystem-ui.js, theme-ui.js, ssh-launcher.js,
+    // actions.js and tabs.js each wrap their whole body in an IIFE — they only
+    // ever *consume* the shared renderer globals, never declare any of them, so
+    // no filtering needed here. actions.js / tabs.js expose window.actionsApi /
+    // window.tabsApi instead (like window.themeApi), so their former bare
+    // globals (terminalSessions, activeSessionId, ...) are no longer declared.
     files: [
       'src/renderer/assistant-ui.js', 'src/renderer/filesystem-ui.js', 'src/renderer/theme-ui.js',
-      'src/renderer/ssh-launcher.js', 'src/renderer/actions.js'
+      'src/renderer/ssh-launcher.js', 'src/renderer/actions.js', 'src/renderer/tabs.js'
     ],
     languageOptions: {
       sourceType: 'script',

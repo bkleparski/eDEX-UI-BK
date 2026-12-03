@@ -20,8 +20,8 @@ let zoomedSessionId = null;
 let ttyContextSessionId = null;
 let ttyRenameSessionId = null;
 
-// Minimal read accessors for renderer.js core (switchTerminalSession /
-// handleTerminalExit need to know these without owning them).
+// Minimal read accessors for tabs.js (switchTerminalSession / handleTerminalExit
+// need to know these without owning them).
 function getTerminalSearchSessionId() {
   return terminalSearchSessionId;
 }
@@ -137,7 +137,7 @@ function terminalSearchOptions(extra = {}) {
 }
 
 function positionTerminalSearchBar() {
-  const session = terminalSessions.get(terminalSearchSessionId);
+  const session = window.tabsApi.sessions.get(terminalSearchSessionId);
   const bar = document.getElementById('terminalSearchBar');
   if (!session || !session.container.isConnected) return;
   const rect = session.container.getBoundingClientRect();
@@ -154,7 +154,7 @@ function updateTerminalSearchCount(resultIndex, resultCount) {
 }
 
 function runTerminalSearch(direction = 'next', extra = {}) {
-  const session = terminalSessions.get(terminalSearchSessionId);
+  const session = window.tabsApi.sessions.get(terminalSearchSessionId);
   const input = document.getElementById('terminalSearchInput');
   if (!session) return;
   const term = input.value;
@@ -168,12 +168,12 @@ function runTerminalSearch(direction = 'next', extra = {}) {
 }
 
 // One shared bar bound to whichever pane was active when it opened — switching
-// panes closes it (see switchTerminalSession/handleTerminalExit) rather than
+// panes closes it (see tabs.js switchTerminalSession/handleTerminalExit) rather than
 // tracking per-pane state, which keeps this simple like iTerm2's own find bar.
 function openTerminalSearch() {
-  const session = terminalSessions.get(activeSessionId);
+  const session = window.tabsApi.activeSession();
   if (!session) return;
-  terminalSearchSessionId = activeSessionId;
+  terminalSearchSessionId = window.tabsApi.activeSessionId;
   const bar = document.getElementById('terminalSearchBar');
   bar.hidden = false;
   bar.setAttribute('aria-hidden', 'false');
@@ -190,7 +190,7 @@ function closeTerminalSearch({ refocusTerminal = true } = {}) {
   bar.hidden = true;
   bar.setAttribute('aria-hidden', 'true');
   bar.classList.remove('is-empty');
-  terminalSessions.get(terminalSearchSessionId)?.searchAddon.clearDecorations();
+  window.tabsApi.sessions.get(terminalSearchSessionId)?.searchAddon.clearDecorations();
   terminalSearchSessionId = null;
   if (refocusTerminal) focusTerminal();
 }
@@ -248,7 +248,7 @@ function hidePasteWarning() {
 }
 
 function confirmPasteWarning() {
-  const session = terminalSessions.get(pasteWarningSessionId);
+  const session = window.tabsApi.sessions.get(pasteWarningSessionId);
   const text = pasteWarningText;
   hidePasteWarning();
   session?.terminal.paste(text);
@@ -285,7 +285,7 @@ async function pasteClipboardImage(session) {
 function handleTerminalPasteCapture(event) {
   const target = event.target;
   if (!target?.classList?.contains('xterm-helper-textarea')) return;
-  const session = [...terminalSessions.values()].find((candidate) => candidate.terminal.textarea === target);
+  const session = [...window.tabsApi.sessions.values()].find((candidate) => candidate.terminal.textarea === target);
   if (!session) return;
   const text = event.clipboardData?.getData('text/plain') ?? '';
   if (!text) {
@@ -323,14 +323,14 @@ function initializePasteWarning() {
 // Geometric navigation beats tree walking here: it does the right thing for
 // any nesting depth, the same way ⌥⌘arrows behave in iTerm2.
 function focusPaneInDirection(direction) {
-  const current = terminalSessions.get(activeSessionId);
+  const current = window.tabsApi.activeSession();
   if (!current) return;
   const source = current.container.getBoundingClientRect();
   const sourceX = source.left + source.width / 2;
   const sourceY = source.top + source.height / 2;
   let best = null;
   let bestScore = Infinity;
-  for (const session of visibleSessions()) {
+  for (const session of window.tabsApi.visibleSessions()) {
     if (session === current) continue;
     const rect = session.container.getBoundingClientRect();
     const deltaX = rect.left + rect.width / 2 - sourceX;
@@ -347,7 +347,7 @@ function focusPaneInDirection(direction) {
     }
   }
   if (!best) return;
-  switchTerminalSession(best.id);
+  window.tabsApi.switchSession(best.id);
   document.body.dataset.paneNavigationCount = String((Number(document.body.dataset.paneNavigationCount) || 0) + 1);
 }
 
@@ -364,12 +364,12 @@ function paneZoomPath(container, tabView) {
 
 function toggleActivePaneZoom() {
   if (zoomedSessionId) exitPaneZoom();
-  else enterPaneZoom(activeSessionId);
+  else enterPaneZoom(window.tabsApi.activeSessionId);
 }
 
 function enterPaneZoom(sessionId) {
-  const session = terminalSessions.get(sessionId);
-  const tab = session && terminalTabs.get(session.tabId);
+  const session = window.tabsApi.sessions.get(sessionId);
+  const tab = session && window.tabsApi.tabs.get(session.tabId);
   if (!session || !tab) return;
   zoomedSessionId = sessionId;
   for (const element of paneZoomPath(session.container, tab.view)) element.classList.add('is-zoom-path');
@@ -380,11 +380,11 @@ function enterPaneZoom(sessionId) {
 
 function exitPaneZoom() {
   if (!zoomedSessionId) return;
-  const session = terminalSessions.get(zoomedSessionId);
-  const tab = session && terminalTabs.get(session.tabId);
+  const session = window.tabsApi.sessions.get(zoomedSessionId);
+  const tab = session && window.tabsApi.tabs.get(session.tabId);
   zoomedSessionId = null;
   // The session (or its tab) may already be gone by the time this runs, e.g.
-  // when called from handleTerminalExit — the path elements went with it.
+  // when called from tabs.js handleTerminalExit — the path elements went with it.
   if (session && tab) {
     for (const element of paneZoomPath(session.container, tab.view)) element.classList.remove('is-zoom-path');
     tab.view.classList.remove('is-zoomed');
@@ -394,13 +394,13 @@ function exitPaneZoom() {
 }
 
 async function splitActivePane(direction) {
-  const session = terminalSessions.get(activeSessionId);
+  const session = window.tabsApi.activeSession();
   if (!session) return null;
   return createTerminalSession({ tabId: session.tabId, splitFrom: session.id, direction });
 }
 
 function closeActivePane() {
-  if (activeSessionId) closeTTYSession(activeSessionId);
+  if (window.tabsApi.activeSessionId) closeTTYSession(window.tabsApi.activeSessionId);
 }
 
 function positionTTYOverlay(element, anchorX, anchorY, offset = 6) {
@@ -438,10 +438,10 @@ function paneLabel(session) {
 // An unsplit tab carries the name itself; a split one hands the names over to
 // its pane chips and keeps only the number.
 function renderTabLabel(tabId) {
-  const tab = terminalTabs.get(tabId);
+  const tab = window.tabsApi.tabs.get(tabId);
   if (!tab) return;
-  const sessions = tabSessions(tabId);
-  const session = terminalSessions.get(tab.activePaneId) || sessions[0] || null;
+  const sessions = window.tabsApi.tabSessions(tabId);
+  const session = window.tabsApi.sessions.get(tab.activePaneId) || sessions[0] || null;
   const split = sessions.length > 1;
   const context = session ? paneLabel(session) : '~';
   const contextElement = tab.button.querySelector('.tty-context');
@@ -475,7 +475,7 @@ function createPaneChip(sessionId) {
   const name = document.createElement('span');
   name.className = 'tty-pane-name';
   chip.append(branch, name);
-  chip.addEventListener('click', () => switchTerminalSession(sessionId));
+  chip.addEventListener('click', () => window.tabsApi.switchSession(sessionId));
   chip.addEventListener('contextmenu', (event) => {
     event.preventDefault();
     event.stopPropagation();
@@ -519,7 +519,7 @@ function renderTerminalTabLabel(session) {
 }
 
 function showTTYContextMenu(sessionId, clientX, clientY) {
-  const session = terminalSessions.get(sessionId);
+  const session = window.tabsApi.sessions.get(sessionId);
   if (!session || session.closing) return;
   hideTTYRename();
   const menu = document.getElementById('ttyContextMenu');
@@ -535,7 +535,7 @@ function showTTYContextMenu(sessionId, clientX, clientY) {
 }
 
 function beginTTYRename(sessionId) {
-  const session = terminalSessions.get(sessionId);
+  const session = window.tabsApi.sessions.get(sessionId);
   if (!session || session.closing) return;
   hideTTYContextMenu();
   ttyRenameSessionId = sessionId;
@@ -552,7 +552,7 @@ function beginTTYRename(sessionId) {
 }
 
 function commitTTYRename() {
-  const session = terminalSessions.get(ttyRenameSessionId);
+  const session = window.tabsApi.sessions.get(ttyRenameSessionId);
   if (!session) {
     hideTTYRename();
     return;
@@ -561,7 +561,7 @@ function commitTTYRename() {
   const manualName = input.value.trim().replace(/\s+/g, ' ').slice(0, 24).trimEnd();
   session.manualName = manualName || null;
   renderTerminalTabLabel(session);
-  saveWorkspaceSessionNow();
+  window.tabsApi.saveNow();
   document.body.dataset.ttyRenameCount = String((Number(document.body.dataset.ttyRenameCount) || 0) + 1);
   document.body.dataset.ttyLastRenamedSession = session.id;
   document.body.dataset.ttyLastManualName = session.manualName || '';
@@ -570,11 +570,11 @@ function commitTTYRename() {
 }
 
 function resetTTYName(sessionId) {
-  const session = terminalSessions.get(sessionId);
+  const session = window.tabsApi.sessions.get(sessionId);
   if (!session) return;
   session.manualName = null;
   renderTerminalTabLabel(session);
-  saveWorkspaceSessionNow();
+  window.tabsApi.saveNow();
   document.body.dataset.ttyAutoNameResetCount = String(
     (Number(document.body.dataset.ttyAutoNameResetCount) || 0) + 1
   );
@@ -583,12 +583,12 @@ function resetTTYName(sessionId) {
 }
 
 function closeTTYSession(sessionId) {
-  const session = terminalSessions.get(sessionId);
+  const session = window.tabsApi.sessions.get(sessionId);
   if (!session || session.closing) return;
   session.closing = true;
   // Only the last pane takes its tab down with it, so keep the tab clickable
   // while siblings survive — the closing pane's own chip is what greys out.
-  if (tabSessions(session.tabId).length === 1) session.tab.disabled = true;
+  if (window.tabsApi.tabSessions(session.tabId).length === 1) session.tab.disabled = true;
   else if (session.chip) session.chip.disabled = true;
   document.body.dataset.ttyContextCloseCount = String(
     (Number(document.body.dataset.ttyContextCloseCount) || 0) + 1

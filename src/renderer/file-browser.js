@@ -283,7 +283,7 @@ function reconcileImagePreviewRow(list) {
   }
 }
 
-// Minimal read accessor for renderer.js core (switchTerminalSession needs to
+// Minimal read accessor for tabs.js (switchTerminalSession needs to
 // know this without owning it).
 function getFileBrowserMode() {
   return fileBrowserMode;
@@ -505,7 +505,7 @@ async function loadHudDirectoryPickerEntries(directoryPath) {
   const selectButton = document.getElementById('hudDirectoryPickerSelect');
   list.textContent = '';
   selectButton.disabled = true;
-  const result = await window.filesApi.list(activeSessionId, directoryPath || null, false);
+  const result = await window.filesApi.list(window.tabsApi.activeSessionId, directoryPath || null, false);
   if (result?.status !== 'ok') {
     document.getElementById('hudDirectoryPickerPath').textContent = directoryPath || '~';
     const errorRow = document.createElement('div');
@@ -829,8 +829,8 @@ function renderFileBrowser(result) {
   const ready = result?.status === 'ok';
   document.body.dataset.fileBrowserReady = String(ready);
   document.getElementById('fileBrowserError').hidden = ready;
-  document.getElementById('fileBrowserSession').textContent = activeSessionId
-    ? activeSessionId.replace('tty-', 'TTY ')
+  document.getElementById('fileBrowserSession').textContent = window.tabsApi.activeSessionId
+    ? window.tabsApi.activeSessionId.replace('tty-', 'TTY ')
     : 'TTY --';
   document.getElementById('fileBrowserCount').textContent = ready
     ? `${result.totalCount}${result.truncated ? '+' : ''} ITEMS`
@@ -910,7 +910,7 @@ async function refreshFileBrowser(directoryPath = null) {
   if (document.getElementById('filesPanel').hidden || fileRefreshInFlight) return;
   // A live refresh would rebuild the list under an open menu or rename field.
   if (fileBrowserBusy() && directoryPath === null) return;
-  const requestedSessionId = activeSessionId;
+  const requestedSessionId = window.tabsApi.activeSessionId;
   const requestedMode = fileBrowserMode;
   const requestedDirectory = requestedMode === 'browsing' ? (directoryPath || browsedDirectory) : null;
   if (!requestedSessionId) {
@@ -923,13 +923,13 @@ async function refreshFileBrowser(directoryPath = null) {
   try {
     const result = await window.filesApi.list(requestedSessionId, requestedDirectory, showHiddenFiles);
     fileWatchingActive = result?.watching === true;
-    if (requestId !== fileBrowserRequestId || requestedSessionId !== activeSessionId
+    if (requestId !== fileBrowserRequestId || requestedSessionId !== window.tabsApi.activeSessionId
       || requestedMode !== fileBrowserMode) return;
     if (requestedMode === 'browsing' && result?.status === 'ok') browsedDirectory = result.cwd;
     renderFileBrowser(result);
   } catch {
     fileWatchingActive = false;
-    if (requestId === fileBrowserRequestId && requestedSessionId === activeSessionId) renderFileBrowser(null);
+    if (requestId === fileBrowserRequestId && requestedSessionId === window.tabsApi.activeSessionId) renderFileBrowser(null);
   } finally {
     if (requestId === fileBrowserRequestId) fileRefreshInFlight = false;
   }

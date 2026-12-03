@@ -16,7 +16,7 @@ async function checkTerminalClipboard(window) {
   };
   try {
     await evaluate(`(async () => {
-      const original = terminalSessions.get(activeSessionId);
+      const original = window.tabsApi.activeSession();
       const other = await createTerminalSession({ splitFrom: original.id });
       window.__clipboardTest = { original, other, data: [], osc52: window.themeApi.get().clipboardWrite };
       window.themeApi.set({ clipboardWrite: false });

@@ -1,24 +1,23 @@
 'use strict';
 
 /* exported
-  activeSessionId, activeTabId, applyTerminalAppearance, audioContext, bootActive, bootTimer,
+  applyTerminalAppearance, audioContext, bootActive, bootTimer,
   SMOKE_CLIPBOARD_BASE64, clearFileDropTarget, clipboardToastTimer, clipboardWriteCount, createTerminalSession,
-  createTerminalTab, dropTestMarker, dropTestMime,
+  dropTestMarker, dropTestMime,
   dropTestOutput, droppedFilePaths, ensureAudioContext, fileDragDepth, finishBoot,
   fitActiveTerminal, fitSession, focusTerminal, handleBootClick, handleBootInput,
-  handleCommandCompleted, handleOsc52Clipboard, handleTerminalExit, hasFileDrag, initializeAudio, initializeBoot,
+  handleCommandCompleted, handleOsc52Clipboard, hasFileDrag, initializeAudio, initializeBoot,
   initializeControls, initializeFileDrop, initializeTerminal, insertDroppedPaths,
   internalFilePathMime, isSmokeTest, isTypingInForeignInput, isVisualTest, loadWebglAddon,
-  maxTerminalSessions, nextSessionNumber, nextTabNumber, paneResizeObserver,
+  paneResizeObserver,
   panelDropTestMarker, playCommandCompleteSound, playInputSound, readSetting,
-  recordSystemVisibilityState, removeBootListeners, removeTerminalTab, rendererShuttingDown, runSmokeClipboardCheck,
-  saveWorkspaceSessionNow, scheduleWorkspaceSessionSave,
+  recordSystemVisibilityState, removeBootListeners, runSmokeClipboardCheck,
   setFileDropTarget, setSystemGroupVisible, showClipboardToast, smokeCompleted, smokeMarker, smokeOutput,
-  soundEnabled, storageKeys, switchTerminalSession, switchTerminalTab, tabSessions,
-  terminalFitFrame, terminalFocusRequested, terminalSessions, terminalTabs, terminalTheme,
+  soundEnabled, storageKeys,
+  terminalFitFrame, terminalFocusRequested, terminalTheme,
   testMode, themedTerminalPalette, toggleScanlines, toggleSound, toggleSystemGroup,
-  updateScanlines, updateShellStatus, updateSound, updateTerminalMetadata, visibleSessions,
-  workspaceSessionSaveTimer, writeSetting
+  updateScanlines, updateSound, updateTerminalMetadata,
+  writeSetting
 */
 
 const storageKeys = Object.freeze({
@@ -64,15 +63,6 @@ const panelDropTestMarker = "__EDEX_PANEL_DROP_OK__</private/tmp/edex-ui-bk-phas
 const dropTestMime = 'application/x-edex-ui-bk-test-paths';
 const internalFilePathMime = 'application/x-edex-ui-bk-file-path';
 
-const maxTerminalSessions = 8;
-// One entry per pty: a session is a *pane*, not a tab. Tabs own a layout tree
-// of panes, so several sessions can be visible side by side at once.
-const terminalSessions = new Map();
-const terminalTabs = new Map();
-let activeSessionId = null;
-let activeTabId = null;
-let nextSessionNumber = 1;
-let nextTabNumber = 1;
 let bootTimer;
 let bootActive = false;
 let smokeOutput = '';
@@ -81,52 +71,6 @@ let audioContext = null;
 let soundEnabled = false;
 let fileDragDepth = 0;
 let dropTestOutput = '';
-let rendererShuttingDown = false;
-let workspaceSessionSaveTimer = null;
-
-function saveWorkspaceSessionNow() {
-  if (testMode) return;
-  clearTimeout(workspaceSessionSaveTimer);
-  workspaceSessionSaveTimer = null;
-  const tabOrder = [...terminalTabs.values()];
-  if (tabOrder.length === 0) return;
-  const tabs = [];
-  let activeTabIndex = 0;
-  for (const tab of tabOrder) {
-    const panes = tabSessions(tab.id);
-    if (panes.length === 0) continue;
-    if (tab.id === activeTabId) activeTabIndex = tabs.length;
-    const activePaneIdx = Math.max(0, panes.findIndex((item) => item.id === tab.activePaneId));
-    tabs.push({
-      activePaneIndex: activePaneIdx,
-      panes: panes.map((item) => ({
-        cwd: item.lastCwd || null,
-        manualName: item.manualName || null,
-        direction: item.container.parentElement?.classList.contains('terminal-split')
-          && item.container.parentElement.dataset.direction === 'column'
-          ? 'column'
-          : 'row'
-      }))
-    });
-  }
-  const serialized = serializeWorkspaceSession({
-    version: WORKSPACE_SESSION_VERSION,
-    activeTabIndex,
-    tabs
-  });
-  if (!serialized) return;
-  try {
-    window.localStorage.setItem(WORKSPACE_SESSION_STORAGE_KEY, serialized);
-  } catch {
-    // Ignore storage quota / disabled storage errors.
-  }
-}
-
-function scheduleWorkspaceSessionSave() {
-  if (testMode || rendererShuttingDown) return;
-  clearTimeout(workspaceSessionSaveTimer);
-  workspaceSessionSaveTimer = setTimeout(saveWorkspaceSessionNow, 400);
-}
 
 // xterm.js paints to a canvas, so the appearance chosen in SETTINGS reaches it
 // through terminal options rather than CSS custom properties.
@@ -145,7 +89,7 @@ function themedTerminalPalette(appearance = {}) {
 function applyTerminalAppearance(appearance = window.themeApi?.appearance()) {
   if (!appearance) return;
   const palette = themedTerminalPalette(appearance);
-  for (const session of terminalSessions.values()) {
+  for (const session of window.tabsApi.sessions.values()) {
     session.terminal.options.theme = palette;
     session.terminal.options.fontFamily = appearance.fontFamily;
     session.terminal.options.fontSize = appearance.fontSize;
@@ -275,18 +219,6 @@ function initializeAudio() {
 let terminalFitFrame = null;
 let terminalFocusRequested = false;
 
-function tabSessions(tabId) {
-  const tab = terminalTabs.get(tabId);
-  if (!tab) return [];
-  return [...tab.view.querySelectorAll('.terminal-instance')]
-    .map((container) => terminalSessions.get(container.dataset.sessionId))
-    .filter(Boolean);
-}
-
-function visibleSessions() {
-  return tabSessions(activeTabId);
-}
-
 // Every pane reflows on its own: one observer covers splits, splitter drags
 // and window resizes without a separate code path for each.
 const paneResizeObserver = new ResizeObserver(() => fitActiveTerminal());
@@ -307,15 +239,15 @@ function fitActiveTerminal({ focus = false } = {}) {
     terminalFitFrame = null;
     const shouldFocus = terminalFocusRequested;
     terminalFocusRequested = false;
-    for (const session of visibleSessions()) fitSession(session);
-    const session = terminalSessions.get(activeSessionId);
+    for (const session of window.tabsApi.visibleSessions()) fitSession(session);
+    const session = window.tabsApi.activeSession();
     if (shouldFocus && session) session.terminal.focus();
     if (!document.getElementById('terminalSearchBar').hidden) positionTerminalSearchBar();
   });
 }
 
 function focusTerminal() {
-  const session = terminalSessions.get(activeSessionId);
+  const session = window.tabsApi.activeSession();
   if (session) fitActiveTerminal({ focus: true });
 }
 
@@ -379,13 +311,13 @@ function clearFileDropTarget() {
 }
 
 function insertDroppedPaths(paths, source = 'external') {
-  const session = terminalSessions.get(activeSessionId);
+  const session = window.tabsApi.activeSession();
   if (!session?.online || paths.length === 0) return false;
   const payload = `${paths.map(quoteShellPath).join(' ')} `;
-  window.terminalApi.write(activeSessionId, payload);
+  window.terminalApi.write(window.tabsApi.activeSessionId, payload);
   const datasetPrefix = source === 'browser' ? 'panelDrop' : 'drop';
   document.body.dataset[`${datasetPrefix}PathCount`] = String(paths.length);
-  document.body.dataset[`${datasetPrefix}SessionId`] = activeSessionId;
+  document.body.dataset[`${datasetPrefix}SessionId`] = window.tabsApi.activeSessionId;
   document.body.dataset[`${datasetPrefix}QuotedPayload`] = payload;
   session.terminal.focus();
   return true;
@@ -665,7 +597,7 @@ function registerShortcutActions() {
     title: 'Terminal: wyczyść scrollback',
     defaultKeys: ['Mod+KeyK'],
     when: notTypingInForeignInput,
-    run: () => terminalSessions.get(activeSessionId)?.terminal.clear()
+    run: () => window.tabsApi.activeSession()?.terminal.clear()
   });
   // ⌘D dzieli obok siebie, ⇧⌘D układa jeden pod drugim - jak w iTerm2.
   register({ id: 'pane.split-right', title: 'Pane: podziel obok siebie', defaultKeys: ['Mod+KeyD'], run: split('row') });
@@ -699,127 +631,15 @@ function registerShortcutActions() {
     title: 'Terminal: nowy tab',
     defaultKeys: ['Mod+KeyT'],
     run: () => {
-      if (terminalSessions.size > 0) createTerminalSession();
+      if (window.tabsApi.sessions.size > 0) createTerminalSession();
     }
   });
-}
-
-function updateShellStatus() {
-  const session = terminalSessions.get(activeSessionId);
-  const status = document.getElementById('shellStatus');
-  const label = document.getElementById('shellStatusText');
-  if (!session) {
-    status.dataset.state = 'offline';
-    label.textContent = 'LINK OFFLINE';
-  } else if (session.online) {
-    status.dataset.state = 'online';
-    label.textContent = 'LINK ONLINE';
-  } else {
-    status.dataset.state = session.failed ? 'offline' : 'starting';
-    label.textContent = session.failed ? 'LINK FAILED' : 'LINK STARTING';
-  }
-}
-
-function switchTerminalSession(sessionId) {
-  const nextSession = terminalSessions.get(sessionId);
-  if (!nextSession) return;
-  const sessionChanged = sessionId !== activeSessionId;
-  const resumedFromBrowsing = sessionChanged && getFileBrowserMode() === 'browsing';
-  const currentSearchSessionId = getTerminalSearchSessionId();
-  if (sessionChanged && currentSearchSessionId && currentSearchSessionId !== sessionId) {
-    closeTerminalSearch({ refocusTerminal: false });
-  }
-  if (sessionChanged && getZoomedSessionId()) exitPaneZoom();
-  nextSession.completedCommandBadge = false;
-  activeSessionId = sessionId;
-  activeTabId = nextSession.tabId;
-  const activeTab = terminalTabs.get(activeTabId);
-  if (activeTab) activeTab.activePaneId = sessionId;
-  if (sessionChanged) resumeLiveFileBrowser({ refresh: false });
-  if (resumedFromBrowsing) document.body.dataset.fileBrowserTabResumeObserved = 'true';
-  for (const [tabId, tab] of terminalTabs) {
-    const active = tabId === activeTabId;
-    tab.view.hidden = !active;
-    tab.button.classList.toggle('is-active', active);
-    tab.button.setAttribute('aria-selected', String(active));
-    tab.button.tabIndex = active ? 0 : -1;
-    renderTabLabel(tabId);
-  }
-  for (const session of terminalSessions.values()) {
-    session.container.classList.toggle('is-active-pane', session.id === sessionId);
-  }
-  document.body.dataset.activePaneId = sessionId;
-  window.terminalApi.setActive(sessionId);
-  updateShellStatus();
-  refreshFileBrowser();
-  focusTerminal();
-  saveWorkspaceSessionNow();
-}
-
-function handleTerminalExit(sessionId) {
-  const session = terminalSessions.get(sessionId);
-  if (!session) return;
-  const tabId = session.tabId;
-  const tabOrder = [...terminalTabs.keys()];
-  const tabIndex = tabOrder.indexOf(tabId);
-  const paneOrder = tabSessions(tabId);
-  const paneIndex = paneOrder.indexOf(session);
-  const wasActive = sessionId === activeSessionId;
-
-  if (getTtyContextSessionId() === sessionId) hideTTYContextMenu();
-  if (getTtyRenameSessionId() === sessionId) hideTTYRename();
-  if (getTerminalSearchSessionId() === sessionId) closeTerminalSearch({ refocusTerminal: false });
-  if (getZoomedSessionId() === sessionId) exitPaneZoom();
-
-  terminalSessions.delete(sessionId);
-  session.terminal.dispose();
-  removePaneContainer(session.container);
-  document.body.dataset.terminalExitCount = String((Number(document.body.dataset.terminalExitCount) || 0) + 1);
-
-  if (isSmokeTest && !smokeCompleted) {
-    smokeCompleted = true;
-    window.terminalApi.reportSmokeResult(false);
-    return;
-  }
-  if (rendererShuttingDown) return;
-
-  // A tab survives as long as one of its panes is left.
-  const remainingPanes = tabSessions(tabId);
-  if (remainingPanes.length > 0) {
-    const fallback = remainingPanes[Math.min(paneIndex, remainingPanes.length - 1)];
-    const tab = terminalTabs.get(tabId);
-    if (tab && !terminalSessions.has(tab.activePaneId)) tab.activePaneId = fallback.id;
-    if (wasActive) switchTerminalSession(fallback.id);
-    else {
-      renderTabLabel(tabId);
-      refreshFileBrowser();
-    }
-    fitActiveTerminal();
-    saveWorkspaceSessionNow();
-    return;
-  }
-
-  removeTerminalTab(tabId);
-  const remainingTabs = [...terminalTabs.keys()];
-  if (remainingTabs.length > 0) {
-    if (wasActive) switchTerminalTab(remainingTabs[Math.min(tabIndex, remainingTabs.length - 1)]);
-    else refreshFileBrowser();
-    saveWorkspaceSessionNow();
-    return;
-  }
-
-  activeSessionId = null;
-  activeTabId = null;
-  updateShellStatus();
-  renderFileBrowser(null);
-  document.body.dataset.terminalRespawnCount = String((Number(document.body.dataset.terminalRespawnCount) || 0) + 1);
-  createTerminalSession().catch((error) => console.error('Terminal respawn failed:', error));
 }
 
 function updateTerminalMetadata(updates) {
   if (!Array.isArray(updates)) return;
   updates.forEach((metadata) => {
-    const session = terminalSessions.get(metadata?.sessionId);
+    const session = window.tabsApi.sessions.get(metadata?.sessionId);
     if (!session) return;
     const context = typeof metadata.label === 'string' && metadata.label ? metadata.label : '~';
     session.autoContext = context;
@@ -827,10 +647,10 @@ function updateTerminalMetadata(updates) {
     session.runningSsh = metadata.processName === 'ssh';
     if (metadata.idle && !session.sshAlias && typeof metadata.cwd === 'string' && metadata.cwd && metadata.cwd !== session.lastCwd) {
       session.lastCwd = metadata.cwd;
-      scheduleWorkspaceSessionSave();
+      window.tabsApi.scheduleSave();
     }
     renderTerminalTabLabel(session);
-    if (terminalTabs.get(session.tabId)?.activePaneId === session.id) {
+    if (window.tabsApi.tabs.get(session.tabId)?.activePaneId === session.id) {
       session.tab.dataset.processName = metadata.processName || '';
     }
     if (metadata.processName === 'top') document.body.dataset.ttyTopObserved = 'true';
@@ -840,81 +660,14 @@ function updateTerminalMetadata(updates) {
 
 // Only worth a badge if the user isn't already looking at it — main reports
 // every foreground->idle transition regardless of focus, so the "was this
-// active" call is made here, where activeSessionId actually lives.
+// active" call is made here, where tabsApi.activeSessionId is known.
 function handleCommandCompleted(session, completedCommand) {
-  if (session.id === activeSessionId) return;
+  if (session.id === window.tabsApi.activeSessionId) return;
   session.completedCommandBadge = true;
   renderTabLabel(session.tabId);
   document.body.dataset.commandCompletedCount = String((Number(document.body.dataset.commandCompletedCount) || 0) + 1);
   playCommandCompleteSound();
   console.info(`Background command finished in ${paneLabel(session)}: ${completedCommand.name} (${Math.round(completedCommand.durationMs / 1000)}s)`);
-}
-
-function createTerminalTab() {
-  const tabNumber = nextTabNumber;
-  nextTabNumber += 1;
-  const tabId = `tab-${String(tabNumber).padStart(2, '0')}`;
-
-  const button = document.createElement('button');
-  button.className = 'tty-tab hud-label';
-  button.type = 'button';
-  button.id = `${tabId}-tab`;
-  button.dataset.tabId = tabId;
-  button.setAttribute('role', 'tab');
-  button.setAttribute('aria-controls', `${tabId}-view`);
-  const index = document.createElement('span');
-  index.className = 'tty-index';
-  index.textContent = String(tabNumber).padStart(2, '0');
-  const context = document.createElement('span');
-  context.className = 'tty-context';
-  context.textContent = '~';
-  button.append(index, context);
-  button.addEventListener('click', () => switchTerminalTab(tabId));
-  button.addEventListener('contextmenu', (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    const tab = terminalTabs.get(tabId);
-    if (tab?.activePaneId) showTTYContextMenu(tab.activePaneId, event.clientX, event.clientY);
-  });
-
-  // Once a tab is split, every pane gets its own chip in the bar so it can be
-  // focused, renamed and closed on its own.
-  const group = document.createElement('div');
-  group.className = 'tty-tab-group';
-  group.dataset.tabId = tabId;
-  group.append(button);
-  document.getElementById('ttyTabs').append(group);
-
-  const view = document.createElement('div');
-  view.className = 'terminal-tab-view';
-  view.id = `${tabId}-view`;
-  view.dataset.tabId = tabId;
-  view.setAttribute('role', 'tabpanel');
-  view.setAttribute('aria-labelledby', `${tabId}-tab`);
-  view.hidden = true;
-  document.getElementById('terminalSessions').append(view);
-
-  const tab = { id: tabId, number: tabNumber, button, group, view, activePaneId: null };
-  terminalTabs.set(tabId, tab);
-  return tab;
-}
-
-function switchTerminalTab(tabId) {
-  const tab = terminalTabs.get(tabId);
-  if (!tab) return;
-  const paneId = terminalSessions.has(tab.activePaneId)
-    ? tab.activePaneId
-    : tabSessions(tabId)[0]?.id;
-  if (paneId) switchTerminalSession(paneId);
-}
-
-function removeTerminalTab(tabId) {
-  const tab = terminalTabs.get(tabId);
-  if (!tab) return;
-  tab.group.remove();
-  tab.view.remove();
-  terminalTabs.delete(tabId);
-  if (activeTabId === tabId) activeTabId = null;
 }
 
 // WebGL rendering is an upgrade, not a requirement — some GPUs/drivers refuse
@@ -1044,17 +797,16 @@ async function createTerminalSession({
   sshAlias = null,
   activate = true
 } = {}) {
-  if (terminalSessions.size >= maxTerminalSessions) {
-    terminalSessions.get(activeSessionId)?.terminal.write(`\r\n[TTY LIMIT: ${maxTerminalSessions}]\r\n`);
+  if (window.tabsApi.sessions.size >= window.tabsApi.MAX_SESSIONS) {
+    window.tabsApi.activeSession()?.terminal.write(`\r\n[TTY LIMIT: ${window.tabsApi.MAX_SESSIONS}]\r\n`);
     return null;
   }
 
-  const sessionNumber = nextSessionNumber;
-  nextSessionNumber += 1;
+  const sessionNumber = window.tabsApi.allocateSessionNumber();
   const sessionId = `tty-${String(sessionNumber).padStart(2, '0')}`;
   const label = `TTY ${String(sessionNumber).padStart(2, '0')}`;
-  const origin = splitFrom ? terminalSessions.get(splitFrom) : null;
-  const tab = origin ? terminalTabs.get(origin.tabId) : (tabId && terminalTabs.get(tabId)) || createTerminalTab();
+  const origin = splitFrom ? window.tabsApi.sessions.get(splitFrom) : null;
+  const tab = origin ? window.tabsApi.tabs.get(origin.tabId) : (tabId && window.tabsApi.tabs.get(tabId)) || window.tabsApi.createTab();
   if (!tab) return null;
 
   const container = document.createElement('div');
@@ -1095,7 +847,7 @@ async function createTerminalSession({
       // Do not persist remote directories reported over SSH sessions.
       if (!session.sshAlias && !session.runningSsh) {
         session.lastCwd = cwd;
-        scheduleWorkspaceSessionSave();
+        window.tabsApi.scheduleSave();
       }
       window.terminalApi.reportCwd(sessionId, cwd);
     }
@@ -1146,17 +898,17 @@ async function createTerminalSession({
     failed: false,
     completedCommandBadge: false
   };
-  terminalSessions.set(sessionId, session);
+  window.tabsApi.addSession(session);
   searchAddon.onDidChangeResults(({ resultIndex, resultCount }) => {
     if (getTerminalSearchSessionId() === sessionId) updateTerminalSearchCount(resultIndex, resultCount);
   });
   loadWebglAddon(session);
   paneResizeObserver.observe(container);
   container.addEventListener('pointerdown', () => {
-    if (activeSessionId !== sessionId) switchTerminalSession(sessionId);
+    if (window.tabsApi.activeSessionId !== sessionId) window.tabsApi.switchSession(sessionId);
   }, true);
   terminal.textarea?.addEventListener('focus', () => {
-    if (activeSessionId !== sessionId) switchTerminalSession(sessionId);
+    if (window.tabsApi.activeSessionId !== sessionId) window.tabsApi.switchSession(sessionId);
   });
   renderTabLabel(tab.id);
   terminal.onData((data) => {
@@ -1164,11 +916,11 @@ async function createTerminalSession({
     window.terminalApi.write(sessionId, data);
   });
   terminal.onResize(({ cols, rows }) => window.terminalApi.resize(sessionId, cols, rows));
-  if (activate) switchTerminalSession(sessionId);
+  if (activate) window.tabsApi.switchSession(sessionId);
   else if (!tab.activePaneId) tab.activePaneId = sessionId;
 
   try {
-    const visibleFallback = !activate ? terminalSessions.get(activeSessionId)?.terminal : null;
+    const visibleFallback = !activate ? window.tabsApi.activeSession()?.terminal : null;
     const startOptions = {
       cols: !activate && visibleFallback ? visibleFallback.cols : terminal.cols,
       rows: !activate && visibleFallback ? visibleFallback.rows : terminal.rows
@@ -1182,10 +934,10 @@ async function createTerminalSession({
     }
     if (activate) {
       window.terminalApi.setActive(sessionId);
-      updateShellStatus();
+      window.tabsApi.updateShellStatus();
       focusTerminal();
     }
-    saveWorkspaceSessionNow();
+    window.tabsApi.saveNow();
     if (isSmokeTest && sessionNumber === 1) {
       window.terminalApi.write(sessionId, `command -v ai >/dev/null && command -v search >/dev/null && printf '${smokeMarker}\\n'\r`);
     } else if (isVisualTest) {
@@ -1194,7 +946,7 @@ async function createTerminalSession({
   } catch (error) {
     session.failed = true;
     terminal.write(`\r\n[ZSH START FAILED: ${error.message}]\r\n`);
-    updateShellStatus();
+    window.tabsApi.updateShellStatus();
     if (isSmokeTest && !smokeCompleted) window.terminalApi.reportSmokeResult(false);
   }
   return session;
@@ -1204,7 +956,7 @@ async function initializeTerminal() {
   await document.fonts.ready;
 
   window.terminalApi.onData(({ sessionId, data }) => {
-    const session = terminalSessions.get(sessionId);
+    const session = window.tabsApi.sessions.get(sessionId);
     if (!session || typeof data !== 'string') return;
     session.terminal.write(data);
 
@@ -1225,57 +977,26 @@ async function initializeTerminal() {
 
   window.terminalApi.onMetadata(updateTerminalMetadata);
 
-  window.terminalApi.onExit(({ sessionId }) => handleTerminalExit(sessionId));
+  // Wynik smoke testu: pierwsze wyjście PTY przed ukończeniem testu = porażka.
+  window.terminalApi.onExit(({ sessionId }) => window.tabsApi.handleExit(sessionId, {
+    stopAfterRemoval: () => {
+      if (!isSmokeTest || smokeCompleted) return false;
+      smokeCompleted = true;
+      window.terminalApi.reportSmokeResult(false);
+      return true;
+    }
+  }));
 
   const resizeObserver = new ResizeObserver(() => fitActiveTerminal());
   resizeObserver.observe(document.querySelector('.terminal-surface'));
   window.addEventListener('beforeunload', () => {
-    saveWorkspaceSessionNow();
-    rendererShuttingDown = true;
+    window.tabsApi.saveNow();
+    window.tabsApi.beginShutdown();
     resizeObserver.disconnect();
     paneResizeObserver.disconnect();
   }, { once: true });
 
-  let restored = false;
-  if (!testMode) {
-    let saved = null;
-    try {
-      saved = parseWorkspaceSession(window.localStorage.getItem(WORKSPACE_SESSION_STORAGE_KEY));
-    } catch {
-      // Ignore unavailable storage and start with a single fresh pane.
-    }
-    if (saved && saved.tabs.length > 0) {
-      let targetActiveSessionId = null;
-      for (let tabIdx = 0; tabIdx < saved.tabs.length; tabIdx += 1) {
-        const savedTab = saved.tabs[tabIdx];
-        let firstSessionInTab = null;
-        let activeInThisTab = null;
-        for (let paneIdx = 0; paneIdx < savedTab.panes.length; paneIdx += 1) {
-          const pane = savedTab.panes[paneIdx];
-          const created = await createTerminalSession({
-            splitFrom: firstSessionInTab ? firstSessionInTab.id : null,
-            direction: pane.direction === 'column' ? 'column' : 'row',
-            initialCwd: pane.cwd,
-            manualName: pane.manualName,
-            activate: false
-          });
-          if (!created) continue;
-          if (!firstSessionInTab) firstSessionInTab = created;
-          if (paneIdx === savedTab.activePaneIndex) activeInThisTab = created;
-        }
-        const chosenInTab = activeInThisTab || firstSessionInTab;
-        if (chosenInTab) {
-          const tabObj = terminalTabs.get(chosenInTab.tabId);
-          if (tabObj) tabObj.activePaneId = chosenInTab.id;
-          if (tabIdx === saved.activeTabIndex) targetActiveSessionId = chosenInTab.id;
-        }
-      }
-      if (terminalSessions.size > 0) {
-        switchTerminalSession(targetActiveSessionId || terminalSessions.keys().next().value);
-        restored = true;
-      }
-    }
-  }
+  const restored = await window.tabsApi.restoreWorkspace();
 
   if (!restored) await createTerminalSession();
 }
@@ -1311,7 +1032,7 @@ document.fonts?.ready?.then(() => applyTerminalAppearance()).catch(() => {});
 if (testMode === 'files') {
   window.__edexBrowse = (directoryPath) => browseDirectory(directoryPath);
   window.__edexTerminalOptions = () => {
-    const session = terminalSessions.get(activeSessionId);
+    const session = window.tabsApi.activeSession();
     if (!session) return {};
     return {
       fontFamily: session.terminal.options.fontFamily,

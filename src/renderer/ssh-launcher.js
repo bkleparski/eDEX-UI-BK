@@ -45,8 +45,8 @@
   async function launchSshHost(host, { split = false } = {}) {
     if (!host || !SAFE_SSH_ALIAS.test(host.alias)) return;
     setOpen(false);
-    const options = split && activeSessionId
-      ? { splitFrom: activeSessionId, direction: 'row', manualName: host.alias, sshAlias: host.alias }
+    const options = split && window.tabsApi.activeSessionId
+      ? { splitFrom: window.tabsApi.activeSessionId, direction: 'row', manualName: host.alias, sshAlias: host.alias }
       : { manualName: host.alias, sshAlias: host.alias };
     const session = await createTerminalSession(options);
     if (!session || !session.online) return;
