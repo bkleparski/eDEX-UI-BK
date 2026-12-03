@@ -804,7 +804,7 @@ function runVisualTest(window, context) {
             || !diagnostics.fileBrowserDragStarted) {
             throw new Error('FILE SYSTEM drag/drop did not use the shared shell-quoting and active-session route');
           }
-          if (!diagnostics.systemGroupOn || !diagnostics.filesGroupOn || diagnostics.shortcutCount !== 7
+          if (!diagnostics.systemGroupOn || !diagnostics.filesGroupOn || diagnostics.shortcutCount !== 8
             || diagnostics.systemToggleCount !== 2 || diagnostics.filesToggleCount !== 3
             || diagnostics.scanlinesToggleCount < 3 || diagnostics.scanlinesEnabled
             || diagnostics.soundToggleCount < 3 || diagnostics.soundEnabled) {
