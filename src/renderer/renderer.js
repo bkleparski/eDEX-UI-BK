@@ -17,7 +17,7 @@
   terminalFitFrame, terminalFocusRequested, terminalTheme,
   testMode, themedTerminalPalette, toggleScanlines, toggleSound, toggleSystemGroup,
   updateScanlines, updateSound, updateTerminalMetadata,
-  writeSetting
+  withAlpha, writeSetting
 */
 
 const storageKeys = Object.freeze({
@@ -72,6 +72,28 @@ let soundEnabled = false;
 let fileDragDepth = 0;
 let dropTestOutput = '';
 
+// Dodaje kanał alfa do koloru #rrggbb (zwraca #rrggbbaa, zachowując 1:1
+// dotychczasowy format Trona) lub rgb(r, g, b) (zwraca rgba(r, g, b, a),
+// wymagane dla własnych motywów z theme-file-validator.js).
+function withAlpha(color, alpha) {
+  if (typeof color !== 'string' || typeof alpha !== 'number' || !Number.isFinite(alpha) || alpha < 0 || alpha > 1) {
+    return null;
+  }
+  const trimmed = color.trim();
+  if (/^#[0-9a-fA-F]{6}$/.test(trimmed)) {
+    const hexAlpha = Math.round(alpha * 255).toString(16).padStart(2, '0');
+    return `${trimmed}${hexAlpha}`;
+  }
+  const rgbMatch = trimmed.match(/^rgb\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)$/);
+  if (rgbMatch) {
+    const channels = rgbMatch.slice(1).map(Number);
+    if (channels.every((channel) => channel >= 0 && channel <= 255)) {
+      return `rgba(${channels[0]}, ${channels[1]}, ${channels[2]}, ${alpha})`;
+    }
+  }
+  return null;
+}
+
 // xterm.js paints to a canvas, so the appearance chosen in SETTINGS reaches it
 // through terminal options rather than CSS custom properties.
 function themedTerminalPalette(appearance = {}) {
@@ -82,7 +104,7 @@ function themedTerminalPalette(appearance = {}) {
     foreground,
     cursor,
     cursorAccent: terminalTheme.background,
-    selectionBackground: `${foreground}40`
+    selectionBackground: withAlpha(foreground, 0.25) || terminalTheme.selectionBackground
   };
 }
 
