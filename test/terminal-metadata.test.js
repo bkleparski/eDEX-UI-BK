@@ -171,13 +171,15 @@ test('collectTerminalMetadata stops polling lsof/procfs once a session has an os
   const terminal = { pid: undefined, process: 'zsh' };
 
   const osc7State = { cwd: '/reported/by/osc7', cwdSource: 'osc7', cwdCheckedAt: 0, commandStartedAt: null, commandName: null };
-  await collectTerminalMetadata(terminal, osc7State, 12345);
+  const osc7Meta = await collectTerminalMetadata(terminal, osc7State, 12345);
   assert.equal(osc7State.cwdCheckedAt, 0, 'lookup must not run once osc7 has reported');
   assert.equal(osc7State.cwd, '/reported/by/osc7');
+  assert.equal(osc7Meta.cwdSource, 'osc7');
 
-  const lookupState = { cwd: '/reported/by/osc7', cwdSource: null, cwdCheckedAt: 0, commandStartedAt: null, commandName: null };
-  await collectTerminalMetadata(terminal, lookupState, 12345);
+  const lookupState = { cwd: '/reported/by/pty', cwdSource: null, cwdCheckedAt: 0, commandStartedAt: null, commandName: null };
+  const lookupMeta = await collectTerminalMetadata(terminal, lookupState, 12345);
   assert.equal(lookupState.cwdCheckedAt, 12345, 'lookup runs as normal without an osc7 report');
+  assert.equal(lookupMeta.cwdSource, 'pty');
 });
 
 test('shellDisplayName uppercases the shell basename and strips .exe case-insensitively', () => {

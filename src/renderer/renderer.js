@@ -645,7 +645,7 @@ function updateTerminalMetadata(updates) {
     session.autoContext = context;
     session.autoTitle = metadata.idle ? metadata.cwd || metadata.command || context : metadata.command || context;
     session.runningSsh = metadata.processName === 'ssh';
-    if (metadata.idle && !session.sshAlias && typeof metadata.cwd === 'string' && metadata.cwd && metadata.cwd !== session.lastCwd) {
+    if (shouldPersistTerminalCwd(session, metadata)) {
       session.lastCwd = metadata.cwd;
       window.tabsApi.scheduleSave();
     }
@@ -844,11 +844,8 @@ async function createTerminalSession({
   terminal.parser.registerOscHandler(7, (data) => {
     const cwd = parseOsc7Cwd(data);
     if (cwd) {
-      // Do not persist remote directories reported over SSH sessions.
-      if (!session.sshAlias && !session.runningSsh) {
-        session.lastCwd = cwd;
-        window.tabsApi.scheduleSave();
-      }
+      // OSC 7 pochodzi z outputu terminala (może go wysłać dowolny plik lub zdalny host),
+      // więc służy wyłącznie do aktualizacji etykiety/UI — nigdy do persystencji lastCwd.
       window.terminalApi.reportCwd(sessionId, cwd);
     }
     return true;

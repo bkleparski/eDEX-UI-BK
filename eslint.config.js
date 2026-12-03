@@ -167,6 +167,7 @@ const rendererSharedGlobals = {
   paneZoomPath: 'readonly',
   panelDropTestMarker: 'readonly',
   parseOsc7Cwd: 'readonly',
+  shouldPersistTerminalCwd: 'readonly',
   parseOsc52Clipboard: 'readonly',
   parseWorkspaceSession: 'readonly',
   pasteClipboardImage: 'readonly',
@@ -330,7 +331,7 @@ module.exports = [
       ecmaVersion: 'latest',
       globals: {
         ...rendererEnvGlobals,
-        ...withoutOwn('parseOsc7Cwd')
+        ...withoutOwn('parseOsc7Cwd', 'shouldPersistTerminalCwd')
       }
     },
     rules: rendererRules

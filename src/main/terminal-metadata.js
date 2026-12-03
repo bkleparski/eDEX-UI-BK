@@ -242,6 +242,7 @@ async function collectTerminalMetadata(terminal, state, now, platform = process.
     command: processInfo.command,
     idle: processInfo.idle,
     cwd: state.cwd || null,
+    cwdSource: state.cwd ? (state.cwdSource || 'pty') : null,
     // Idle with a known cwd shows the compacted path; idle with no cwd
     // (win32 today — see terminalWorkingDirectory above) falls back to the
     // process name, same as the non-idle case, instead of a misleading '~'.
