@@ -206,18 +206,20 @@
     }
   });
 
+  // ⇧⌘H przez rejestr akcji (actions.js); Escape zamykający dialog to klawisz
+  // kontekstowy, zostaje tutaj.
+  window.actionsApi.register({
+    id: 'ssh.toggle-launcher',
+    title: 'SSH: launcher',
+    defaultKeys: ['Mod+Shift+KeyH'],
+    run: toggleLauncher
+  });
   document.addEventListener('keydown', (event) => {
     if (bootActive) return;
     if (event.key === 'Escape' && !dialog.hidden) {
       event.preventDefault();
       event.stopPropagation();
       setOpen(false);
-      return;
-    }
-    if (primaryModifier(event) && !secondaryPlatformModifier(event) && event.shiftKey && !event.altKey && event.code === 'KeyH') {
-      event.preventDefault();
-      event.stopPropagation();
-      toggleLauncher();
     }
   }, true);
 })();

@@ -613,107 +613,95 @@ function initializeControls() {
 
   document.addEventListener('keydown', handleFileBrowserKeydown, true);
 
+  // Skróty FILES rejestrują się przed globalnymi: ten sam ⌘F należy do panelu
+  // FILES, gdy fokus jest w nim, a w pozostałych przypadkach do wyszukiwania
+  // w terminalu (pierwsza pasująca akcja w kolejności rejestracji wygrywa).
+  registerFileBrowserActions();
+  registerShortcutActions();
   document.addEventListener('keydown', (event) => {
-    if (bootActive || !primaryModifier(event) || secondaryPlatformModifier(event)) return;
-    // ⌥⌘arrows walk the pane grid of the current tab.
-    if (event.altKey) {
-      const direction = {
-        ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down'
-      }[event.code];
-      if (!direction) return;
-      event.preventDefault();
-      event.stopPropagation();
-      // Hidden panes report zero-size rects, which breaks the geometric
-      // scoring below — leave zoom before it runs, not after.
-      if (getZoomedSessionId()) exitPaneZoom();
-      focusPaneInDirection(direction);
-      return;
-    }
-    // ⇧⌘⏎ toggles a temporary full-pane zoom, iTerm2-style.
-    if (event.shiftKey && (event.code === 'Enter' || event.code === 'NumpadEnter')) {
-      event.preventDefault();
-      event.stopPropagation();
-      toggleActivePaneZoom();
-      return;
-    }
-    // ⌘F is FILES' filter shortcut while that panel has real focus (handled in
-    // capture phase by handleFileBrowserKeydown, which stops propagation before
-    // this runs); anywhere else — and by far the common case, since the
-    // terminal keeps DOM focus even while the FILES panel sits open beside it
-    // — ⌘F opens terminal search instead, like iTerm2.
-    if (event.code === 'KeyF' && !event.shiftKey) {
-      if (isTypingInForeignInput()) return;
-      event.preventDefault();
-      event.stopPropagation();
-      openTerminalSearch();
-      return;
-    }
-    // ⌘K clears the active pane's scrollback, like iTerm2.
-    if (event.code === 'KeyK' && !event.shiftKey) {
-      if (isTypingInForeignInput()) return;
-      event.preventDefault();
-      event.stopPropagation();
-      terminalSessions.get(activeSessionId)?.terminal.clear();
-      return;
-    }
-    // ⌘D splits side by side, ⇧⌘D stacks — same orientation as iTerm2.
-    if (event.code === 'KeyD') {
-      event.preventDefault();
-      event.stopPropagation();
-      splitActivePane(event.shiftKey ? 'column' : 'row')
-        .catch((error) => console.error('Pane split failed:', error));
-      return;
-    }
-    if (event.shiftKey && event.code === 'KeyW') {
-      event.preventDefault();
-      event.stopPropagation();
-      closeActivePane();
-      return;
-    }
-    if (event.shiftKey && event.code === 'KeyL') {
-      event.preventDefault();
-      event.stopPropagation();
-      toggleScanlines();
-      return;
-    }
-    if (event.shiftKey && event.code === 'KeyS') {
-      event.preventDefault();
-      event.stopPropagation();
-      toggleSound();
-      return;
-    }
-    if (event.shiftKey && event.code === 'KeyK') {
-      event.preventDefault();
-      event.stopPropagation();
-      toggleKeyboard();
-      return;
-    }
-    if (event.shiftKey && event.code === 'Period'
-      && !document.getElementById('filesPanel').hidden) {
-      event.preventDefault();
-      event.stopPropagation();
-      toggleDotfiles();
-      return;
-    }
-    if (event.shiftKey) return;
-    if (event.code === 'Digit1') {
-      event.preventDefault();
-      event.stopPropagation();
-      toggleSystemGroup();
-    } else if (event.code === 'Digit2') {
-      event.preventDefault();
-      event.stopPropagation();
-      document.getElementById('filesGroupToggle').click();
-    } else if (event.code === 'Digit3') {
-      event.preventDefault();
-      event.stopPropagation();
-      document.getElementById('assistantToggle').click();
-    } else if (event.code === 'KeyT') {
-      event.preventDefault();
-      event.stopPropagation();
+    if (bootActive) return;
+    window.actionsApi.handleKeydown(event);
+  }, true);
+}
+
+// Globalne skróty ⌘ (⌃ poza macOS) - definicje do rejestru window.actionsApi
+// (actions.js). Klawisze bez zmian względem poprzedniego, rozproszonego handlera.
+// ⇧⌘P zostaje wolne na przyszłą paletę komend.
+function registerShortcutActions() {
+  const { register } = window.actionsApi;
+  // ⌘F/⌘K nie mogą kraść zwykłego pisania w polach tekstowych poza terminalem
+  // (rename TTY/pliku, motywy); własna textarea xterm jest wyjątkiem.
+  const notTypingInForeignInput = () => !isTypingInForeignInput();
+  const focusPane = (direction) => () => {
+    // Hidden panes report zero-size rects, which breaks the geometric
+    // scoring - leave zoom before it runs, not after.
+    if (getZoomedSessionId()) exitPaneZoom();
+    focusPaneInDirection(direction);
+  };
+  const split = (direction) => () => {
+    splitActivePane(direction).catch((error) => console.error('Pane split failed:', error));
+  };
+
+  // ⌥⌘strzałki chodzą po siatce paneów bieżącego taba.
+  register({ id: 'pane.focus-left', title: 'Pane: fokus w lewo', defaultKeys: ['Mod+Alt+ArrowLeft'], run: focusPane('left') });
+  register({ id: 'pane.focus-right', title: 'Pane: fokus w prawo', defaultKeys: ['Mod+Alt+ArrowRight'], run: focusPane('right') });
+  register({ id: 'pane.focus-up', title: 'Pane: fokus w górę', defaultKeys: ['Mod+Alt+ArrowUp'], run: focusPane('up') });
+  register({ id: 'pane.focus-down', title: 'Pane: fokus w dół', defaultKeys: ['Mod+Alt+ArrowDown'], run: focusPane('down') });
+  // ⇧⌘⏎ - tymczasowy zoom panelu na cały tab, jak w iTerm2.
+  register({ id: 'pane.zoom', title: 'Pane: zoom na cały tab', defaultKeys: ['Mod+Shift+Enter'], run: toggleActivePaneZoom });
+  // ⌘F należy do FILES, gdy panel ma fokus (file-browser.js); wszędzie indziej
+  // - a to zdecydowanie częstszy przypadek, bo terminal trzyma fokus DOM nawet
+  // przy otwartym FILES - ⌘F otwiera wyszukiwanie w terminalu, jak w iTerm2.
+  register({
+    id: 'terminal.search',
+    title: 'Terminal: szukaj',
+    defaultKeys: ['Mod+KeyF'],
+    when: notTypingInForeignInput,
+    run: openTerminalSearch
+  });
+  // ⌘K czyści scrollback aktywnego panelu, jak w iTerm2.
+  register({
+    id: 'terminal.clear-scrollback',
+    title: 'Terminal: wyczyść scrollback',
+    defaultKeys: ['Mod+KeyK'],
+    when: notTypingInForeignInput,
+    run: () => terminalSessions.get(activeSessionId)?.terminal.clear()
+  });
+  // ⌘D dzieli obok siebie, ⇧⌘D układa jeden pod drugim - jak w iTerm2.
+  register({ id: 'pane.split-right', title: 'Pane: podziel obok siebie', defaultKeys: ['Mod+KeyD'], run: split('row') });
+  register({ id: 'pane.split-down', title: 'Pane: podziel jeden pod drugim', defaultKeys: ['Mod+Shift+KeyD'], run: split('column') });
+  register({ id: 'pane.close', title: 'Pane: zamknij', defaultKeys: ['Mod+Shift+KeyW'], run: closeActivePane });
+  register({ id: 'view.toggle-scanlines', title: 'Widok: scanlines', defaultKeys: ['Mod+Shift+KeyL'], run: toggleScanlines });
+  register({ id: 'view.toggle-sound', title: 'Widok: dźwięk', defaultKeys: ['Mod+Shift+KeyS'], run: toggleSound });
+  register({ id: 'view.toggle-keyboard', title: 'Widok: klawiatura ekranowa', defaultKeys: ['Mod+Shift+KeyK'], run: toggleKeyboard });
+  register({
+    id: 'files.toggle-dotfiles',
+    title: 'FILES: pliki ukryte',
+    defaultKeys: ['Mod+Shift+Period'],
+    when: () => !document.getElementById('filesPanel').hidden,
+    run: toggleDotfiles
+  });
+  register({ id: 'view.toggle-system', title: 'Widok: panel SYSTEM', defaultKeys: ['Mod+Digit1'], run: toggleSystemGroup });
+  register({
+    id: 'view.toggle-files',
+    title: 'Widok: panel FILES',
+    defaultKeys: ['Mod+Digit2'],
+    run: () => document.getElementById('filesGroupToggle').click()
+  });
+  register({
+    id: 'view.toggle-assistant',
+    title: 'Widok: panel AI',
+    defaultKeys: ['Mod+Digit3'],
+    run: () => document.getElementById('assistantToggle').click()
+  });
+  register({
+    id: 'terminal.new-tab',
+    title: 'Terminal: nowy tab',
+    defaultKeys: ['Mod+KeyT'],
+    run: () => {
       if (terminalSessions.size > 0) createTerminalSession();
     }
-  }, true);
+  });
 }
 
 function updateShellStatus() {

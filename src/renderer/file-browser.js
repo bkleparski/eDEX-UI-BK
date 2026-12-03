@@ -21,7 +21,7 @@
   showImagePreviewImage, showImagePreviewMessage, sortFileEntries, startFileBrowserPolling,
   stopFileBrowserPolling, stopFileBrowserWatching, toggleDotfiles, toggleFileFilter,
   transferSelection, trashSelection, updateDotfilesState, updateFileBrowserMode,
-  updateFileStatusBar, updateSortIndicators
+  updateFileStatusBar, updateSortIndicators, registerFileBrowserActions
 */
 
 const imagePreviewExtensions = /\.(?:png|jpe?g|gif|webp|bmp|svg)$/i;
@@ -1138,78 +1138,28 @@ function closeFileFilter() {
 
 // Keyboard control for the file panel. Only active while the panel is open and the
 // terminal does not own the keystroke (the shell keeps priority for plain typing).
+// Klawisze kontekstowe zaznaczenia w panelu FILES (Escape, Enter, Backspace,
+// Delete) oraz Escape menu kontekstowego. Skróty z modyfikatorem ⌘ są w
+// rejestrze akcji - registerFileBrowserActions().
 function handleFileBrowserKeydown(event) {
   const panel = document.getElementById('filesPanel');
   if (panel.hidden || bootActive) return;
   if (!document.getElementById('fileRenamePopover').hidden) return;
   const filterFocused = document.activeElement === document.getElementById('fileFilterInput');
 
-  // ⌘F is shared with terminal search (initializeControls): only claim it here
-  // when focus is actually inside FILES — otherwise fall through unhandled so
-  // the terminal search shortcut gets it, matching iTerm2-style expectations.
-  if (primaryModifier(event) && !event.altKey && !secondaryPlatformModifier(event) && event.code === 'KeyF') {
-    if (!panel.contains(document.activeElement)) return;
-    event.preventDefault();
-    event.stopPropagation();
-    openFileFilter();
-    return;
-  }
-  if (primaryModifier(event) && event.shiftKey && event.code === 'KeyN' && panel.contains(document.activeElement)) {
-    event.preventDefault();
-    event.stopPropagation();
-    const parent = currentDirectoryPath();
-    if (parent) beginFileRename(parent, { create: true });
-    return;
-  }
   if (event.key === 'Escape' && !document.getElementById('fileContextMenu').hidden) {
     event.preventDefault();
     hideFileContextMenu();
     return;
   }
   if (filterFocused) return;
-  // Everything below acts on the selection (trash, open, copy/paste,
-  // select-all, navigation). The selection outlives a click back into the
-  // terminal, so these only fire while focus is actually inside FILES —
-  // otherwise Backspace typed at the shell prompt would trash the
-  // still-selected file, and ⌘A/⌘C/⌘V would be stolen from the terminal.
+  // Everything below acts on the selection (trash, open, navigation). The
+  // selection outlives a click back into the terminal, so these only fire
+  // while focus is actually inside FILES - otherwise Backspace typed at the
+  // shell prompt would trash the still-selected file.
   if (!panel.contains(document.activeElement)) return;
 
   const paths = [...fileSelection];
-  if (primaryModifier(event) && !event.shiftKey && event.code === 'KeyA') {
-    event.preventDefault();
-    event.stopPropagation();
-    setFileSelection(selectableEntries().map((entry) => entry.fullPath));
-    return;
-  }
-  if (primaryModifier(event) && event.altKey && event.code === 'KeyC' && paths.length) {
-    event.preventDefault();
-    copyPathsToClipboard(paths);
-    return;
-  }
-  if (primaryModifier(event) && !event.altKey && event.code === 'KeyC' && paths.length) {
-    event.preventDefault();
-    fileClipboard = { mode: 'copy', paths };
-    updateFileStatusBar();
-    return;
-  }
-  if (primaryModifier(event) && event.code === 'KeyV' && fileClipboard) {
-    event.preventDefault();
-    const destination = currentDirectoryPath();
-    const payload = fileClipboard;
-    if (!destination) return;
-    runFileOperation('WKLEJANIE…', () => window.filesApi.transfer(payload.paths, destination, payload.mode));
-    return;
-  }
-  // ⌥⌘↑ belongs to pane navigation, so the plain ⌘↑ shortcut must not swallow it.
-  if (primaryModifier(event) && !event.altKey && event.code === 'ArrowUp') {
-    event.preventDefault();
-    const parentPath = lastFileBrowserResult?.parentPath;
-    if (parentPath) {
-      clearFileSelection();
-      browseDirectory(parentPath);
-    }
-    return;
-  }
   if (paths.length === 0) return;
 
   if (event.key === 'Escape') {
@@ -1223,6 +1173,94 @@ function handleFileBrowserKeydown(event) {
     event.preventDefault();
     trashSelection(paths);
   }
+}
+
+// Skróty panelu FILES w rejestrze akcji. Warunki `when` odtwarzają strażników
+// dawnego handleFileBrowserKeydown: panel widoczny i bez otwartego popovera
+// zmiany nazwy, a skróty na zaznaczeniu dodatkowo bez fokusu w polu filtra i
+// z fokusem wewnątrz panelu - inaczej ⌘A/⌘C/⌘V zostają terminalowi.
+function registerFileBrowserActions() {
+  const { register } = window.actionsApi;
+  const panelAvailable = () => !document.getElementById('filesPanel').hidden
+    && document.getElementById('fileRenamePopover').hidden;
+  const focusInPanel = () => document.getElementById('filesPanel').contains(document.activeElement);
+  const panelFocused = () => panelAvailable() && focusInPanel();
+  const selectionContext = () => panelFocused()
+    && document.activeElement !== document.getElementById('fileFilterInput');
+  const withSelection = () => selectionContext() && fileSelection.size > 0;
+
+  register({
+    id: 'files.filter',
+    title: 'FILES: filtruj',
+    defaultKeys: ['Mod+KeyF'],
+    when: panelFocused,
+    run: openFileFilter
+  });
+  register({
+    id: 'files.new-folder',
+    title: 'FILES: nowy folder',
+    defaultKeys: ['Mod+Shift+KeyN'],
+    when: panelFocused,
+    run: () => {
+      const parent = currentDirectoryPath();
+      if (parent) beginFileRename(parent, { create: true });
+    }
+  });
+  register({
+    id: 'files.select-all',
+    title: 'FILES: zaznacz wszystko',
+    defaultKeys: ['Mod+KeyA'],
+    when: selectionContext,
+    run: () => setFileSelection(selectableEntries().map((entry) => entry.fullPath))
+  });
+  register({
+    id: 'files.copy-path',
+    title: 'FILES: kopiuj ścieżkę',
+    defaultKeys: ['Mod+Alt+KeyC'],
+    when: withSelection,
+    stopPropagation: false,
+    run: () => copyPathsToClipboard([...fileSelection])
+  });
+  register({
+    id: 'files.copy',
+    title: 'FILES: kopiuj',
+    defaultKeys: ['Mod+KeyC'],
+    when: withSelection,
+    stopPropagation: false,
+    run: () => {
+      fileClipboard = { mode: 'copy', paths: [...fileSelection] };
+      updateFileStatusBar();
+    }
+  });
+  register({
+    id: 'files.paste',
+    title: 'FILES: wklej',
+    defaultKeys: ['Mod+KeyV'],
+    when: () => selectionContext() && Boolean(fileClipboard),
+    stopPropagation: false,
+    run: () => {
+      const destination = currentDirectoryPath();
+      const payload = fileClipboard;
+      if (!destination) return;
+      runFileOperation('WKLEJANIE…', () => window.filesApi.transfer(payload.paths, destination, payload.mode));
+    }
+  });
+  // ⌥⌘↑ należy do nawigacji paneów, więc samo ⌘↑ go nie przechwytuje
+  // (dopasowanie modyfikatorów w rejestrze jest ścisłe).
+  register({
+    id: 'files.parent-directory',
+    title: 'FILES: katalog nadrzędny',
+    defaultKeys: ['Mod+ArrowUp'],
+    when: selectionContext,
+    stopPropagation: false,
+    run: () => {
+      const parentPath = lastFileBrowserResult?.parentPath;
+      if (parentPath) {
+        clearFileSelection();
+        browseDirectory(parentPath);
+      }
+    }
+  });
 }
 
 // Node-only export for unit tests (test/renderer/file-browser.test.js). This

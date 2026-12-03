@@ -7,9 +7,9 @@ const globals = require('globals');
 // modules) — see src/renderer/index.html. Six of them (theme.js,
 // telemetry-ui.js, terminal-panes.js, file-browser.js, panel-resizer.js,
 // renderer.js) declare top-level functions/consts that other renderer
-// scripts call as bare globals; the other three (assistant-ui.js,
-// filesystem-ui.js, theme-ui.js) wrap everything in an IIFE and only ever
-// *consume* those globals.
+// scripts call as bare globals; the others (assistant-ui.js, filesystem-ui.js,
+// theme-ui.js, ssh-launcher.js, actions.js) wrap everything in an IIFE and
+// only ever *consume* those globals.
 //
 // This is the full cross-file surface. Each "owner" file below gets this
 // list MINUS its own names — for sourceType:'script', a file's top-level
@@ -195,6 +195,7 @@ const rendererSharedGlobals = {
   reconcileImagePreviewRow: 'readonly',
   recordSystemVisibilityState: 'readonly',
   refreshFileBrowser: 'readonly',
+  registerFileBrowserActions: 'readonly',
   removeBootListeners: 'readonly',
   removePaneContainer: 'readonly',
   removeTerminalTab: 'readonly',
@@ -472,7 +473,7 @@ module.exports = [
           'setFileOperationStatus', 'setFileSelection', 'showFileContextMenu', 'showHiddenFiles',
           'showImagePreviewImage', 'showImagePreviewMessage', 'sortFileEntries',
           'startFileBrowserPolling', 'stopFileBrowserPolling', 'stopFileBrowserWatching',
-          'toggleDotfiles', 'toggleFileFilter',
+          'registerFileBrowserActions', 'toggleDotfiles', 'toggleFileFilter',
           'transferSelection', 'trashSelection', 'updateDotfilesState', 'updateFileBrowserMode',
           'updateFileStatusBar', 'updateSortIndicators'
         )
@@ -525,10 +526,14 @@ module.exports = [
     rules: rendererRules
   },
   {
-    // assistant-ui.js, filesystem-ui.js and theme-ui.js each wrap their whole
-    // body in an IIFE — they only ever *consume* the shared renderer
-    // globals, never declare any of them, so no filtering needed here.
-    files: ['src/renderer/assistant-ui.js', 'src/renderer/filesystem-ui.js', 'src/renderer/theme-ui.js', 'src/renderer/ssh-launcher.js'],
+    // assistant-ui.js, filesystem-ui.js, theme-ui.js, ssh-launcher.js and
+    // actions.js each wrap their whole body in an IIFE — they only ever
+    // *consume* the shared renderer globals, never declare any of them, so no
+    // filtering needed here. actions.js exposes window.actionsApi instead.
+    files: [
+      'src/renderer/assistant-ui.js', 'src/renderer/filesystem-ui.js', 'src/renderer/theme-ui.js',
+      'src/renderer/ssh-launcher.js', 'src/renderer/actions.js'
+    ],
     languageOptions: {
       sourceType: 'script',
       ecmaVersion: 'latest',
