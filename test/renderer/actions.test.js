@@ -2,7 +2,7 @@
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { createActionRegistry, normalizeKeys, RESERVED_KEYS } = require('../../src/renderer/actions.js');
+const { createActionRegistry, normalizeKeys, parseKeys, RESERVED_KEYS } = require('../../src/renderer/actions.js');
 
 // Platforma "darwin": modyfikator główny = ⌘ (metaKey), drugi = ⌃ (ctrlKey).
 const darwin = {
@@ -258,22 +258,135 @@ test('createActionRegistry wymaga funkcji modyfikatorów platformy', () => {
   assert.throws(() => createActionRegistry({ primaryModifier: () => true }), TypeError);
 });
 
-// Inwentarz skrótów wprost ze źródeł renderera: pilnuje, że rejestr zawiera
-// dokładnie te klawisze, które aplikacja miała przed wydzieleniem actions.js,
-// i że nic nie zajmuje ⇧⌘P. Zmiana skrótu = świadoma zmiana tej tabeli.
-test('inwentarz skrótów w źródłach renderera = klawisze sprzed refaktoru, bez konfliktów i bez ⇧⌘P', () => {
+test('parseKeys i normalizeKeys kanonizują NumpadEnter do Enter, dzięki czemu wykrywa konflikty', () => {
+  assert.deepEqual(parseKeys('Mod+Shift+NumpadEnter'), { mod: true, alt: false, shift: true, code: 'Enter' });
+  assert.equal(normalizeKeys('Mod+Shift+NumpadEnter'), 'Mod+Shift+Enter');
+
+  const registry = createActionRegistry({
+    primaryModifier: (event) => event.metaKey === true,
+    secondaryModifier: (event) => event.ctrlKey === true
+  });
+  registry.register({ id: 'a', title: 'A', defaultKeys: ['Mod+Shift+Enter'], run: () => {} });
+  assert.throws(
+    () => registry.register({ id: 'b', title: 'B', defaultKeys: ['Mod+Shift+NumpadEnter'], run: () => {} }),
+    /Konflikt skrótu Mod\+Shift\+Enter/
+  );
+});
+
+// Inwentarz skrótów uruchamiany w realnej instancji createActionRegistry:
+// weryfikuje rejestrację z file-browser.js, renderer.js i ssh-launcher.js przez
+// registry.list() i registry.conflicts(), bez regexowania źródeł.
+test('inwentarz skrótów w createActionRegistry = klawisze sprzed refaktoru, bez konfliktów i bez ⇧⌘P', () => {
   const fs = require('node:fs');
   const path = require('node:path');
+  const vm = require('node:vm');
   const rendererDir = path.join(__dirname, '..', '..', 'src', 'renderer');
-  const found = {};
-  for (const file of ['renderer.js', 'file-browser.js', 'ssh-launcher.js']) {
-    const source = fs.readFileSync(path.join(rendererDir, file), 'utf8');
-    for (const match of source.matchAll(/register\(\{\s*id: '([^']+)',[\s\S]*?defaultKeys: \[([^\]]*)\]/g)) {
-      assert.equal(found[match[1]], undefined, `id ${match[1]} zarejestrowane dwa razy`);
-      found[match[1]] = [...match[2].matchAll(/'([^']+)'/g)].map((key) => normalizeKeys(key[1]));
-    }
-  }
+  const registry = createActionRegistry({
+    primaryModifier: (event) => event.metaKey === true,
+    secondaryModifier: (event) => event.ctrlKey === true
+  });
+
+  const fakeElement = () => {
+    const el = {
+      hidden: true,
+      dataset: {},
+      style: {},
+      textContent: '',
+      value: '',
+      classList: { add: () => {}, remove: () => {}, toggle: () => {}, contains: () => false },
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      setAttribute: () => {},
+      contains: () => false,
+      focus: () => {},
+      click: () => {},
+      querySelector: () => fakeElement(),
+      querySelectorAll: () => []
+    };
+    return el;
+  };
+  const doc = {
+    body: fakeElement(),
+    documentElement: fakeElement(),
+    activeElement: null,
+    fonts: { ready: Promise.resolve() },
+    getElementById: () => fakeElement(),
+    querySelector: () => fakeElement(),
+    querySelectorAll: () => [],
+    addEventListener: () => {},
+    removeEventListener: () => {}
+  };
+  const win = {
+    location: { search: '' },
+    actionsApi: registry,
+    tabsApi: {
+      sessions: new Map(),
+      tabs: new Map(),
+      activeSession: () => null,
+      onDisposeSession: () => {},
+      restoreWorkspace: async () => true,
+      saveNow: () => {},
+      beginShutdown: () => {}
+    },
+    terminalApi: { onData: () => {}, onMetadata: () => {}, onExit: () => {} },
+    appApi: { getVersion: async () => '0.4.1' },
+    themeApi: { onChange: () => {}, appearance: () => ({}) },
+    sshApi: { listHosts: async () => [] },
+    filesApi: { onChanged: () => {} },
+    localStorage: { getItem: () => null, setItem: () => {} },
+    matchMedia: () => ({ matches: true }),
+    addEventListener: () => {},
+    dispatchEvent: () => {}
+  };
+  const noop = () => {};
+  const baseSandbox = {
+    window: win,
+    document: doc,
+    URLSearchParams,
+    ResizeObserver: class { observe() {} disconnect() {} },
+    Event: class {},
+    console,
+    setTimeout: () => 0,
+    clearTimeout: noop,
+    setInterval: () => 0,
+    clearInterval: noop,
+    requestAnimationFrame: () => 0,
+    cancelAnimationFrame: noop,
+    // Funkcje z innych skryptów renderera przekazywane przez referencję przy rejestracji.
+    applyPlatformShortcutGlyphs: noop,
+    initializeProcessSort: noop,
+    initializeProcessView: noop,
+    initializeTerminalSearch: noop,
+    initializePasteWarning: noop,
+    initializeTTYContextMenu: noop,
+    initializeMonitoring: noop,
+    openTerminalSearch: noop,
+    focusPaneInDirection: noop,
+    toggleActivePaneZoom: noop,
+    splitActivePane: noop,
+    closeActivePane: noop,
+    createPanelResizer: () => ({ apply: noop }),
+    paneLabel: () => '',
+    getTerminalSearchSessionId: () => null,
+    getPasteWarningSessionId: () => null,
+    hidePasteWarning: noop,
+    parseOsc7Cwd: () => null,
+    shouldPersistTerminalCwd: () => false,
+    parseOsc52Clipboard: () => null,
+    updateClock: noop,
+    clearAllKeyVisuals: noop,
+    handleKeyboardVisualizerKeydown: noop,
+    handleKeyboardVisualizerKeyup: noop
+  };
+  const context = vm.createContext(baseSandbox);
+
+  vm.runInContext(fs.readFileSync(path.join(rendererDir, 'file-browser.js'), 'utf8'), context, { filename: 'file-browser.js' });
+  vm.runInContext(fs.readFileSync(path.join(rendererDir, 'ssh-launcher.js'), 'utf8'), context, { filename: 'ssh-launcher.js' });
+  vm.runInContext(fs.readFileSync(path.join(rendererDir, 'renderer.js'), 'utf8'), context, { filename: 'renderer.js' });
+
+  const found = Object.fromEntries(registry.list().map((entry) => [entry.id, entry.defaultKeys]));
   assert.deepEqual(found, {
+    'ssh.toggle-launcher': ['Mod+Shift+KeyH'],
     'files.filter': ['Mod+KeyF'],
     'files.new-folder': ['Mod+Shift+KeyN'],
     'files.select-all': ['Mod+KeyA'],
@@ -298,17 +411,14 @@ test('inwentarz skrótów w źródłach renderera = klawisze sprzed refaktoru, b
     'view.toggle-system': ['Mod+Digit1'],
     'view.toggle-files': ['Mod+Digit2'],
     'view.toggle-assistant': ['Mod+Digit3'],
-    'terminal.new-tab': ['Mod+KeyT'],
-    'ssh.toggle-launcher': ['Mod+Shift+KeyH']
+    'terminal.new-tab': ['Mod+KeyT']
   });
 
-  const owners = new Map();
-  for (const [id, keys] of Object.entries(found)) {
-    for (const key of keys) {
-      assert.ok(!RESERVED_KEYS.includes(key), `${id} zajmuje zarezerwowany ${key}`);
-      owners.set(key, [...(owners.get(key) || []), id]);
+  for (const entry of registry.list()) {
+    for (const key of entry.defaultKeys) {
+      assert.ok(!RESERVED_KEYS.includes(key), `${entry.id} zajmuje zarezerwowany ${key}`);
     }
   }
-  const shared = [...owners].filter(([, ids]) => ids.length > 1).map(([key, ids]) => [key, [...ids].sort()]);
+  const shared = registry.conflicts().map(({ keys, ids }) => [keys, [...ids].sort()]);
   assert.deepEqual(shared, [['Mod+KeyF', ['files.filter', 'terminal.search']]], 'jedyny wspólny skrót to ⌘F (FILES vs terminal)');
 });

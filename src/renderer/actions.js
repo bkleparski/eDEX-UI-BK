@@ -28,6 +28,7 @@
   // (Ctrl na macOS, Meta poza nim) nie może być wciśnięty.
   const MODIFIER_ORDER = ['Mod', 'Alt', 'Shift'];
   const CODE_ALIASES = Object.freeze({ Enter: ['Enter', 'NumpadEnter'] });
+  const CANONICAL_CODES = Object.freeze({ NumpadEnter: 'Enter' });
   const RESERVED_KEYS = Object.freeze(['Mod+Shift+KeyP']);
 
   function parseKeys(spec) {
@@ -35,7 +36,8 @@
       throw new TypeError(`Nieprawidłowy skrót: ${JSON.stringify(spec)}`);
     }
     const parts = spec.split('+').map((part) => part.trim());
-    const code = parts.pop();
+    const rawCode = parts.pop();
+    const code = CANONICAL_CODES[rawCode] || rawCode;
     const modifiers = new Set(parts);
     const unknown = [...modifiers].filter((part) => !MODIFIER_ORDER.includes(part));
     if (!code || MODIFIER_ORDER.includes(code) || unknown.length > 0 || modifiers.size !== parts.length) {
@@ -162,7 +164,7 @@
   }
 
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { createActionRegistry, normalizeKeys, RESERVED_KEYS };
+    module.exports = { createActionRegistry, normalizeKeys, parseKeys, RESERVED_KEYS };
   }
   // primaryModifier / secondaryPlatformModifier pochodzą z platform-utils.js,
   // ładowanego jako pierwszy skrypt (index.html).

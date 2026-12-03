@@ -1162,6 +1162,10 @@ function handleFileBrowserKeydown(event) {
   const paths = [...fileSelection];
   if (paths.length === 0) return;
 
+  // Klawisze kontekstowe zaznaczenia działają wyłącznie bez modyfikatorów —
+  // inaczej np. ⇧⌘Enter jednocześnie otwierałby zaznaczony plik i zoomował panel.
+  if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+
   if (event.key === 'Escape') {
     event.preventDefault();
     clearFileSelection();

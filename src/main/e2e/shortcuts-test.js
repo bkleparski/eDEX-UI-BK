@@ -15,8 +15,10 @@ function runShortcutsTest(window) {
         const report = await window.webContents.executeJavaScript(`new Promise((resolve, reject) => {
           const started = Date.now();
           const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+          const isMac = window.edexCapabilities?.platform === 'darwin';
+          const mod = isMac ? { metaKey: true } : { ctrlKey: true };
           const press = (code, modifiers = {}) => document.dispatchEvent(new KeyboardEvent('keydown', {
-            code, metaKey: true, bubbles: true, cancelable: true, ...modifiers
+            code, ...mod, bubbles: true, cancelable: true, ...modifiers
           }));
           const pressKey = (target, key) => target.dispatchEvent(new KeyboardEvent('keydown', {
             key, code: key, bubbles: true, cancelable: true
@@ -110,12 +112,33 @@ function runShortcutsTest(window) {
             press('KeyC');
             evidence.cmdCFillsFileClipboard = document.getElementById('fileStatusClipboard').textContent.trim() !== '';
 
+            // ⌥⌘C (files.copy-path) kopiuje ścieżki zaznaczonych pozycji do schowka systemowego
+            press('KeyC', { altKey: true });
+            await waitUntil(() => /SKOPIOWANO .*ŚCIEŻ/.test(document.getElementById('fileStatusSelection').textContent), '⌥⌘C kopiowanie ścieżki', 5_000);
+            evidence.altCmdCCopiesPath = /SKOPIOWANO .*ŚCIEŻ/.test(document.getElementById('fileStatusSelection').textContent);
+
+            // ⌘V (files.paste) uruchamia operację wklejania ze schowka FILES (przechwycone bez zapisu na dysk)
+            let pasteTriggered = false;
+            const originalRunFileOperation = window.runFileOperation;
+            window.runFileOperation = (label, task) => {
+              if (label === 'WKLEJANIE…') {
+                pasteTriggered = true;
+                return Promise.resolve();
+              }
+              return originalRunFileOperation(label, task);
+            };
+            press('KeyV');
+            window.runFileOperation = originalRunFileOperation;
+            evidence.cmdVTriggersFilePaste = pasteTriggered;
+
             // ⌘A/⌘C nie działają, gdy fokus jest poza panelem FILES (zostają terminalowi)
             document.querySelectorAll('#fileList .file-row.is-selected').forEach((row) => row.classList.remove('is-selected'));
+            document.getElementById('fileList').blur();
             document.body.focus();
             const beforeOutside = document.getElementById('fileStatusSelection').textContent;
             press('KeyA');
-            evidence.cmdAIgnoredOutsideFiles = document.getElementById('fileStatusSelection').textContent === beforeOutside;
+            evidence.cmdAIgnoredOutsideFiles = document.getElementById('fileStatusSelection').textContent === beforeOutside
+              && document.querySelectorAll('#fileList .file-row.is-selected').length === 0;
             document.getElementById('fileList').focus();
 
             const modeBefore = document.body.dataset.fileBrowserMode;
@@ -131,7 +154,7 @@ function runShortcutsTest(window) {
             evidence.shiftCmdDotRestores = document.body.dataset.dotfilesVisible === dotsBefore;
 
             // ⇧⌘P zostaje wolne (przyszła paleta komend)
-            const reserved = new KeyboardEvent('keydown', { code: 'KeyP', metaKey: true, shiftKey: true, bubbles: true, cancelable: true });
+            const reserved = new KeyboardEvent('keydown', { code: 'KeyP', ...mod, shiftKey: true, bubbles: true, cancelable: true });
             document.dispatchEvent(reserved);
             evidence.shiftCmdPUnclaimed = reserved.defaultPrevented === false;
 
