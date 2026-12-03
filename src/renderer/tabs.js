@@ -21,7 +21,20 @@
 //   workspace-session.js - parseWorkspaceSession, serializeWorkspaceSession, WORKSPACE_SESSION_*
 // Limit 8 PTY (MAX_SESSIONS) bez zmian - to temat osobnej fali.
 
-(() => {
+// Recykling wolnych numerów sesji w zakresie 1..99 (regex /^tty-[0-9]{2}$/ w main.js).
+function allocateFreeSessionNumber(occupiedSessions, startFrom = 1, maxNumber = 99) {
+  const start = ((Math.max(1, startFrom) - 1) % maxNumber) + 1;
+  for (let offset = 0; offset < maxNumber; offset += 1) {
+    const candidate = ((start - 1 + offset) % maxNumber) + 1;
+    const candidateId = `tty-${String(candidate).padStart(2, '0')}`;
+    if (!occupiedSessions.has(candidateId)) {
+      return { number: candidate, nextStart: (candidate % maxNumber) + 1 };
+    }
+  }
+  return { number: null, nextStart: start };
+}
+
+if (typeof window !== 'undefined') (() => {
   const MAX_SESSIONS = 8;
   // Rejestry żywe: konsumenci tylko czytają (get/values/has/size/keys);
   // zapis idzie wyłącznie przez addSession, createTab i handleExit.
@@ -324,8 +337,8 @@
     tabSessions,
     visibleSessions,
     allocateSessionNumber() {
-      const number = nextSessionNumber;
-      nextSessionNumber += 1;
+      const { number, nextStart } = allocateFreeSessionNumber(sessionMap, nextSessionNumber);
+      nextSessionNumber = nextStart;
       return number;
     },
     createTab: createTerminalTab,
@@ -346,3 +359,7 @@
     }
   });
 })();
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = { allocateFreeSessionNumber };
+}

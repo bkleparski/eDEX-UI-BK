@@ -597,6 +597,11 @@ function closeTTYSession(sessionId) {
   hideTTYContextMenu();
   hideTTYRename();
   window.terminalApi.close(sessionId);
+  // Gdy PTY jeszcze nie wystartował lub start zawiódł, main nie wyśle onExit —
+  // posprzątaj sesję od razu, żeby nie blokowała slotu z limitu MAX_SESSIONS.
+  if (!session.online || session.failed) {
+    window.tabsApi.handleExit(sessionId);
+  }
 }
 
 function initializeTTYContextMenu() {

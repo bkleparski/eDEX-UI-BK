@@ -803,6 +803,7 @@ async function createTerminalSession({
   }
 
   const sessionNumber = window.tabsApi.allocateSessionNumber();
+  if (sessionNumber === null) return null;
   const sessionId = `tty-${String(sessionNumber).padStart(2, '0')}`;
   const label = `TTY ${String(sessionNumber).padStart(2, '0')}`;
   const origin = splitFrom ? window.tabsApi.sessions.get(splitFrom) : null;
@@ -924,6 +925,11 @@ async function createTerminalSession({
     };
     if (session.lastCwd) startOptions.cwd = session.lastCwd;
     const startResult = await window.terminalApi.start(sessionId, startOptions);
+    if (window.tabsApi.sessions.get(sessionId) !== session) {
+      // Sesja została zamknięta w trakcie startu PTY — zamknij proces w main i nie ożywiaj jej.
+      window.terminalApi.close(sessionId);
+      return null;
+    }
     session.online = true;
     if (startResult?.shellName) {
       const shellLabel = document.getElementById('terminalShellLabel');
@@ -941,6 +947,7 @@ async function createTerminalSession({
       window.terminalApi.write(sessionId, "clear; printf 'PTY LINK VERIFIED / ZSH READY\\n'\r");
     }
   } catch (error) {
+    if (window.tabsApi.sessions.get(sessionId) !== session) return null;
     session.failed = true;
     terminal.write(`\r\n[ZSH START FAILED: ${error.message}]\r\n`);
     window.tabsApi.updateShellStatus();
