@@ -2,6 +2,10 @@
 
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
+contextBridge.exposeInMainWorld('appApi', Object.freeze({
+  getVersion: () => ipcRenderer.invoke('app:get-version')
+}));
+
 function subscribe(channel, callback) {
   if (typeof callback !== 'function') {
     throw new TypeError('IPC event callback must be a function.');
@@ -29,7 +33,12 @@ contextBridge.exposeInMainWorld('terminalApi', Object.freeze({
 // API needs transient user activation, and an escape sequence arriving from
 // the pty is by definition not one. See src/renderer/osc52-clipboard.js.
 contextBridge.exposeInMainWorld('clipboardApi', Object.freeze({
-  write: (text) => ipcRenderer.invoke('clipboard:write', { text })
+  write: (text) => ipcRenderer.invoke('clipboard:write', { text }),
+  saveImage: () => ipcRenderer.invoke('clipboard:save-image')
+}));
+
+contextBridge.exposeInMainWorld('sshApi', Object.freeze({
+  listHosts: () => ipcRenderer.invoke('ssh:list-hosts')
 }));
 
 contextBridge.exposeInMainWorld('monitoringApi', Object.freeze({

@@ -21,11 +21,13 @@
             <span id="hudHostname">LOCALHOST</span>
           </div>
           <div class="top-status-zone">
+            <button class="top-action hud-label" id="sshToggle" type="button" aria-controls="sshDialog" aria-expanded="false" title="Szybkie połączenie SSH (⇧⌘H)">SSH</button>
             <button class="top-action hud-label" id="assistantToggle" type="button" aria-controls="assistantPanel" aria-expanded="false">AI</button>
             <button class="top-action hud-label" id="settingsToggle" type="button" aria-controls="settingsDialog" aria-expanded="false">SETTINGS</button>
             <div class="shell-status hud-label" id="shellStatus" data-state="starting">
               <span id="shellStatusText">LINK STARTING</span>
             </div>
+            <span class="app-version hud-label" id="appVersion" hidden></span>
           </div>
         </div>
       </header>
@@ -404,6 +406,7 @@
             <span><kbd>⇧⌘L</kbd> SCAN</span>
             <span><kbd>⇧⌘S</kbd> AUDIO</span>
             <span><kbd>⌘T</kbd> TTY</span>
+            <span><kbd>⇧⌘H</kbd> SSH</span>
             <span><kbd>⇧⌘K</kbd> KEYS</span>
           </div>
           <div class="status-chips" aria-label="Stan interfejsu">
@@ -499,6 +502,27 @@
       <img id="fileImagePreviewImage" alt="" hidden>
       <div class="file-image-preview__message hud-label" id="fileImagePreviewMessage" hidden></div>
       <div class="file-image-preview__label" id="fileImagePreviewLabel"></div>
+    </div>
+
+    <div class="settings-backdrop" id="sshDialog" role="dialog" aria-modal="true"
+      aria-labelledby="sshTitle" aria-hidden="true" hidden>
+      <section class="settings-panel ssh-panel panel hud-frame">
+        <header class="settings-heading">
+          <div>
+            <span class="hud-label section-kicker">~/.ssh/config</span>
+            <h2 class="hud-title" id="sshTitle">SSH LAUNCHER</h2>
+          </div>
+          <button class="icon-action hud-label" id="sshClose" type="button">CLOSE</button>
+        </header>
+        <div class="ssh-body">
+          <input class="hud-input ssh-search" id="sshSearchInput" type="text" autocomplete="off"
+            spellcheck="false" placeholder="FILTRUJ HOSTA (NP. S11, CODING, MACMINI)…">
+          <ul class="ssh-host-list" id="sshHostList" role="listbox" aria-label="Hosty SSH"></ul>
+        </div>
+        <footer class="settings-footer">
+          <span class="settings-status hud-label" id="sshStatus" role="status">READY</span>
+        </footer>
+      </section>
     </div>
 
     <div class="settings-backdrop" id="settingsDialog" role="dialog" aria-modal="true"
@@ -653,6 +677,7 @@
     <script src="platform-utils.js"></script>
     <script src="osc7-cwd.js"></script>
     <script src="osc52-clipboard.js"></script>
+    <script src="workspace-session.js"></script>
     <script src="../../node_modules/@xterm/xterm/lib/xterm.js"></script>
     <script src="../../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
     <script src="../../node_modules/@xterm/addon-search/lib/addon-search.js"></script>
@@ -667,5 +692,6 @@
     <script src="assistant-ui.js"></script>
     <script src="filesystem-ui.js"></script>
     <script src="theme-ui.js"></script>
+    <script src="ssh-launcher.js"></script>
   </body>
 </html>

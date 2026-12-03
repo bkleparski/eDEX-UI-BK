@@ -7,7 +7,7 @@
   getTtyContextSessionId, getTtyRenameSessionId, getZoomedSessionId,
   handleTerminalPasteCapture, hidePasteWarning, hideTTYContextMenu, hideTTYRename,
   initializePasteWarning, initializeTTYContextMenu, initializeTerminalSearch,
-  openTerminalSearch, paneLabel, paneZoomPath, pasteWarningSessionId, pasteWarningText,
+  openTerminalSearch, paneLabel, paneZoomPath, pasteClipboardImage, pasteWarningSessionId, pasteWarningText,
   positionTTYOverlay, positionTerminalSearchBar, removePaneContainer, renderPaneChips,
   renderTabLabel, renderTerminalTabLabel, resetTTYName, runTerminalSearch, showPasteWarning,
   showTTYContextMenu, splitActivePane, splitPaneContainer, terminalSearchDecorations,
@@ -254,6 +254,30 @@ function confirmPasteWarning() {
   session?.terminal.paste(text);
 }
 
+async function pasteClipboardImage(session) {
+  if (!session?.online || typeof window.clipboardApi?.saveImage !== 'function') return;
+  try {
+    const result = await window.clipboardApi.saveImage();
+    if (result?.status === 'ok' && result.filePath) {
+      const payload = `${quoteShellPath(result.filePath)} `;
+      window.terminalApi.write(session.id, payload);
+      const sizeKb = Math.max(1, Math.round((result.bytes || 0) / 1024));
+      showClipboardToast(`OBRAZ → ${result.fileName || 'paste.png'} (${sizeKb} KB)`);
+      session.terminal.focus();
+    } else if (result?.status === 'too-large') {
+      showClipboardToast('OBRAZ W SCHOWKU PRZEKRACZA LIMIT 20 MB', 'warn');
+    } else if (result?.status === 'unsupported') {
+      showClipboardToast('WKLEJANIE OBRAZÓW TYLKO W APLIKACJI DESKTOP', 'warn');
+    } else if (result?.status === 'empty') {
+      showClipboardToast('BRAK OBRAZU W SCHOWKU', 'warn');
+    } else if (result?.status === 'error') {
+      showClipboardToast('NIE UDAŁO SIĘ ZAPISAĆ OBRAZU ZE SCHOWKA', 'warn');
+    }
+  } catch {
+    showClipboardToast('NIE UDAŁO SIĘ ZAPISAĆ OBRAZU ZE SCHOWKA', 'warn');
+  }
+}
+
 // Only the terminal's own hidden textarea goes through this gate — anything
 // else (search box, file filter, rename inputs) keeps its native paste.
 // Capture on document so this runs before xterm's own paste listener on the
@@ -264,7 +288,19 @@ function handleTerminalPasteCapture(event) {
   const session = [...terminalSessions.values()].find((candidate) => candidate.terminal.textarea === target);
   if (!session) return;
   const text = event.clipboardData?.getData('text/plain') ?? '';
-  if (!text) return;
+  if (!text) {
+    const items = Array.from(event.clipboardData?.items || []);
+    const types = Array.from(event.clipboardData?.types || []);
+    const hasImageItem = items.some((item) => typeof item.type === 'string' && item.type.startsWith('image/'));
+    const hasImageType = types.some((type) => type.startsWith('image/'));
+    const hasNonImageFile = items.some((item) => item.kind === 'file' && item.type && !item.type.startsWith('image/'));
+    if ((hasImageItem || hasImageType) && !hasNonImageFile && typeof window.clipboardApi?.saveImage === 'function') {
+      event.preventDefault();
+      event.stopPropagation();
+      pasteClipboardImage(session);
+    }
+    return;
+  }
   event.preventDefault();
   event.stopPropagation();
   const lineCount = text.split(/\r\n|\r|\n/).length;
@@ -525,6 +561,7 @@ function commitTTYRename() {
   const manualName = input.value.trim().replace(/\s+/g, ' ').slice(0, 24).trimEnd();
   session.manualName = manualName || null;
   renderTerminalTabLabel(session);
+  saveWorkspaceSessionNow();
   document.body.dataset.ttyRenameCount = String((Number(document.body.dataset.ttyRenameCount) || 0) + 1);
   document.body.dataset.ttyLastRenamedSession = session.id;
   document.body.dataset.ttyLastManualName = session.manualName || '';
@@ -537,6 +574,7 @@ function resetTTYName(sessionId) {
   if (!session) return;
   session.manualName = null;
   renderTerminalTabLabel(session);
+  saveWorkspaceSessionNow();
   document.body.dataset.ttyAutoNameResetCount = String(
     (Number(document.body.dataset.ttyAutoNameResetCount) || 0) + 1
   );

@@ -698,10 +698,15 @@ function commitFileRename() {
   });
 }
 
-function copyPathsToClipboard(paths) {
+async function copyPathsToClipboard(paths) {
   const payload = paths.join('\n');
-  navigator.clipboard?.writeText(payload).catch(() => {});
-  setFileOperationStatus(`SKOPIOWANO ${paths.length === 1 ? 'ŚCIEŻKĘ' : `${paths.length} ŚCIEŻEK`}`);
+  try {
+    const result = await window.clipboardApi?.write(payload);
+    if (result?.status !== 'ok') throw new Error('Clipboard unavailable');
+    setFileOperationStatus(`SKOPIOWANO ${paths.length === 1 ? 'ŚCIEŻKĘ' : `${paths.length} ŚCIEŻEK`}`);
+  } catch {
+    setFileOperationStatus('NIE UDAŁO SIĘ SKOPIOWAĆ ŚCIEŻKI');
+  }
 }
 
 function transferSelection(paths, mode) {

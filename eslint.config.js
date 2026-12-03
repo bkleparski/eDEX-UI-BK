@@ -29,6 +29,8 @@ const rendererSharedGlobals = {
   TERMINAL_COLORS: 'readonly',
   TERMINAL_FONTS: 'readonly',
   THEME_STORAGE_KEY: 'readonly',
+  WORKSPACE_SESSION_STORAGE_KEY: 'readonly',
+  WORKSPACE_SESSION_VERSION: 'readonly',
   accentById: 'readonly',
   activeSessionId: 'readonly',
   activeTabId: 'readonly',
@@ -173,6 +175,8 @@ const rendererSharedGlobals = {
   panelDropTestMarker: 'readonly',
   parseOsc7Cwd: 'readonly',
   parseOsc52Clipboard: 'readonly',
+  parseWorkspaceSession: 'readonly',
+  pasteClipboardImage: 'readonly',
   pasteWarningSessionId: 'readonly',
   pasteWarningText: 'readonly',
   playCommandCompleteSound: 'readonly',
@@ -209,10 +213,14 @@ const rendererSharedGlobals = {
   runFileContextAction: 'readonly',
   runFileOperation: 'readonly',
   runTerminalSearch: 'readonly',
+  sanitizeWorkspaceSession: 'readonly',
   saveTheme: 'readonly',
+  saveWorkspaceSessionNow: 'readonly',
   scheduleImagePreview: 'readonly',
+  scheduleWorkspaceSessionSave: 'readonly',
   secondaryPlatformModifier: 'readonly',
   selectableEntries: 'readonly',
+  serializeWorkspaceSession: 'readonly',
   setFileDropTarget: 'readonly',
   setFileOperationStatus: 'readonly',
   setFileSelection: 'readonly',
@@ -222,6 +230,7 @@ const rendererSharedGlobals = {
   setStackedMeter: 'readonly',
   setSystemGroupVisible: 'readonly',
   setWarningState: 'readonly',
+  showClipboardToast: 'readonly',
   showFileContextMenu: 'readonly',
   showHiddenFiles: 'readonly',
   showImagePreviewImage: 'readonly',
@@ -279,6 +288,7 @@ const rendererSharedGlobals = {
   updateTerminalMetadata: 'readonly',
   updateTerminalSearchCount: 'readonly',
   visibleSessions: 'readonly',
+  workspaceSessionSaveTimer: 'readonly',
   writeSetting: 'readonly',
   zoomedSessionId: 'readonly'
 };
@@ -356,6 +366,21 @@ module.exports = [
     rules: rendererRules
   },
   {
+    files: ['src/renderer/workspace-session.js'],
+    languageOptions: {
+      sourceType: 'script',
+      ecmaVersion: 'latest',
+      globals: {
+        ...rendererEnvGlobals,
+        ...withoutOwn(
+          'WORKSPACE_SESSION_STORAGE_KEY', 'WORKSPACE_SESSION_VERSION',
+          'parseWorkspaceSession', 'sanitizeWorkspaceSession', 'serializeWorkspaceSession'
+        )
+      }
+    },
+    rules: rendererRules
+  },
+  {
     files: ['src/renderer/theme.js'],
     languageOptions: {
       sourceType: 'script',
@@ -407,7 +432,7 @@ module.exports = [
           'getZoomedSessionId', 'handleTerminalPasteCapture', 'hidePasteWarning', 'hideTTYContextMenu',
           'hideTTYRename', 'initializePasteWarning', 'initializeTTYContextMenu',
           'initializeTerminalSearch', 'openTerminalSearch', 'paneLabel', 'paneZoomPath',
-          'pasteWarningSessionId', 'pasteWarningText', 'positionTTYOverlay',
+          'pasteClipboardImage', 'pasteWarningSessionId', 'pasteWarningText', 'positionTTYOverlay',
           'positionTerminalSearchBar', 'removePaneContainer', 'renderPaneChips', 'renderTabLabel',
           'renderTerminalTabLabel', 'resetTTYName', 'runTerminalSearch', 'showPasteWarning',
           'showTTYContextMenu', 'splitActivePane', 'splitPaneContainer', 'terminalSearchDecorations',
@@ -486,13 +511,14 @@ module.exports = [
           'maxTerminalSessions', 'nextSessionNumber', 'nextTabNumber', 'paneResizeObserver',
           'panelDropTestMarker', 'playCommandCompleteSound', 'playInputSound',
           'readSetting', 'recordSystemVisibilityState', 'removeBootListeners', 'removeTerminalTab',
-          'rendererShuttingDown', 'setFileDropTarget', 'setSystemGroupVisible', 'smokeCompleted',
+          'rendererShuttingDown', 'saveWorkspaceSessionNow', 'scheduleWorkspaceSessionSave',
+          'setFileDropTarget', 'setSystemGroupVisible', 'showClipboardToast', 'smokeCompleted',
           'smokeMarker', 'smokeOutput', 'soundEnabled', 'storageKeys', 'switchTerminalSession',
           'switchTerminalTab', 'tabSessions', 'terminalFitFrame', 'terminalFocusRequested',
           'terminalSessions', 'terminalTabs', 'terminalTheme', 'testMode', 'themedTerminalPalette',
           'toggleScanlines', 'toggleSound', 'toggleSystemGroup', 'updateScanlines',
           'updateShellStatus', 'updateSound', 'updateTerminalMetadata', 'visibleSessions',
-          'writeSetting'
+          'workspaceSessionSaveTimer', 'writeSetting'
         )
       }
     },
@@ -502,7 +528,7 @@ module.exports = [
     // assistant-ui.js, filesystem-ui.js and theme-ui.js each wrap their whole
     // body in an IIFE — they only ever *consume* the shared renderer
     // globals, never declare any of them, so no filtering needed here.
-    files: ['src/renderer/assistant-ui.js', 'src/renderer/filesystem-ui.js', 'src/renderer/theme-ui.js'],
+    files: ['src/renderer/assistant-ui.js', 'src/renderer/filesystem-ui.js', 'src/renderer/theme-ui.js', 'src/renderer/ssh-launcher.js'],
     languageOptions: {
       sourceType: 'script',
       ecmaVersion: 'latest',

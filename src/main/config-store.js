@@ -1,10 +1,12 @@
 'use strict';
 
 const fs = require('node:fs');
+const { randomUUID } = require('node:crypto');
 const path = require('node:path');
 const { PROVIDER_IDS } = require('./assistant/contracts');
 
 const CONFIG_VERSION = 1;
+const ENCRYPTED_CONFIG_VERSION = 2;
 const CONFIG_FILE_NAME = 'config.json';
 const PROVIDERS = new Set(Object.values(PROVIDER_IDS));
 const LOCAL_PROVIDERS = new Set([PROVIDER_IDS.OLLAMA, PROVIDER_IDS.LM_STUDIO]);
@@ -91,11 +93,12 @@ function publicConfig(config) {
 }
 
 class ConfigStore {
-  constructor(userDataPath, { fsImpl = fs } = {}) {
+  constructor(userDataPath, { fsImpl = fs, secretStorage = null } = {}) {
     if (typeof userDataPath !== 'string' || !path.isAbsolute(userDataPath)) {
       throw new TypeError('ConfigStore requires an absolute userData path.');
     }
     this.fs = fsImpl;
+    this.secretStorage = secretStorage;
     this.directory = userDataPath;
     this.filePath = path.join(userDataPath, CONFIG_FILE_NAME);
     this.config = null;
@@ -103,12 +106,46 @@ class ConfigStore {
 
   load() {
     if (this.config) return structuredClone(this.config);
+    let raw;
     try {
-      const raw = this.fs.readFileSync(this.filePath, 'utf8');
-      this.config = normalizeConfig(JSON.parse(raw));
+      raw = this.fs.readFileSync(this.filePath, 'utf8');
     } catch (error) {
-      if (error?.code !== 'ENOENT') throw new Error(`Cannot load ${CONFIG_FILE_NAME}: ${error.message}`, { cause: error });
-      this.config = defaultConfig();
+      // eslint-disable-next-line preserve-caught-error -- Avoid exposing filesystem paths in runtime errors.
+      if (error?.code !== 'ENOENT') throw new Error(`Cannot read ${CONFIG_FILE_NAME}.`);
+      const config = defaultConfig();
+      if (this.secretStorage) this.writeConfig(config);
+      this.config = config;
+      return structuredClone(config);
+    }
+
+    let stored;
+    try {
+      stored = JSON.parse(raw);
+    } catch {
+      throw new Error(`Cannot parse ${CONFIG_FILE_NAME}.`);
+    }
+    try {
+      const hasStorageVersion = Object.hasOwn(stored || {}, 'storageVersion');
+      const hasEncryptedSecrets = Object.hasOwn(stored || {}, 'encryptedSecrets');
+      const encrypted = hasStorageVersion || hasEncryptedSecrets;
+      let input = stored;
+      if (encrypted) {
+        if (stored?.storageVersion !== ENCRYPTED_CONFIG_VERSION || !hasEncryptedSecrets
+            || !this.secretStorage || stored.version !== CONFIG_VERSION || stored.secrets !== undefined) {
+          throw new Error('Invalid encrypted configuration envelope.');
+        }
+        const secrets = this.decryptSecrets(stored.encryptedSecrets);
+        input = { ...stored, secrets };
+        delete input.encryptedSecrets;
+        delete input.storageVersion;
+      }
+      const config = normalizeConfig(input);
+      // Migrate existing plaintext settings on first desktop read. Keep the
+      // original file intact unless encryption and the atomic write succeed.
+      if (this.secretStorage && !encrypted) this.writeConfig(config);
+      this.config = config;
+    } catch {
+      throw new Error(`Cannot load ${CONFIG_FILE_NAME}: invalid or unreadable configuration.`);
     }
     return structuredClone(this.config);
   }
@@ -150,26 +187,95 @@ class ConfigStore {
     if (patch.endpoints?.hermesUrl !== undefined) {
       next.endpoints.hermesUrl = normalizeHermesUrl(patch.endpoints.hermesUrl);
     }
-    this.config = normalizeConfig(next);
-    this.save();
+    const config = normalizeConfig(next);
+    this.writeConfig(config);
+    this.config = config;
     return this.getPublic();
   }
 
   save() {
-    if (!this.config) this.config = defaultConfig();
-    this.fs.mkdirSync(this.directory, { recursive: true, mode: 0o700 });
-    const temporaryPath = `${this.filePath}.tmp-${process.pid}-${Date.now()}`;
+    const config = this.config || defaultConfig();
+    this.writeConfig(config);
+    this.config = config;
+  }
+
+  decryptSecrets(ciphertext) {
+    this.assertSecretStorageAvailable();
+    if (typeof ciphertext !== 'string' || ciphertext.length === 0
+        || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(ciphertext)) {
+      throw new Error('Encrypted configuration is malformed.');
+    }
+    const encrypted = Buffer.from(ciphertext, 'base64');
+    if (encrypted.toString('base64') !== ciphertext) throw new Error('Encrypted configuration is malformed.');
+    let secrets;
+    try { secrets = this.secretStorage.decryptString(encrypted); } catch {
+      throw new Error('OS secret storage could not decrypt the configuration.');
+    }
+    let parsed;
+    try { parsed = JSON.parse(secrets); } catch {
+      throw new Error('Encrypted configuration could not be decoded.');
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)
+        || Object.keys(parsed).some((key) => !SECRET_KEYS.includes(key))
+        || SECRET_KEYS.some((key) => typeof parsed[key] !== 'string' || parsed[key].length > 4_096)) {
+      throw new Error('Encrypted configuration contains invalid secrets.');
+    }
+    return parsed;
+  }
+
+  encodeConfig(config) {
+    if (!this.secretStorage) return config;
+    this.assertSecretStorageAvailable();
+    const plaintext = JSON.stringify(config.secrets);
+    let encrypted;
     try {
-      this.fs.writeFileSync(temporaryPath, `${JSON.stringify(this.config, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
+      encrypted = this.secretStorage.encryptString(plaintext);
+      if (!Buffer.isBuffer(encrypted) || encrypted.length === 0
+          || this.secretStorage.decryptString(encrypted) !== plaintext) {
+        throw new Error('verification failed');
+      }
+    } catch {
+      throw new Error('OS secret storage could not encrypt the configuration; configuration was not saved.');
+    }
+    const publicSettings = Object.fromEntries(Object.entries(config).filter(([key]) => key !== 'secrets'));
+    return { ...publicSettings, storageVersion: ENCRYPTED_CONFIG_VERSION, encryptedSecrets: encrypted.toString('base64') };
+  }
+
+  assertSecretStorageAvailable() {
+    let available;
+    let backend;
+    try {
+      available = typeof this.secretStorage.isEncryptionAvailable === 'function'
+        && this.secretStorage.isEncryptionAvailable();
+      if (typeof this.secretStorage.getSelectedStorageBackend === 'function') {
+        backend = this.secretStorage.getSelectedStorageBackend();
+      }
+    } catch {
+      throw new Error('OS secret storage is unavailable.');
+    }
+    if (!available) {
+      throw new Error('OS secret storage is unavailable.');
+    }
+    if (backend === 'basic_text') {
+      throw new Error('OS secret storage backend is not secure.');
+    }
+  }
+
+  writeConfig(config) {
+    const temporaryPath = `${this.filePath}.tmp-${randomUUID()}`;
+    const contents = `${JSON.stringify(this.encodeConfig(config), null, 2)}\n`;
+    try {
+      this.fs.mkdirSync(this.directory, { recursive: true, mode: 0o700 });
+      this.fs.writeFileSync(temporaryPath, contents, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
       this.fs.renameSync(temporaryPath, this.filePath);
       this.fs.chmodSync(this.filePath, 0o600);
-    } catch (error) {
+    } catch {
       try {
         this.fs.unlinkSync(temporaryPath);
       } catch {
         // The temporary file may not have been created.
       }
-      throw error;
+      throw new Error(`Cannot save ${CONFIG_FILE_NAME}.`);
     }
   }
 }
@@ -177,6 +283,7 @@ class ConfigStore {
 module.exports = {
   CONFIG_FILE_NAME,
   CONFIG_VERSION,
+  ENCRYPTED_CONFIG_VERSION,
   ConfigStore,
   LOCAL_PROVIDERS,
   SECRET_KEYS,

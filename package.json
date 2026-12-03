@@ -1,6 +1,6 @@
 {
   "name": "ebartnet-ui",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "private": true,
   "author": "Bartłomiej Kleparski",
   "description": "EBARTNET-UI — a multi-platform (macOS, Linux, Windows) terminal with a Tron-inspired HUD, live telemetry, file browser and a multi-provider AI assistant.",
@@ -36,12 +36,12 @@
     "start": "electron .",
     "web": "node src/server/index.js",
     "dist": "electron-builder --mac --arm64",
-    "install:app": "npm run dist && rm -rf /Applications/EBARTNET-UI.app && cp -R dist/mac-arm64/EBARTNET-UI.app /Applications/ && xattr -dr com.apple.quarantine /Applications/EBARTNET-UI.app && echo 'EBARTNET-UI zainstalowany w /Applications'",
-    "postinstall": "npm run rebuild:native",
+    "install:app": "bash scripts/update-macos.sh",
+    "postinstall": "node node_modules/electron/install.js && npm run rebuild:native",
     "rebuild:native": "electron-builder install-app-deps",
     "lint": "eslint .",
     "test": "npm run lint && npm run test:unit",
-    "test:unit": "node --test",
+    "test:unit": "node --test test/*.test.js test/renderer/*.test.js test/assistant/*.test.js",
     "test:providers:local": "node scripts/local-provider-check.js",
     "test:cli:local": "node scripts/local-cli-check.js",
     "test:providers:cloud": "node scripts/cloud-provider-check.js",
@@ -49,7 +49,8 @@
     "test:visual": "EDEX_VISUAL_TEST=1 electron .",
     "test:assistant-ui": "EDEX_ASSISTANT_VISUAL_TEST=1 electron .",
     "test:files": "EDEX_FILES_TEST=1 electron .",
-    "test:panes": "EDEX_PANES_TEST=1 electron ."
+    "test:panes": "EDEX_PANES_TEST=1 electron .",
+    "test:storage": "EDEX_STORAGE_TEST=1 electron ."
   },
   "dependencies": {
     "@xterm/addon-fit": "^0.11.0",
@@ -58,14 +59,14 @@
     "@xterm/addon-webgl": "^0.19.0",
     "@xterm/xterm": "^6.0.0",
     "node-pty": "^1.1.0",
-    "systeminformation": "^5.33.1",
+    "systeminformation": "^5.33.19",
     "ws": "^8.21.3"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "electron": "^43.7.7",
-    "electron-builder": "^26.15.3",
-    "eslint": "^10.9.1",
+    "electron": "^43.8.6",
+    "electron-builder": "^26.18.0",
+    "eslint": "^10.14.0",
     "globals": "^17.11.0"
   },
   "build": {
@@ -103,6 +104,10 @@
       "output": "dist"
     },
     "mac": {
+      "entitlements": "build/entitlements.mac.plist",
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "EBARTNET-UI potrzebuje mikrofonu do funkcji głosowych programów uruchamianych w terminalu."
+      },
       "category": "public.app-category.developer-tools",
       "icon": "build/icon.icns",
       "identity": "-",

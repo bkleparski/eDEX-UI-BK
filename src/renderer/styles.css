@@ -266,6 +266,16 @@ body.keyboard-on .app-shell {
   text-align: right;
 }
 
+.app-version {
+  flex-shrink: 0;
+  padding-left: 12px;
+  border-left: 1px solid rgb(var(--cyan-rgb) / .3);
+  color: var(--text-secondary);
+  font-size: 10px;
+  letter-spacing: .06em;
+  white-space: nowrap;
+}
+
 .shell-status[data-state="online"] {
   color: var(--text-bright);
 }
@@ -1021,6 +1031,99 @@ body.system-panel-hidden.network-panel-hidden .workspace {
 .tty-pane-chip[disabled] {
   opacity: .35;
   cursor: default;
+}
+
+/* Quick SSH launcher modal (~/.ssh/config) */
+.ssh-panel {
+  width: min(560px, 92vw);
+  max-height: min(560px, 82vh);
+}
+
+.ssh-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 16px;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.ssh-search {
+  width: 100%;
+}
+
+.ssh-host-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-y: auto;
+  max-height: 360px;
+  scrollbar-color: var(--cyan-dim) var(--bg-grid);
+  scrollbar-width: thin;
+}
+
+.ssh-host-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 8px;
+  border: 1px solid rgb(var(--cyan-rgb) / .18);
+  background: rgb(var(--cyan-rgb) / .03);
+  transition: border-color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
+}
+
+.ssh-host-row.is-selected,
+.ssh-host-row:hover {
+  border-color: var(--cyan);
+  background: rgb(var(--cyan-rgb) / .1);
+}
+
+.ssh-host-main {
+  appearance: none;
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ssh-host-alias {
+  font-family: var(--font-terminal);
+  font-size: 12px;
+  color: var(--text-bright);
+  letter-spacing: .04em;
+}
+
+.ssh-host-meta {
+  font-size: 9px;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.ssh-host-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.ssh-empty {
+  padding: 18px 8px;
+  text-align: center;
+  color: var(--text-secondary);
 }
 
 .xterm {
@@ -3683,8 +3786,21 @@ body.files-resizing {
    `.terminal-heading .hud-label` sizing layer higher up in this file would
    otherwise win on specificity regardless of position (see the note in the
    project doc — this exact trap has bitten three times). */
+.terminal-heading:has(.clipboard-toast) {
+  position: relative;
+}
+
 .terminal-heading .clipboard-toast {
-  flex: 0 0 auto;
+  /* A fourth grid cell would add a row and resize xterm, clearing its selection. */
+  position: absolute;
+  top: 100%;
+  right: 0;
+  z-index: 5;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
   padding: 2px 8px;
   border: 1px solid rgb(var(--cyan-rgb) / .55);
   border-radius: 2px;

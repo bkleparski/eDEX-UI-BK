@@ -159,6 +159,7 @@ whatever platform you're on, so there's nothing to remember or translate yoursel
 | `⇧⌘⏎` | Toggle full-pane zoom for the focused pane |
 | `⌘F` | Search the scrollback (opens the FILES filter instead if that panel has real focus) |
 | `⌘K` | Clear the active pane's scrollback |
+| Right-click selected terminal text | Copy the selection to the system clipboard |
 
 Panes nest to any depth, and each one runs its own shell. Drag a border to rebalance a pair
 (no pane shrinks below 12%), and the focused pane is outlined once a tab holds more than one.
@@ -172,6 +173,11 @@ the process it is running. Click a chip to focus that pane, right-click it to re
 that pane alone. A pane that just finished a command running ≥15s lights up its chip (and tab,
 if it's not the focused pane) with a small dot — with an optional two-tone chime if keystroke
 sounds are on — so you notice a long build finishing in a pane you're not watching.
+
+**Copy with the mouse.** Select terminal text and right-click inside that pane to copy it,
+including line breaks. A `SKOPIOWANO DO SCHOWKA` receipt confirms success. This works in
+each tab and split pane, even when OSC 52 writes are disabled. Without a selection,
+right-click keeps its normal behavior and leaves the clipboard unchanged.
 
 **Clipboard over OSC 52.** Programs running in the terminal can put text on the system clipboard by
 emitting `ESC ]52;c;<base64> BEL`, which is what makes `y` in a remote `vim` or a `tmux` copy-mode
@@ -253,11 +259,30 @@ deliberately **not** reachable from the shell.
 
 ### Configuration and keys
 
-API keys are entered in `SETTINGS` and stored in `config.json` inside Electron's `userData`
-directory with `0600` permissions. **They are stored in plaintext** — a deliberate trade-off
-for a single-user local tool, not a recommendation. The renderer process never receives key
-values, only whether a key is configured. Conversation history lives in memory only and is
-never written to disk.
+API keys are entered in `SETTINGS`. The desktop app encrypts them with Electron `safeStorage`
+(Keychain on macOS) before atomically saving `config.json` with `0600` permissions. Existing
+plaintext settings and the legacy `edex-ui-bk` profile migrate on startup. Encryption or
+decryption failures stop loading/saving rather than discarding keys or writing plaintext.
+Keep access to the OS key store; encrypted settings are not portable to a different account.
+Ad hoc macOS builds may request Keychain access again after an update; Developer ID signing
+is recommended for distribution. The renderer receives configured flags, never key values.
+Conversation history stays in memory. The separate Node/web deployment has no Electron
+Keychain: its settings remain owner-only plaintext in its own data directory.
+
+### Update and reinstall on macOS
+
+Run from **Terminal.app**, after saving work in eDEX terminals:
+
+```bash
+bash /Users/bartek/Projekty/4-web/eDEX-UI-BK/scripts/update-macos.sh
+```
+
+The script installs the exact lockfile dependencies, runs tests, builds a native macOS app,
+then stages and verifies it before replacing `/Applications/EBARTNET-UI.app`. The previous
+application is kept in `~/Library/Application Support/EBARTNET-UI/backups`; user settings are preserved.
+It does not pull Git changes or remove macOS quarantine. `--install-only` installs an already
+built bundle. A trusted Developer ID certificate and Apple notarization credentials are
+required for a notarized distribution; local builds use an ad hoc signature by default.
 
 ## Platform notes
 
@@ -360,6 +385,13 @@ Prints a URL with a token on stdout — `http://127.0.0.1:3040/?token=…` — o
 Set `EDEX_WEB_TOKEN` yourself to pin it instead of getting a random one every run (at least 32
 characters, e.g. `openssl rand -hex 32` — the server refuses shorter or placeholder values); `EDEX_WEB_PORT`
 (default `3040`) and `EDEX_WEB_BIND` (default `127.0.0.1`) are also overridable.
+
+WebSocket connections additionally require an exact allowed browser Origin. Defaults allow
+only HTTP localhost, 127.0.0.1 and [::1] at the configured port. For a reverse proxy or tunnel,
+set `EDEX_WEB_ORIGINS=https://terminal.example.com` (comma-separated exact origins if needed).
+No wildcard, missing Origin, sibling subdomain or different port is accepted. Proxy/Host
+headers cannot expand the allowlist. A valid token is still required. Docker deployments can
+pass the same variable through the service's environment.
 
 **Run it in Docker** (the way to run it headless — a VPS, a container, anywhere without a
 desktop session; native Linux/Windows/macOS builds cover the desktop case, see Download above):

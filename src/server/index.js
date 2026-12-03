@@ -18,6 +18,8 @@ const os = require('node:os');
 const path = require('node:path');
 const pty = require('node-pty');
 const { WebSocketServer } = require('ws');
+const { version: appVersion } = require('../../package.json');
+const { configuredOrigins, createRequestAuth } = require('./request-auth');
 const { AssistantService } = require('../main/assistant/assistant-service');
 const { LMStudioProvider } = require('../main/assistant/lmstudio-provider');
 const { OllamaProvider } = require('../main/assistant/ollama-provider');
@@ -29,6 +31,7 @@ const {
   createImagePreviewCache, defaultImagePreviewEncode, previewImageFile, listDirectoryFiles, listTerminalFiles
 } = require('../main/files-operations');
 const { createMonitoringSession, collectMonitoringSample, MONITOR_INTERVAL_MS } = require('../main/monitoring');
+const { listSshHosts } = require('../main/ssh-hosts');
 const { collectTerminalMetadata, defaultShell, defaultStartupCwd, shellDisplayName, shellSpawnArgs, reportTerminalCwd } = require('../main/terminal-metadata');
 const { ensureThemesDirectory, readCustomThemes } = require('../main/themes');
 
@@ -66,6 +69,11 @@ if (PINNED_TOKEN) {
 const TOKEN = PINNED_TOKEN || crypto.randomUUID();
 const SHELL = process.env.EDEX_WEB_SHELL || defaultShell();
 const TOKEN_COOKIE = 'edex_web_token';
+const authorizeRequest = createRequestAuth({
+  token: TOKEN,
+  cookieName: TOKEN_COOKIE,
+  origins: configuredOrigins(process.env.EDEX_WEB_ORIGINS, PORT)
+});
 const TERMINAL_METADATA_INTERVAL_MS = 500;
 const MAX_TERMINALS_PER_CONNECTION = 8;
 const FILE_WATCH_DEBOUNCE_MS = 200;
@@ -112,36 +120,6 @@ function validSessionId(value) {
 // EDEX_WEB_TOKEN). It is accepted as a `?token=` query param on first visit,
 // then remembered via an HttpOnly cookie so later navigations/reloads and
 // the WS upgrade don't need to carry it in the URL.
-
-function parseCookies(header) {
-  const cookies = new Map();
-  if (typeof header !== 'string') return cookies;
-  for (const part of header.split(';')) {
-    const separatorIndex = part.indexOf('=');
-    if (separatorIndex === -1) continue;
-    const key = part.slice(0, separatorIndex).trim();
-    const value = part.slice(separatorIndex + 1).trim();
-    if (key) cookies.set(key, decodeURIComponent(value));
-  }
-  return cookies;
-}
-
-function timingSafeTokenEquals(candidate) {
-  if (typeof candidate !== 'string' || candidate.length === 0) return false;
-  const expected = Buffer.from(TOKEN);
-  const actual = Buffer.from(candidate);
-  if (expected.length !== actual.length) return false;
-  return crypto.timingSafeEqual(expected, actual);
-}
-
-function extractRequestToken(req, requestUrl) {
-  const queryToken = requestUrl.searchParams.get('token');
-  if (timingSafeTokenEquals(queryToken)) return queryToken;
-  const cookies = parseCookies(req.headers.cookie);
-  const cookieToken = cookies.get(TOKEN_COOKIE);
-  if (timingSafeTokenEquals(cookieToken)) return cookieToken;
-  return null;
-}
 
 // --- Static file serving + CSP/script-injection transform on index.html ---
 
@@ -208,12 +186,12 @@ function serveStatic(req, res, pathname) {
 // --- HTTP server --------------------------------------------------------
 
 const server = http.createServer((req, res) => {
-  const requestUrl = new URL(req.url, `http://${req.headers.host}`);
-  const token = extractRequestToken(req, requestUrl);
-  if (!token) {
+  const authorized = authorizeRequest(req);
+  if (!authorized) {
     res.writeHead(401, { 'content-type': 'text/plain; charset=utf-8' }).end('Unauthorized.');
     return;
   }
+  const { requestUrl, token } = authorized;
   if (requestUrl.searchParams.has('token')) {
     res.setHeader('set-cookie', `${TOKEN_COOKIE}=${encodeURIComponent(token)}; HttpOnly; SameSite=Strict; Path=/`);
   }
@@ -229,8 +207,7 @@ const server = http.createServer((req, res) => {
 const wss = new WebSocketServer({ noServer: true });
 
 server.on('upgrade', (req, socket, head) => {
-  const requestUrl = new URL(req.url, `http://${req.headers.host}`);
-  if (requestUrl.pathname !== '/ws' || !extractRequestToken(req, requestUrl)) {
+  if (!authorizeRequest(req, { websocket: true })) {
     socket.destroy();
     return;
   }
@@ -486,11 +463,21 @@ async function handleTerminalStart(state, args) {
 
   const cols = Number.isInteger(dimensions.cols) ? Math.min(Math.max(dimensions.cols, 2), 500) : 80;
   const rows = Number.isInteger(dimensions.rows) ? Math.min(Math.max(dimensions.rows, 1), 300) : 24;
+  const requestedCwd = validDirectoryPath(dimensions.cwd);
+  let startupCwd = null;
+  if (requestedCwd) {
+    try {
+      if (fs.statSync(requestedCwd).isDirectory()) startupCwd = requestedCwd;
+    } catch {
+      // Fall back to defaultStartupCwd if saved directory no longer exists.
+    }
+  }
+  if (!startupCwd) startupCwd = defaultStartupCwd();
   const terminal = pty.spawn(SHELL, shellSpawnArgs(), {
     name: 'xterm-256color',
     cols,
     rows,
-    cwd: defaultStartupCwd(),
+    cwd: startupCwd,
     env: { ...process.env, SHELL, TERM: 'xterm-256color', COLORTERM: 'truecolor' }
   });
 
@@ -571,8 +558,10 @@ const HANDLERS = {
   'filesApi:unwatch': (state) => disposeFileWatcher(state),
 
   'themesApi:listCustom': () => readCustomThemes(THEMES_DIR),
+  'sshApi:listHosts': () => ({ status: 'ok', hosts: listSshHosts() }),
 
   'settingsApi:get': () => configStore.getPublic(),
+  'appApi:getVersion': () => appVersion,
   'settingsApi:update': (state, [patch]) => {
     const updated = configStore.update(patch);
     configureCloudProviders(configStore, providerRegistry);

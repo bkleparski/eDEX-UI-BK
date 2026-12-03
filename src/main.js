@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, shell } = require('electron');
+const { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, safeStorage, shell } = require('electron');
 const { randomUUID } = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -13,6 +13,7 @@ const { LocalCliBridge } = require('./main/assistant/local-cli-bridge');
 const { OllamaProvider } = require('./main/assistant/ollama-provider');
 const { configureCloudProviders, requireConfiguredCloudProvider, assistantErrorPayload } = require('./main/assistant/orchestration');
 const { ProviderRegistry } = require('./main/assistant/provider-registry');
+const { saveClipboardImage } = require('./main/clipboard-image');
 const { ConfigStore } = require('./main/config-store');
 const {
   IMAGE_PREVIEW_MAX_BYTES, validDirectoryPath, validEntryPaths, validEntryName, pathExists,
@@ -20,11 +21,13 @@ const {
 } = require('./main/files-operations');
 const { safeLabel } = require('./main/format-utils');
 const { MONITOR_INTERVAL_MS, createMonitoringSession, collectMonitoringSample } = require('./main/monitoring');
+const { listSshHosts } = require('./main/ssh-hosts');
 const {
   collectTerminalMetadata, defaultShell, defaultStartupCwd, shellDisplayName, shellSpawnArgs, win32ShellArgs,
   reportTerminalCwd
 } = require('./main/terminal-metadata');
 const { ensureThemesDirectory, readCustomThemes } = require('./main/themes');
+const { installMicrophoneMenu } = require('./main/microphone-access');
 
 const isSmokeTest = process.env.EDEX_SMOKE_TEST === '1';
 const isVisualTest = process.env.EDEX_VISUAL_TEST === '1';
@@ -32,7 +35,8 @@ const isAssistantVisualTest = process.env.EDEX_ASSISTANT_VISUAL_TEST === '1';
 const forceOfflineTest = process.env.EDEX_FORCE_OFFLINE_TEST === '1';
 const isFilesTest = process.env.EDEX_FILES_TEST === '1';
 const isPanesTest = process.env.EDEX_PANES_TEST === '1';
-const isAutomatedTest = isSmokeTest || isVisualTest || isAssistantVisualTest || isFilesTest || isPanesTest;
+const isStorageTest = ['1', 'verify'].includes(process.env.EDEX_STORAGE_TEST);
+const isAutomatedTest = isSmokeTest || isVisualTest || isAssistantVisualTest || isFilesTest || isPanesTest || isStorageTest;
 const visualTestWidth = Math.max(960, Number.parseInt(process.env.EDEX_VISUAL_WIDTH, 10) || 1440);
 const visualTestHeight = Math.max(640, Number.parseInt(process.env.EDEX_VISUAL_HEIGHT, 10) || 900);
 const minimumVisualTerminalWidthWithFilesPanel = visualTestWidth < 1200 ? 260 : 350;
@@ -73,8 +77,13 @@ const IMAGE_PREVIEW_MAX_SOURCE_DIMENSION = 480;
 const imagePreviewCache = createImagePreviewCache();
 
 if (isAutomatedTest) {
-  const testKind = isSmokeTest ? 'smoke' : isAssistantVisualTest ? 'assistant' : isFilesTest ? 'files' : 'visual';
+  const testKind = isStorageTest ? 'storage' : isSmokeTest ? 'smoke' : isAssistantVisualTest ? 'assistant' : isFilesTest ? 'files' : 'visual';
   app.setPath('userData', path.join(os.tmpdir(), `edex-ui-bk-${testKind}-${process.pid}`));
+  if (isStorageTest && process.env.EDEX_STORAGE_TEST === 'verify') {
+    const testDirectory = process.env.EDEX_STORAGE_TEST_DIR;
+    if (!testDirectory || !path.isAbsolute(testDirectory)) throw new Error('Missing OS storage test directory.');
+    app.setPath('userData', testDirectory);
+  }
 }
 
 function isTrustedSender(event) {
@@ -276,7 +285,16 @@ function registerTerminalIpc() {
     const assistantBinPath = path.join(resourcesRoot, 'bin');
     const osc7ScriptPath = path.join(resourcesRoot, 'shell-integration', 'osc7-prompt.ps1');
     const spawnArgs = process.platform === 'win32' ? win32ShellArgs(shell, osc7ScriptPath) : shellSpawnArgs();
-    const startupCwd = defaultStartupCwd();
+    const requestedCwd = validDirectoryPath(options.cwd);
+    let startupCwd = null;
+    if (requestedCwd) {
+      try {
+        if (fs.statSync(requestedCwd).isDirectory()) startupCwd = requestedCwd;
+      } catch {
+        // Saved directory may have been deleted or unmounted; fall back cleanly.
+      }
+    }
+    if (!startupCwd) startupCwd = defaultStartupCwd();
     const terminal = pty.spawn(shell, spawnArgs, {
       name: 'xterm-256color',
       cols,
@@ -377,6 +395,18 @@ function registerTerminalIpc() {
     }
     clipboard.writeText(text);
     return { status: 'ok', bytes: Buffer.byteLength(text, 'utf8') };
+  });
+
+  // Saves an OS clipboard screenshot/image to a private 0700 temp folder so
+  // Cmd+V / Ctrl+V inside the terminal pastes its shell-quoted file path.
+  ipcMain.handle('clipboard:save-image', (event) => {
+    requireTrustedSender(event);
+    return saveClipboardImage({ clipboardImpl: clipboard, tempDir: os.tmpdir() });
+  });
+
+  ipcMain.handle('ssh:list-hosts', (event) => {
+    requireTrustedSender(event);
+    return { status: 'ok', hosts: listSshHosts() };
   });
 
   ipcMain.on('terminal:smoke-result', (event, result) => {
@@ -746,6 +776,14 @@ function createWindow() {
     }
   });
 
+  // The HUD is local-only. Links use the validated assistant:open-source IPC.
+  window.webContents.on('will-navigate', (event) => event.preventDefault());
+  window.webContents.on('will-frame-navigate', (event) => event.preventDefault());
+  window.webContents.on('will-attach-webview', (event) => event.preventDefault());
+  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  window.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+  window.webContents.session.setPermissionCheckHandler(() => false);
+
   window.loadFile(
     path.join(__dirname, 'renderer', 'index.html'),
     isAutomatedTest
@@ -789,20 +827,30 @@ function migrateLegacyUserData() {
   if (legacyPath === currentPath) return;
   const currentConfig = path.join(currentPath, 'config.json');
   const legacyConfig = path.join(legacyPath, 'config.json');
-  try {
-    if (fs.existsSync(currentConfig) || !fs.existsSync(legacyConfig)) return;
-    fs.mkdirSync(currentPath, { recursive: true });
-    fs.copyFileSync(legacyConfig, currentConfig);
-    fs.chmodSync(currentConfig, 0o600);
-  } catch (error) {
-    console.error(`Could not migrate legacy configuration: ${error.message}`);
-  }
+  if (!fs.existsSync(legacyConfig)) return;
+  // Protect the retained legacy copy too, before copying it to the new profile.
+  new ConfigStore(legacyPath, { secretStorage: safeStorage }).get();
+  if (fs.existsSync(currentConfig)) return;
+  fs.mkdirSync(currentPath, { recursive: true, mode: 0o700 });
+  fs.copyFileSync(legacyConfig, currentConfig, fs.constants.COPYFILE_EXCL);
+  fs.chmodSync(currentConfig, 0o600);
 }
 
 app.whenReady().then(async () => {
+  if (!isAutomatedTest) installMicrophoneMenu(require('electron'));
+  if (isStorageTest) {
+    try {
+      await require('./main/e2e/storage-test').runStorageTest({ app, safeStorage });
+      app.exit(0);
+    } catch {
+      console.error('OS storage test failed. No user configuration was accessed.');
+      app.exit(1);
+    }
+    return;
+  }
   migrateLegacyUserData();
   ensureThemesDirectory(themesDirectory());
-  configStore = new ConfigStore(app.getPath('userData'));
+  configStore = new ConfigStore(app.getPath('userData'), { secretStorage: safeStorage });
   providerRegistry = new ProviderRegistry([new OllamaProvider(), new LMStudioProvider()]);
   configureCloudProviders(configStore, providerRegistry);
   assistantService = new AssistantService({ registry: providerRegistry, configStore });
@@ -813,6 +861,10 @@ app.whenReady().then(async () => {
     console.error(`Local assistant CLI bridge unavailable: ${error.message}`);
   }
   registerTerminalIpc();
+  ipcMain.handle('app:get-version', (event) => {
+    requireTrustedSender(event);
+    return app.getVersion();
+  });
   registerFilesIpc();
   registerMonitoringIpc();
   registerAssistantIpc();
@@ -822,6 +874,12 @@ app.whenReady().then(async () => {
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
+}).catch(() => {
+  // Never include provider keys or raw configuration/parser errors in logs.
+  console.error('Application startup failed. Check access to the OS key store and configuration.');
+  dialog.showErrorBox('EBARTNET-UI - konfiguracja',
+    'Nie udało się bezpiecznie odczytać konfiguracji. Sprawdź dostęp do pęku kluczy. Nie kasuj pliku config.json.');
+  app.exit(1);
 });
 
 app.on('window-all-closed', () => {

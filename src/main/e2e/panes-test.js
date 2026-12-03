@@ -4,12 +4,14 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { app } = require('electron');
+const { checkTerminalClipboard } = require('./clipboard-test');
 
 function runPanesTest(window) {
 
     window.webContents.once('did-finish-load', () => {
       setTimeout(async () => {
         try {
+          await checkTerminalClipboard(window);
           // Captured while the three-pane layout is still on screen — the run
           // tears it down again a step later.
           const screenshotPath = (async () => {

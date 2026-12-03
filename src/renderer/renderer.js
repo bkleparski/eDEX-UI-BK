@@ -12,12 +12,13 @@
   maxTerminalSessions, nextSessionNumber, nextTabNumber, paneResizeObserver,
   panelDropTestMarker, playCommandCompleteSound, playInputSound, readSetting,
   recordSystemVisibilityState, removeBootListeners, removeTerminalTab, rendererShuttingDown, runSmokeClipboardCheck,
+  saveWorkspaceSessionNow, scheduleWorkspaceSessionSave,
   setFileDropTarget, setSystemGroupVisible, showClipboardToast, smokeCompleted, smokeMarker, smokeOutput,
   soundEnabled, storageKeys, switchTerminalSession, switchTerminalTab, tabSessions,
   terminalFitFrame, terminalFocusRequested, terminalSessions, terminalTabs, terminalTheme,
   testMode, themedTerminalPalette, toggleScanlines, toggleSound, toggleSystemGroup,
   updateScanlines, updateShellStatus, updateSound, updateTerminalMetadata, visibleSessions,
-  writeSetting
+  workspaceSessionSaveTimer, writeSetting
 */
 
 const storageKeys = Object.freeze({
@@ -81,6 +82,51 @@ let soundEnabled = false;
 let fileDragDepth = 0;
 let dropTestOutput = '';
 let rendererShuttingDown = false;
+let workspaceSessionSaveTimer = null;
+
+function saveWorkspaceSessionNow() {
+  if (testMode) return;
+  clearTimeout(workspaceSessionSaveTimer);
+  workspaceSessionSaveTimer = null;
+  const tabOrder = [...terminalTabs.values()];
+  if (tabOrder.length === 0) return;
+  const tabs = [];
+  let activeTabIndex = 0;
+  for (const tab of tabOrder) {
+    const panes = tabSessions(tab.id);
+    if (panes.length === 0) continue;
+    if (tab.id === activeTabId) activeTabIndex = tabs.length;
+    const activePaneIdx = Math.max(0, panes.findIndex((item) => item.id === tab.activePaneId));
+    tabs.push({
+      activePaneIndex: activePaneIdx,
+      panes: panes.map((item) => ({
+        cwd: item.lastCwd || null,
+        manualName: item.manualName || null,
+        direction: item.container.parentElement?.classList.contains('terminal-split')
+          && item.container.parentElement.dataset.direction === 'column'
+          ? 'column'
+          : 'row'
+      }))
+    });
+  }
+  const serialized = serializeWorkspaceSession({
+    version: WORKSPACE_SESSION_VERSION,
+    activeTabIndex,
+    tabs
+  });
+  if (!serialized) return;
+  try {
+    window.localStorage.setItem(WORKSPACE_SESSION_STORAGE_KEY, serialized);
+  } catch {
+    // Ignore storage quota / disabled storage errors.
+  }
+}
+
+function scheduleWorkspaceSessionSave() {
+  if (testMode || rendererShuttingDown) return;
+  clearTimeout(workspaceSessionSaveTimer);
+  workspaceSessionSaveTimer = setTimeout(saveWorkspaceSessionNow, 400);
+}
 
 // xterm.js paints to a canvas, so the appearance chosen in SETTINGS reaches it
 // through terminal options rather than CSS custom properties.
@@ -719,6 +765,7 @@ function switchTerminalSession(sessionId) {
   updateShellStatus();
   refreshFileBrowser();
   focusTerminal();
+  saveWorkspaceSessionNow();
 }
 
 function handleTerminalExit(sessionId) {
@@ -760,6 +807,7 @@ function handleTerminalExit(sessionId) {
       refreshFileBrowser();
     }
     fitActiveTerminal();
+    saveWorkspaceSessionNow();
     return;
   }
 
@@ -768,6 +816,7 @@ function handleTerminalExit(sessionId) {
   if (remainingTabs.length > 0) {
     if (wasActive) switchTerminalTab(remainingTabs[Math.min(tabIndex, remainingTabs.length - 1)]);
     else refreshFileBrowser();
+    saveWorkspaceSessionNow();
     return;
   }
 
@@ -787,6 +836,11 @@ function updateTerminalMetadata(updates) {
     const context = typeof metadata.label === 'string' && metadata.label ? metadata.label : '~';
     session.autoContext = context;
     session.autoTitle = metadata.idle ? metadata.cwd || metadata.command || context : metadata.command || context;
+    session.runningSsh = metadata.processName === 'ssh';
+    if (metadata.idle && !session.sshAlias && typeof metadata.cwd === 'string' && metadata.cwd && metadata.cwd !== session.lastCwd) {
+      session.lastCwd = metadata.cwd;
+      scheduleWorkspaceSessionSave();
+    }
     renderTerminalTabLabel(session);
     if (terminalTabs.get(session.tabId)?.activePaneId === session.id) {
       session.tab.dataset.processName = metadata.processName || '';
@@ -964,7 +1018,44 @@ function runSmokeClipboardCheck(sessionId) {
   poll();
 }
 
-async function createTerminalSession({ tabId = null, splitFrom = null, direction = 'row' } = {}) {
+function initializeTerminalClipboard(container, terminal) {
+  // Capture before xterm can alter the selection or send a mouse report to
+  // vim/tmux. Without a selection, keep the application's normal mouse handling.
+  for (const type of ['mousedown', 'mouseup']) {
+    container.addEventListener(type, (event) => {
+      if (event.button !== 2 || !terminal.hasSelection()) return;
+      event.preventDefault();
+      event.stopPropagation();
+    }, true);
+  }
+  container.addEventListener('contextmenu', async (event) => {
+    const text = terminal.getSelection();
+    if (!text) return;
+    event.preventDefault();
+    event.stopPropagation();
+    // Explicit user copying is independent of the remote OSC 52 preference.
+    // Keep the selection, including whitespace and newlines, exactly as xterm
+    // returns it. This path never pastes or writes anything to the shell.
+    try {
+      const result = await window.clipboardApi?.write(text);
+      if (result?.status === 'ok') showClipboardToast(`SKOPIOWANO DO SCHOWKA ← ${result.bytes} B`);
+      else if (result?.status === 'blocked') showClipboardToast('SCHOWEK ZABLOKOWANY PRZEZ PRZEGLĄDARKĘ', 'warn');
+      else showClipboardToast('ZAPIS DO SCHOWKA ODRZUCONY', 'warn');
+    } catch {
+      showClipboardToast('NIE UDAŁO SIĘ SKOPIOWAĆ DO SCHOWKA', 'warn');
+    }
+  }, true);
+}
+
+async function createTerminalSession({
+  tabId = null,
+  splitFrom = null,
+  direction = 'row',
+  initialCwd = null,
+  manualName = null,
+  sshAlias = null,
+  activate = true
+} = {}) {
   if (terminalSessions.size >= maxTerminalSessions) {
     terminalSessions.get(activeSessionId)?.terminal.write(`\r\n[TTY LIMIT: ${maxTerminalSessions}]\r\n`);
     return null;
@@ -1012,7 +1103,14 @@ async function createTerminalSession({ tabId = null, splitFrom = null, direction
   // the resources/*.ps1 prompt wrapper is active.
   terminal.parser.registerOscHandler(7, (data) => {
     const cwd = parseOsc7Cwd(data);
-    if (cwd) window.terminalApi.reportCwd(sessionId, cwd);
+    if (cwd) {
+      // Do not persist remote directories reported over SSH sessions.
+      if (!session.sshAlias && !session.runningSsh) {
+        session.lastCwd = cwd;
+        scheduleWorkspaceSessionSave();
+      }
+      window.terminalApi.reportCwd(sessionId, cwd);
+    }
     return true;
   });
 
@@ -1038,6 +1136,7 @@ async function createTerminalSession({ tabId = null, splitFrom = null, direction
     window.assistantApi.openSource(uri).catch((error) => console.warn('Failed to open link:', error));
   }));
   terminal.open(container);
+  initializeTerminalClipboard(container, terminal);
   fitAddon.fit();
   const session = {
     id: sessionId,
@@ -1050,7 +1149,10 @@ async function createTerminalSession({ tabId = null, splitFrom = null, direction
     tab: tab.button,
     autoContext: '~',
     autoTitle: '~',
-    manualName: null,
+    manualName: typeof manualName === 'string' && manualName.trim() ? manualName.trim().slice(0, 24) : null,
+    sshAlias: typeof sshAlias === 'string' && sshAlias ? sshAlias : null,
+    runningSsh: false,
+    lastCwd: typeof initialCwd === 'string' && initialCwd.trim() ? initialCwd.trim() : null,
     closing: false,
     online: false,
     failed: false,
@@ -1074,18 +1176,28 @@ async function createTerminalSession({ tabId = null, splitFrom = null, direction
     window.terminalApi.write(sessionId, data);
   });
   terminal.onResize(({ cols, rows }) => window.terminalApi.resize(sessionId, cols, rows));
-  switchTerminalSession(sessionId);
+  if (activate) switchTerminalSession(sessionId);
+  else if (!tab.activePaneId) tab.activePaneId = sessionId;
 
   try {
-    const startResult = await window.terminalApi.start(sessionId, { cols: terminal.cols, rows: terminal.rows });
+    const visibleFallback = !activate ? terminalSessions.get(activeSessionId)?.terminal : null;
+    const startOptions = {
+      cols: !activate && visibleFallback ? visibleFallback.cols : terminal.cols,
+      rows: !activate && visibleFallback ? visibleFallback.rows : terminal.rows
+    };
+    if (session.lastCwd) startOptions.cwd = session.lastCwd;
+    const startResult = await window.terminalApi.start(sessionId, startOptions);
     session.online = true;
     if (startResult?.shellName) {
       const shellLabel = document.getElementById('terminalShellLabel');
       if (shellLabel) shellLabel.textContent = `INTERACTIVE ${startResult.shellName}`;
     }
-    window.terminalApi.setActive(sessionId);
-    updateShellStatus();
-    focusTerminal();
+    if (activate) {
+      window.terminalApi.setActive(sessionId);
+      updateShellStatus();
+      focusTerminal();
+    }
+    saveWorkspaceSessionNow();
     if (isSmokeTest && sessionNumber === 1) {
       window.terminalApi.write(sessionId, `command -v ai >/dev/null && command -v search >/dev/null && printf '${smokeMarker}\\n'\r`);
     } else if (isVisualTest) {
@@ -1130,13 +1242,71 @@ async function initializeTerminal() {
   const resizeObserver = new ResizeObserver(() => fitActiveTerminal());
   resizeObserver.observe(document.querySelector('.terminal-surface'));
   window.addEventListener('beforeunload', () => {
+    saveWorkspaceSessionNow();
     rendererShuttingDown = true;
     resizeObserver.disconnect();
     paneResizeObserver.disconnect();
   }, { once: true });
-  await createTerminalSession();
+
+  let restored = false;
+  if (!testMode) {
+    let saved = null;
+    try {
+      saved = parseWorkspaceSession(window.localStorage.getItem(WORKSPACE_SESSION_STORAGE_KEY));
+    } catch {
+      // Ignore unavailable storage and start with a single fresh pane.
+    }
+    if (saved && saved.tabs.length > 0) {
+      let targetActiveSessionId = null;
+      for (let tabIdx = 0; tabIdx < saved.tabs.length; tabIdx += 1) {
+        const savedTab = saved.tabs[tabIdx];
+        let firstSessionInTab = null;
+        let activeInThisTab = null;
+        for (let paneIdx = 0; paneIdx < savedTab.panes.length; paneIdx += 1) {
+          const pane = savedTab.panes[paneIdx];
+          const created = await createTerminalSession({
+            splitFrom: firstSessionInTab ? firstSessionInTab.id : null,
+            direction: pane.direction === 'column' ? 'column' : 'row',
+            initialCwd: pane.cwd,
+            manualName: pane.manualName,
+            activate: false
+          });
+          if (!created) continue;
+          if (!firstSessionInTab) firstSessionInTab = created;
+          if (paneIdx === savedTab.activePaneIndex) activeInThisTab = created;
+        }
+        const chosenInTab = activeInThisTab || firstSessionInTab;
+        if (chosenInTab) {
+          const tabObj = terminalTabs.get(chosenInTab.tabId);
+          if (tabObj) tabObj.activePaneId = chosenInTab.id;
+          if (tabIdx === saved.activeTabIndex) targetActiveSessionId = chosenInTab.id;
+        }
+      }
+      if (terminalSessions.size > 0) {
+        switchTerminalSession(targetActiveSessionId || terminalSessions.keys().next().value);
+        restored = true;
+      }
+    }
+  }
+
+  if (!restored) await createTerminalSession();
 }
 
+async function initializeAppVersion() {
+  try {
+    const version = await window.appApi.getVersion();
+    if (typeof version !== 'string' || !version.trim()) return;
+    const label = document.getElementById('appVersion');
+    label.textContent = `v${version}`;
+    label.title = `EBARTNET-UI ${version}`;
+    label.setAttribute('aria-label', `Wersja aplikacji: ${version}`);
+    label.hidden = false;
+  } catch (error) {
+    console.warn('App version unavailable:', error);
+  }
+}
+
+initializeAppVersion();
 applyPlatformShortcutGlyphs();
 initializeAudio();
 initializeBoot();

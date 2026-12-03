@@ -140,7 +140,12 @@
       } catch {
         return { status: 'blocked' };
       }
-    }
+    },
+    saveImage: async () => ({ status: 'unsupported' })
+  }));
+
+  contextBridgeShim('sshApi', Object.freeze({
+    listHosts: () => invoke('sshApi', 'listHosts', [])
   }));
 
   contextBridgeShim('monitoringApi', Object.freeze({
@@ -178,6 +183,10 @@
 
   contextBridgeShim('themesApi', Object.freeze({
     listCustom: () => invoke('themesApi', 'listCustom', [])
+  }));
+
+  contextBridgeShim('appApi', Object.freeze({
+    getVersion: () => invoke('appApi', 'getVersion', [])
   }));
 
   contextBridgeShim('settingsApi', Object.freeze({
