@@ -30,7 +30,11 @@ const { ensureThemesDirectory, readCustomThemes } = require('./main/themes');
 const { installMicrophoneMenu } = require('./main/microphone-access');
 
 const isSmokeTest = process.env.EDEX_SMOKE_TEST === '1';
-const isVisualTest = process.env.EDEX_VISUAL_TEST === '1';
+// EDEX_VISUAL_TEST: '1' = pełny test wizualny; 'compare' / 'update-golden' =
+// golden computed-style Trona (src/main/e2e/tron-golden.js), bez interakcji.
+const visualTestMode = process.env.EDEX_VISUAL_TEST;
+const isTronGoldenTest = ['compare', 'update-golden'].includes(visualTestMode);
+const isVisualTest = visualTestMode === '1' || isTronGoldenTest;
 const isAssistantVisualTest = process.env.EDEX_ASSISTANT_VISUAL_TEST === '1';
 const forceOfflineTest = process.env.EDEX_FORCE_OFFLINE_TEST === '1';
 const isFilesTest = process.env.EDEX_FILES_TEST === '1';
@@ -745,7 +749,7 @@ function createWindow() {
     require('./main/e2e/files-test').setupFixtures({ filesTestRoot });
   }
 
-  if (isVisualTest) {
+  if (isVisualTest && !isTronGoldenTest) {
     require('./main/e2e/visual-test').setupFixtures({
       visualBrowserChild, visualBrowserRoot, visualBrowserFile, visualBrowserImage,
       visualBrowserLargeImage, IMAGE_PREVIEW_MAX_BYTES
@@ -796,7 +800,9 @@ function createWindow() {
     smokeTimeout = require('./main/e2e/smoke-test').scheduleSmokeTimeout();
   }
 
-  if (isVisualTest) {
+  if (isTronGoldenTest) {
+    require('./main/e2e/tron-golden').runTronGoldenTest(window, { mode: visualTestMode });
+  } else if (isVisualTest) {
     require('./main/e2e/visual-test').runVisualTest(window, {
       visualBrowserRoot, visualBrowserChild, visualBrowserFile, visualBrowserImage,
       visualBrowserLargeImage, visualTestWidth, visualTestHeight,

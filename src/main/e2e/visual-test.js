@@ -1032,4 +1032,4 @@ function runVisualTest(window, context) {
     });
 }
 
-module.exports = { setupFixtures, runVisualTest };
+module.exports = { setupFixtures, runVisualTest, waitForRendererCondition };
