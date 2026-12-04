@@ -6,7 +6,7 @@ const path = require('node:path');
 const { app } = require('electron');
 const { checkTerminalClipboard } = require('./clipboard-test');
 
-function runPanesTest(window) {
+function runPanesTest(window, terminalPids) {
 
     window.webContents.once('did-finish-load', () => {
       setTimeout(async () => {
@@ -212,6 +212,65 @@ function runPanesTest(window) {
           console.log(`Split panes diagnostics: ${JSON.stringify(report)}`);
           const failures = Object.entries(report).filter(([, value]) => value !== true).map(([key]) => key);
           if (failures.length) throw new Error(`failed checks: ${failures.join(', ')}`);
+          const runAction = (id, name) => window.webContents.executeJavaScript(`(async () => {
+            if (!window.actionsApi.run(${JSON.stringify(id)})) throw Error('Workspace action disabled');
+            const dialog = document.getElementById('workspaceDialog');
+            if (dialog.open) {
+              document.getElementById('workspaceName').value = ${JSON.stringify(name || '')};
+              dialog.close('ok');
+            }
+            for (let i = 0; i < 400; i++) {
+              await new Promise(resolve => setTimeout(resolve, 50));
+              if (dialog.open) dialog.close('ok');
+              if (!window.tabsApi.switching && window.actionsApi.list().find(a => a.id === 'workspace.rename').enabled) return;
+            }
+            throw Error('Workspace transition timeout');
+          })()`);
+          await window.webContents.executeJavaScript(`(async () => {
+            const ids = [...window.tabsApi.sessions.keys()];
+            closeTTYSession(ids.at(-1));
+            for (let n = 0; window.tabsApi.sessions.size === 24 && n < 100; n++) await new Promise(r => setTimeout(r, 50));
+            await createTerminalSession({ splitFrom: ids[0], direction: 'column', manualName: 'Logi' });
+          })()`);
+          await runAction('workspace.save', 'Laboratorium');
+          const oldPids = terminalPids();
+          if (process.platform !== 'win32') {
+            await window.webContents.executeJavaScript(`(async () => {
+              const session = window.tabsApi.activeSession();
+              window.terminalApi.write(session.id, 'sleep 60' + String.fromCharCode(13));
+              for (let n = 0; !session.foregroundBusy && n < 100; n++) await new Promise(r => setTimeout(r, 100));
+              if (!session.foregroundBusy) throw Error('Foreground metadata missing');
+              window.actionsApi.run('workspace.switch.default');
+              const dialog = document.getElementById('workspaceDialog');
+              if (!dialog.open) throw Error('Foreground confirmation missing');
+              dialog.close('cancel');
+              await new Promise(r => setTimeout(r, 100));
+              if (window.tabsApi.library.state.activeId !== 'ws-1') throw Error('Cancel switched workspace');
+            })()`);
+            if (JSON.stringify(terminalPids()) !== JSON.stringify(oldPids)) throw Error('Cancel replaced PTYs');
+          }
+          const layout = () => window.webContents.executeJavaScript(
+            'Array.from(window.tabsApi.tabs.keys(), id => window.tabsApi.tabSessions(id).map(s => s.manualName))'
+          );
+          const expected = await layout();
+          await runAction('workspace.new', 'Konsola');
+          if (terminalPids().length !== 1 || terminalPids().some(pid => oldPids.includes(pid))) throw Error('Stale PTY');
+          for (const pid of oldPids) {
+            try { process.kill(pid, 0); } catch (error) { if (error.code === 'ESRCH') continue; throw error; }
+            throw Error('Old PTY shell still alive');
+          }
+          await runAction('workspace.switch.ws-1');
+          if (terminalPids().length !== 24 || JSON.stringify(await layout()) !== JSON.stringify(expected)) throw Error('Restore mismatch');
+          const persisted = await window.webContents.executeJavaScript(
+            "JSON.parse(localStorage.getItem('edex-ui-bk.workspaceSession.v2'))"
+          );
+          if (persisted.activeId !== 'ws-1' || persisted.workspaces.length !== 3) throw Error('Workspace persistence mismatch');
+          const output = path.join(os.tmpdir(), 'edex-workspaces');
+          fs.mkdirSync(output, { recursive: true });
+          for (const style of ['tron', 'signal']) {
+            await window.webContents.executeJavaScript(`window.themeApi.set({style: '${style}'}); document.fonts.ready.then(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))))`);
+            fs.writeFileSync(path.join(output, style + '.png'), (await window.webContents.capturePage()).toPNG());
+          }
           const capturedPath = await screenshotPath;
           if (capturedPath) console.log(`Split panes screenshot: ${capturedPath}`);
           console.log('Split panes test passed: split, stack, navigate, resize, close and tabs all work.');

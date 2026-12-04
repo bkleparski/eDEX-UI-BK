@@ -837,7 +837,7 @@ function createWindow() {
   }
 
   if (isPanesTest) {
-    require('./main/e2e/panes-test').runPanesTest(window);
+    require('./main/e2e/panes-test').runPanesTest(window, () => [...(terminals.get(window.webContents.id)?.values() || [])].map(pty => pty.pid));
   }
 
   if (isShortcutsTest) {
