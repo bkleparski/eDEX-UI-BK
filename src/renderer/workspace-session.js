@@ -5,7 +5,8 @@
   WORKSPACE_SESSION_VERSION,
   sanitizeWorkspaceSession,
   serializeWorkspaceSession,
-  parseWorkspaceSession
+  parseWorkspaceSession,
+  createWorkspaceLibrary
 */
 
 // Pure, DOM-free persistence model for remembering open terminal tabs, split
@@ -20,7 +21,7 @@ const WORKSPACE_SESSION_MAX_PANES = 24;
 const WORKSPACE_SESSION_MAX_CWD_LENGTH = 4_096;
 const WORKSPACE_SESSION_MAX_NAME_LENGTH = 24;
 // eslint-disable-next-line no-control-regex -- rejecting control characters in persisted cwd/names
-const WORKSPACE_SESSION_CONTROL_CHARS = /[\x00-\x1f\x7f]/;
+const WORKSPACE_SESSION_CONTROL_CHARS = /[\x00-\x1f\x7f-\x9f]/;
 
 function workspaceSessionCleanCwd(value) {
   if (typeof value !== 'string') return null;
@@ -90,12 +91,58 @@ function parseWorkspaceSession(rawJson) {
   }
 }
 
+function createWorkspaceLibrary(raw, legacy, now = Date.now) {
+  let parsed;
+  try { parsed = JSON.parse(raw); } catch { /* use legacy snapshot */ }
+  const workspaces = [];
+  const empty = () => sanitizeWorkspaceSession({ version: 1, tabs: [{ panes: [{}] }] });
+  if (parsed?.version === 2 && Array.isArray(parsed.workspaces)) {
+    for (const entry of parsed.workspaces) {
+      const name = workspaceSessionCleanName(entry?.name);
+      const session = sanitizeWorkspaceSession(entry?.session);
+      if (!name || !session || typeof entry.id !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(entry.id)
+        || workspaces.some(w => w.id === entry.id)) continue;
+      workspaces.push({ id: entry.id, name, createdAt: Number.isSafeInteger(entry.createdAt) ? entry.createdAt : now(), session });
+      if (workspaces.length === 12) break;
+    }
+  }
+  if (!workspaces.length) workspaces.push({ id: 'default', name: 'Domyślny', createdAt: now(), session: parseWorkspaceSession(legacy) || empty() });
+  const state = { version: 2, activeId: workspaces.find(w => w.id === parsed?.activeId)?.id || workspaces[0].id, workspaces };
+  const active = () => workspaces.find(w => w.id === state.activeId);
+  return {
+    state, active,
+    add(value, copy) {
+      const name = workspaceSessionCleanName(value);
+      if (!name || workspaces.length >= 12) return null;
+      let n = 1;
+      while (workspaces.some(w => w.id === 'ws-' + n)) n++;
+      const item = { id: 'ws-' + n, name, createdAt: now(), session: copy ? sanitizeWorkspaceSession(active().session) : empty() };
+      workspaces.push(item);
+      return item;
+    },
+    rename(value) {
+      const name = workspaceSessionCleanName(value);
+      if (name) active().name = name;
+    },
+    select(id) {
+      if (workspaces.some(w => w.id === id)) state.activeId = id;
+    },
+    remove(id) {
+      const index = workspaces.findIndex(w => w.id === id);
+      if (index >= 0 && workspaces.length > 1) {
+        workspaces.splice(index, 1);
+        if (state.activeId === id) state.activeId = workspaces[0].id;
+      }
+    }
+  };
+}
+
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     WORKSPACE_SESSION_STORAGE_KEY,
     WORKSPACE_SESSION_VERSION,
     sanitizeWorkspaceSession,
     serializeWorkspaceSession,
-    parseWorkspaceSession
+    parseWorkspaceSession, createWorkspaceLibrary
   };
 }

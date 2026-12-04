@@ -134,3 +134,24 @@ test('workspace v1 preserves the first 24 panes across tabs', () => {
   assert.deepEqual(saved.tabs.flatMap(tab => tab.panes.map(pane => pane.manualName)),
     Array.from({ length: 24 }, (_, i) => String(i)));
 });
+
+test('Biblioteka migruje v1, ogranicza kolekcję i odrzuca uszkodzone wpisy', () => {
+  const { createWorkspaceLibrary } = require('../../src/renderer/workspace-session');
+  const legacy = JSON.stringify({ version: 1, tabs: [{ panes: Array(30).fill({ cwd: '/tmp' }) }] });
+  const lib = createWorkspaceLibrary('{', legacy);
+  assert.equal(lib.active().name, 'Domyślny');
+  assert.equal(lib.active().session.tabs[0].panes.length, 24);
+  const copied = lib.add('x'.repeat(30), true);
+  assert.equal(copied.name.length, 24);
+  assert.deepEqual(copied.session, lib.active().session);
+  lib.select(copied.id);
+  lib.rename('Drugi');
+  assert.equal(lib.active().name, 'Drugi');
+  assert.equal(lib.add('z\x07', false), null);
+  lib.remove(copied.id);
+  assert.equal(lib.active().id, 'default');
+  for (let i = 0; i < 20; i++) lib.add('Karta ' + i, false);
+  assert.equal(lib.state.workspaces.length, 12);
+  lib.state.workspaces.unshift({});
+  assert.equal(createWorkspaceLibrary(JSON.stringify(lib.state)).state.workspaces.length, 12);
+});
