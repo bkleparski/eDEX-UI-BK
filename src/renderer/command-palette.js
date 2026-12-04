@@ -24,6 +24,17 @@
     return true;
   }
 
+  function formatShortcut(keys, isMac) {
+    const labels = {
+      Mod: isMac ? '⌘' : 'Ctrl', Ctrl: isMac ? '⌃' : 'Ctrl',
+      Alt: isMac ? '⌥' : 'Alt', Shift: isMac ? '⇧' : 'Shift',
+      ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓',
+      Enter: '↵', Period: '.', Comma: ',', Backspace: '⌫'
+    };
+    return keys.split('+').map(key => Object.hasOwn(labels, key) ? labels[key]
+      : key.replace(/^Key([A-Z])$|^Digit([0-9])$/, '$1$2')).join(isMac ? '' : '+');
+  }
+
   function open() {
     const previous = document.activeElement;
     const actions = window.actionsApi.list().filter(action => action.enabled && action.id !== id);
@@ -98,10 +109,7 @@
         item.setAttribute('role', 'option');
         item.textContent = action.title;
         for (const keys of action.defaultKeys) {
-          const label = keys.replace('Mod+', isDarwinPlatform() ? '⌘' : 'Ctrl+')
-            .replace('Shift+', isDarwinPlatform() ? '⇧' : 'Shift+').replace('Alt+', isDarwinPlatform() ? '⌥' : 'Alt+')
-            .replace(/Key|Digit/g, '');
-          element('kbd', '', item).textContent = label;
+          element('kbd', '', item).textContent = formatShortcut(keys, isDarwinPlatform());
         }
         item.addEventListener('click', () => execute(index));
       });
@@ -116,7 +124,7 @@
     filter.focus();
   }
   let closePalette;
-  if (typeof module !== 'undefined' && module.exports) module.exports = { rank, handleKey };
+  if (typeof module !== 'undefined' && module.exports) module.exports = { rank, handleKey, formatShortcut };
   if (typeof window !== 'undefined') window.actionsApi.register({
     id, title: 'Paleta komend', defaultKeys: ['Mod+Shift+KeyP'], run: () => closePalette ? closePalette() : open()
   });

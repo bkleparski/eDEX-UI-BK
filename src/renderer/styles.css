@@ -3843,13 +3843,13 @@ body.files-resizing {
 }
 
 .command-palette-backdrop {
-  position: fixed; inset: 0; z-index: 9999; background: rgb(0 0 0 / 55%);
+  position: fixed; inset: 0; z-index: 9999; background: var(--surface-backdrop);
 }
 .command-palette {
   display: flex; flex-direction: column; width: min(560px, calc(100vw - 32px));
   margin: 12vh auto 0; max-height: 70vh; overflow: hidden;
   color: var(--accent); background: var(--surface-popover); border: 1px solid var(--border-popover);
-  font-family: var(--font-mono); border-radius: 0;
+  font: 13px var(--font-ui); border-radius: 0;
 }
 .command-palette__filter {
   flex: none; box-sizing: border-box; height: 44px; padding: 0 14px; color: inherit;
@@ -3859,4 +3859,4 @@ body.files-resizing {
 .command-palette__item { display: flex; align-items: center; padding: 8px; cursor: pointer; gap: 8px; }
 .command-palette__item:hover, .command-palette__item.is-active { background: var(--accent); color: var(--surface-popover); }
 .command-palette__item kbd:first-of-type { margin-left: auto; }
-.command-palette__item kbd { border: 1px solid currentColor; padding: 2px 5px; font-family: var(--font-mono); }
+.command-palette__item kbd { border: 1px solid currentColor; padding: 2px 5px; font: 10px var(--font-mono); }

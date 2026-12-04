@@ -142,6 +142,7 @@
 [data-theme-style="signal"] .data-section:not(.is-warning) .meter > span { background:var(--s-muted); box-shadow:none; }
 [data-theme-style="signal"] .bottom-hud kbd { border:1px solid var(--s-border); border-radius:4px; padding:1px 3px; }
 [data-theme-style="signal"][data-theme-mode="light"] { --text-warning:#865200; }
+[data-theme-style="signal"] .command-palette-backdrop { background:rgb(0 0 0 / 55%); }
 [data-theme-style="signal"] .command-palette {
   width:min(560px,calc(100vw - 32px)); max-height:70vh; margin:12vh auto 0;
   overflow:hidden; border:1px solid var(--s-border); border-radius:12px;
@@ -149,7 +150,7 @@
 }
 [data-theme-style="signal"] .command-palette__filter {
   width:100%; height:44px; border:0; border-bottom:1px solid var(--s-border);
-  padding:0 14px; background:transparent; color:var(--s-text); font:13px "Mona Sans",sans-serif;
+  padding:0 14px; background:transparent; color:var(--s-text); font:inherit;
 }
 [data-theme-style="signal"] .command-palette__list { display:grid; gap:2px; padding:6px; overflow:auto; }
 [data-theme-style="signal"] .command-palette__item {
@@ -160,5 +161,5 @@
 [data-theme-style="signal"] .command-palette__item > kbd:first-of-type { margin-left:auto; }
 [data-theme-style="signal"] .command-palette kbd {
   border:1px solid var(--s-border); border-radius:4px; padding:2px 5px;
-  background:var(--s-window); color:var(--s-muted); font:10px "Geist Mono",monospace;
+  background:var(--s-window); color:var(--s-muted); font:10px var(--font-mono);
 }
