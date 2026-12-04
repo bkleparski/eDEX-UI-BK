@@ -451,6 +451,21 @@ function renderTabLabel(tabId) {
   const contextElement = tab.button.querySelector('.tty-context');
   contextElement.textContent = context;
   contextElement.hidden = split;
+  let indicator = tab.button.querySelector('.agent-status');
+  const state = session?.agentState;
+  if (state) {
+    if (!indicator) {
+      indicator = document.createElement('span');
+      indicator.className = 'agent-status';
+      indicator.setAttribute('role', 'img');
+      tab.button.append(indicator);
+    }
+    indicator.dataset.state = state;
+    indicator.title = `Agent — ${window.agentStatusApi.labels[state]}`;
+    indicator.setAttribute('aria-label', indicator.title);
+  } else {
+    indicator?.remove();
+  }
   tab.button.dataset.context = context;
   tab.button.dataset.manualName = session?.manualName || '';
   tab.button.dataset.sessionId = session?.id || '';

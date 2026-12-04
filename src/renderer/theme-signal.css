@@ -163,3 +163,7 @@
   border:1px solid var(--s-border); border-radius:4px; padding:2px 5px;
   background:var(--s-window); color:var(--s-muted); font:10px var(--font-mono);
 }
+
+[data-theme-style="signal"] .tty-tab .agent-status { color:var(--s-muted); }
+[data-theme-style="signal"] .tty-tab .agent-status[data-state="waiting"] { color:var(--s-focus); }
+[data-theme-style="signal"] .tty-tab .agent-status[data-state="error"] { color:var(--s-danger); }

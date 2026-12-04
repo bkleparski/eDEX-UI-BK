@@ -795,10 +795,10 @@ function smokeDiagnostics(stage, reason) {
 
 function runSmokeClipboardCheck(sessionId) {
   const before = clipboardWriteCount;
-  window.terminalApi.write(sessionId, `printf '\\033]52;c;${SMOKE_CLIPBOARD_BASE64}\\a'\r`);
+  window.terminalApi.write(sessionId, `printf '\\033]7501;waiting\\a\\033]52;c;${SMOKE_CLIPBOARD_BASE64}\\a'\r`);
   const deadline = Date.now() + SMOKE_CLIPBOARD_TIMEOUT_MS;
   const poll = () => {
-    if (clipboardWriteCount > before) {
+    if (clipboardWriteCount > before && document.querySelector('.tty-tab .agent-status[data-state="waiting"]')) {
       window.terminalApi.reportSmokeResult(true, smokeDiagnostics('osc52', 'ok'));
       return;
     }
@@ -948,6 +948,21 @@ async function createTerminalSession({
     failed: false,
     completedCommandBadge: false
   };
+  const trackAgent = window.agentStatusApi.createAgentTracker();
+  const updateAgent = (channel, payload) => {
+    const state = trackAgent(channel, payload);
+    if ((session.agentState || null) !== state) {
+      session.agentState = state;
+      renderTabLabel(tab.id);
+    }
+  };
+  terminal.onTitleChange((title) => updateAgent('title', title));
+  for (const channel of [9, 777, 7501]) {
+    terminal.parser.registerOscHandler(channel, (payload) => {
+      updateAgent(channel, payload);
+      return true;
+    });
+  }
   window.tabsApi.addSession(session);
   searchAddon.onDidChangeResults(({ resultIndex, resultCount }) => {
     if (getTerminalSearchSessionId() === sessionId) updateTerminalSearchCount(resultIndex, resultCount);

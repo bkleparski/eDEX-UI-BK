@@ -3860,3 +3860,21 @@ body.files-resizing {
 .command-palette__item:hover, .command-palette__item.is-active { background: var(--accent); color: var(--surface-popover); }
 .command-palette__item kbd:first-of-type { margin-left: auto; }
 .command-palette__item kbd { border: 1px solid currentColor; padding: 2px 5px; font: 10px var(--font-mono); }
+
+.tty-tab .agent-status {
+  display:inline-block;
+  width:8px;
+  height:8px;
+  flex:none;
+  box-sizing:border-box;
+  border:2px solid currentColor;
+  border-radius:50%;
+  color:var(--cyan);
+}
+.tty-tab .agent-status[data-state="working"] { border-right-color:transparent; }
+.tty-tab .agent-status:is([data-state="waiting"],[data-state="error"]) { color:var(--amber); }
+.agent-status:is([data-state="error"],[data-state="done"]) { background:currentColor; }
+@media (prefers-reduced-motion:no-preference) {
+  .agent-status[data-state="working"] { animation:agent-spin 1.2s linear infinite; }
+}
+@keyframes agent-spin { to { transform:rotate(360deg); } }
