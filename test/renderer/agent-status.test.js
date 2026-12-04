@@ -37,3 +37,16 @@ test('notifications share a per-session rate limit', () => {
   time++;
   assert.equal(update(9, 'finished'), 'done');
 });
+
+test('foreground agents and bounded title fallbacks', () => {
+  const { processAgent, titleAgent } = require('../../src/renderer/agent-names');
+  for (const name of ['Claude', 'Codex', 'Agy', 'Pi', 'OpenCode', 'Gemini', 'Aider', 'Cursor',
+    'Copilot', 'Kimi', 'Qwen', 'Goose', 'Amp']) {
+    assert.equal(processAgent('/bin/' + name.toLowerCase()), name);
+    assert.equal(titleAgent(name + ': waiting'), name);
+  }
+  assert.equal(processAgent('/home/user/.local/share/claude/versions/2.1.336'), 'Claude');
+  assert.equal(processAgent('node /lib/@anthropic-ai/claude-code/cli.js'), 'Claude');
+  assert.equal(processAgent('echo claude'), null);
+  assert.equal(titleAgent('Claude ' + 'x'.repeat(512)), null);
+});

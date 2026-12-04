@@ -688,6 +688,8 @@ function updateTerminalMetadata(updates) {
     const session = window.tabsApi.sessions.get(metadata?.sessionId);
     if (!session) return;
     const context = typeof metadata.label === 'string' && metadata.label ? metadata.label : '~';
+    session.processAgent = metadata.agentName;
+    if (metadata.shellIdle) session.titleAgent = null;
     session.autoContext = context;
     session.autoTitle = metadata.idle ? metadata.cwd || metadata.command || context : metadata.command || context;
     session.runningSsh = metadata.processName === 'ssh';
@@ -956,7 +958,11 @@ async function createTerminalSession({
       renderTabLabel(tab.id);
     }
   };
-  terminal.onTitleChange((title) => updateAgent('title', title));
+  terminal.onTitleChange((title) => {
+    session.titleAgent = window.titleAgent(title);
+    updateAgent('title', title);
+    renderTabLabel(tab.id);
+  });
   for (const channel of [9, 777, 7501]) {
     terminal.parser.registerOscHandler(channel, (payload) => {
       updateAgent(channel, payload);

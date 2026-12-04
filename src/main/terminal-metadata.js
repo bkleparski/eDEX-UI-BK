@@ -10,6 +10,29 @@ const os = require('node:os');
 const path = require('node:path');
 const { safeLabel } = require('./format-utils');
 
+const { processAgent } = require('../renderer/agent-names');
+const execFileAsync = require('node:util').promisify(execFile);
+
+async function foregroundAgent(info, terminal, state, now) {
+  const direct = processAgent(info.command);
+  if (direct || info.idle || !terminal.pid || !/^(?:node|bun|python[0-9.]*|\d+\.\d+\..*)$/.test(info.name)) {
+    state.agentProbe = null;
+    return direct;
+  }
+  if (state.agentProbe?.name === info.name && now - state.agentProbe.at < 1000) return state.agentProbe.agent;
+  let agent = null;
+  try {
+    const ps = async (pid, field) => (await execFileAsync('ps', ['-ww', '-p', String(pid), '-o', field + '='],
+      { timeout: 500, maxBuffer: 128 * 1024 })).stdout.trim();
+    const group = await ps(terminal.pid, 'tpgid');
+    if (/^[1-9]\d*$/.test(group)) agent = processAgent(await ps(group, 'args')) || processAgent(await ps(group, 'comm'));
+  } catch {
+    // The foreground job may have exited between samples.
+  }
+  state.agentProbe = { name: info.name, at: now, agent };
+  return agent;
+}
+
 const SLOW_COMMAND_THRESHOLD_MS = 15_000;
 
 // A bare directory scan of PATH, no child process — used to find pwsh.exe
@@ -247,6 +270,8 @@ async function collectTerminalMetadata(terminal, state, now, platform = process.
   const completedCommand = detectCompletedCommand(state, processInfo, now);
 
   return {
+    agentName: await foregroundAgent(processInfo, terminal, state, now),
+    shellIdle: platform !== 'win32' && processInfo.idle,
     processName: processInfo.name,
     command: processInfo.command,
     idle: processInfo.idle,

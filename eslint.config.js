@@ -328,7 +328,7 @@ module.exports = [
     rules: rendererRules
   },
   {
-    files: ['src/renderer/osc7-cwd.js', 'src/renderer/agent-status.js'],
+    files: ['src/renderer/osc7-cwd.js', 'src/renderer/agent-status.js', 'src/renderer/agent-names.js'],
     languageOptions: {
       sourceType: 'script',
       ecmaVersion: 'latest',

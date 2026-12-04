@@ -436,7 +436,7 @@ function hideTTYRename() {
 }
 
 function paneLabel(session) {
-  return session.manualName || session.autoContext || '~';
+  return session.manualName || session.processAgent || session.titleAgent || session.autoContext || '~';
 }
 
 // An unsplit tab carries the name itself; a split one hands the names over to
@@ -470,7 +470,7 @@ function renderTabLabel(tabId) {
   tab.button.dataset.manualName = session?.manualName || '';
   tab.button.dataset.sessionId = session?.id || '';
   tab.button.dataset.paneCount = String(sessions.length);
-  tab.button.title = session ? session.manualName || session.autoTitle || context : context;
+  tab.button.title = session ? session.manualName || session.processAgent || session.titleAgent || session.autoTitle || context : context;
   if (tab.closeButton) {
     const padded = String(tab.number).padStart(2, '0');
     tab.closeButton.setAttribute('aria-label', `Zamknij zakładkę ${padded} (${context})`);
@@ -526,7 +526,7 @@ function renderPaneChips(tab, sessions, split) {
     previous = chip;
     const label = paneLabel(session);
     chip.querySelector('.tty-pane-name').textContent = label;
-    chip.title = session.manualName || session.autoTitle || label;
+    chip.title = session.manualName || session.processAgent || session.titleAgent || session.autoTitle || label;
     chip.dataset.manualName = session.manualName || '';
     chip.classList.toggle('is-active', session.id === tab.activePaneId);
     chip.classList.toggle('is-zoomed', session.id === zoomedSessionId);
@@ -565,7 +565,7 @@ function beginTTYRename(sessionId) {
   const popover = document.getElementById('ttyRenamePopover');
   const input = document.getElementById('ttyRenameInput');
   const tabRect = (session.chip || session.tab).getBoundingClientRect();
-  input.value = (session.manualName || session.autoContext || '').slice(0, 24);
+  input.value = (session.manualName || session.processAgent || session.titleAgent || session.autoContext || '').slice(0, 24);
   popover.hidden = false;
   popover.setAttribute('aria-hidden', 'false');
   document.body.dataset.ttyRenameOpen = 'true';
