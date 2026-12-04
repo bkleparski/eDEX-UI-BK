@@ -136,6 +136,10 @@ function applyTerminalAppearance(appearance = window.themeApi?.appearance()) {
     session.terminal.options.theme = palette;
     session.terminal.options.fontFamily = appearance.fontFamily;
     session.terminal.options.fontSize = appearance.fontSize;
+    // Signal: xterm koryguje kolory spoza palety ANSI (256/truecolor z promptu) do czytelnego kontrastu.
+    // Tron zostaje bez zmian (golden).
+    if (appearance.signalMode) session.terminal.options.minimumContrastRatio = 4.5;
+    else if (session.terminal.options.minimumContrastRatio !== 1) session.terminal.options.minimumContrastRatio = 1;
     if (appearance.scrollback) session.terminal.options.scrollback = appearance.scrollback;
     // Cached glyph bitmaps are keyed by (char, colors), so a new accent or
     // font would otherwise keep painting from the stale atlas until enough
