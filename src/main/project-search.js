@@ -242,7 +242,18 @@ async function resolveRoot(cwd) {
   return { root: repo || cwd, repo: Boolean(repo) };
 }
 
-function createProjectSearch({ rgCommand = 'rg', gitCommand = 'git' } = {}) {
+// Aplikacja uruchomiona z Findera/Docka dostaje okrojony PATH (bez Homebrew),
+// więc poza PATH sprawdzamy typowe lokalizacje ripgrepa.
+const RG_FALLBACK_PATHS = ['/opt/homebrew/bin/rg', '/usr/local/bin/rg', '/usr/bin/rg'];
+
+function defaultRgCommand({ env = process.env, platform = process.platform, exists = fs.existsSync } = {}) {
+  if (platform === 'win32') return 'rg';
+  const dirs = String(env.PATH || '').split(path.delimiter).filter(Boolean);
+  if (dirs.some((dir) => exists(path.join(dir, 'rg')))) return 'rg';
+  return RG_FALLBACK_PATHS.find((candidate) => exists(candidate)) || 'rg';
+}
+
+function createProjectSearch({ rgCommand = defaultRgCommand(), gitCommand = 'git' } = {}) {
   let current = null;
 
   function cancel() {
@@ -280,6 +291,6 @@ function createProjectSearch({ rgCommand = 'rg', gitCommand = 'git' } = {}) {
 }
 
 module.exports = {
-  LIMITS, createProjectSearch, validateQuery, rgArgs, gitGrepArgs, parseRgJson, parseGitGrep,
+  LIMITS, createProjectSearch, defaultRgCommand, validateQuery, rgArgs, gitGrepArgs, parseRgJson, parseGitGrep,
   createMatcher, findRanges, clipLine, collect, safeRelative
 };

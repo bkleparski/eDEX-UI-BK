@@ -211,3 +211,12 @@ test('cancel kills the running search process', { skip: process.platform === 'wi
   await new Promise(resolve => setTimeout(resolve, 3200));
   assert.equal(fs.existsSync(marker), false, 'proces został zabity');
 });
+
+test('defaultRgCommand: PATH, potem typowe lokalizacje (start z Findera)', () => {
+  const { defaultRgCommand } = require('../src/main/project-search');
+  const has = (set) => (file) => set.has(file);
+  assert.equal(defaultRgCommand({ env: { PATH: '/usr/bin:/opt/homebrew/bin' }, platform: 'darwin', exists: has(new Set(['/opt/homebrew/bin/rg'])) }), 'rg');
+  assert.equal(defaultRgCommand({ env: { PATH: '/usr/bin:/bin' }, platform: 'darwin', exists: has(new Set(['/opt/homebrew/bin/rg'])) }), '/opt/homebrew/bin/rg');
+  assert.equal(defaultRgCommand({ env: { PATH: '/usr/bin' }, platform: 'darwin', exists: () => false }), 'rg');
+  assert.equal(defaultRgCommand({ env: {}, platform: 'win32', exists: () => true }), 'rg');
+});
