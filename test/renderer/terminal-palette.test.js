@@ -156,3 +156,23 @@ test('Signal normalizuje zapis, dobiera font i paletę obu trybów', () => {
   assert.equal(root.dataset.fxGlow, 'true');
   assert.equal(root.dataset.themeMode, 'dark');
 });
+
+test('Signal light zapewnia kontrast WCAG 4.5:1 dla wszystkich 16 kolorów ANSI', () => {
+  function luminance(hex) {
+    const [r, g, b] = hex.slice(1).match(/../g).map(channel => {
+      const value = parseInt(channel, 16) / 255;
+      return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  }
+
+  const palette = themedTerminalPalette({ signalMode: 'light' });
+  const background = luminance(palette.background);
+  for (const name of ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white']) {
+    for (const key of [name, 'bright' + name[0].toUpperCase() + name.slice(1)]) {
+      const ink = luminance(palette[key]);
+      const ratio = (Math.max(ink, background) + 0.05) / (Math.min(ink, background) + 0.05);
+      assert.ok(ratio >= 4.5, `${key}: ${ratio.toFixed(2)}:1`);
+    }
+  }
+});

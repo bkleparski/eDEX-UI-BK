@@ -795,6 +795,7 @@ function createWindow() {
       sandbox: true
     }
   });
+  if (isSmokeTest) require('./main/e2e/smoke-test').verifyLightStartup(window);
 
   // The HUD is local-only. Links use the validated assistant:open-source IPC.
   window.webContents.on('will-navigate', (event) => event.preventDefault());
@@ -874,6 +875,7 @@ app.whenReady().then(async () => {
     }
     return;
   }
+  if (isSmokeTest) require('./main/e2e/smoke-test').prepareLightStartup();
   migrateLegacyUserData();
   ensureThemesDirectory(themesDirectory());
   configStore = new ConfigStore(app.getPath('userData'), { secretStorage: safeStorage });
