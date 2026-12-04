@@ -50,3 +50,14 @@ test('foreground agents and bounded title fallbacks', () => {
   assert.equal(processAgent('echo claude'), null);
   assert.equal(titleAgent('Claude ' + 'x'.repeat(512)), null);
 });
+
+test('recognizes observed macOS foreground commands', () => {
+  const { processAgent } = require('../../src/renderer/agent-names');
+  for (const [command, agent] of [
+    ['/bin/sh /usr/bin/command codex', 'Codex'],
+    ['/Users/bartek/.local/lib/node_modules/@openai/codex/node_modules/@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin/bin/codex', 'Codex'],
+    ['claude', 'Claude'], ['agy', 'Agy'], ['pi', 'Pi'], ['opencode', 'OpenCode'],
+    ['node /Users/bartek/.local/bin/gemini', 'Gemini'],
+    ['/bin/sh /usr/bin/command echo codex', null]
+  ]) assert.equal(processAgent(command), agent);
+});

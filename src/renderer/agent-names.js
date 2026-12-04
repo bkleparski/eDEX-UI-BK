@@ -11,7 +11,9 @@ const agents = [
 ];
 
 function processAgent(command) {
-  const [exe, script = ''] = String(command).trim().replaceAll('\\', '/').split(/\s+/);
+  let [exe, script = '', target = ''] = String(command).trim().replaceAll('\\', '/').split(/\s+/);
+  // macOS /usr/bin/command is a shell script. Its first operand is the executable.
+  if (exe === '/bin/sh' && script === '/usr/bin/command') exe = target;
   const base = (value) => value.split('/').pop().toLowerCase().replace(/\.(exe|cmd|[cm]?js)$/, '');
   if (/\/claude\/versions\/\d+\.\d+\.\d+[^/]*$/.test(exe)) return 'Claude';
   const hosted = ['node', 'bun', 'python', 'python3'].includes(base(exe));
