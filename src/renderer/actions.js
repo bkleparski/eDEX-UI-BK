@@ -8,6 +8,7 @@
 //                       ⇧⌘L, ⇧⌘S, ⇧⌘K, ⇧⌘.) - registerShortcutActions()
 //   file-browser.js   - panel FILES (⌘F, ⇧⌘N, ⌘A, ⌘C, ⌥⌘C, ⌘V, ⌘↑) - registerFileBrowserActions()
 //   ssh-launcher.js   - ⇧⌘H
+//   project-search.js - ⇧⌘F (panel "Szukaj w projekcie")
 // Poza rejestrem zostają klawisze KONTEKSTOWE widgetów, bo to nie komendy do
 // palety, tylko obsługa fokusu: Escape zamykający popovery/dialogi/pola,
 // Enter/Backspace/Delete/Escape na zaznaczeniu FILES, Enter/strzałki w

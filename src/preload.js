@@ -55,6 +55,16 @@ contextBridge.exposeInMainWorld('gitApi', Object.freeze({
   diff: (sessionId, file, cached) => ipcRenderer.invoke('git:diff', { sessionId, file, cached })
 }));
 
+contextBridge.exposeInMainWorld('searchApi', Object.freeze({
+  project: (sessionId, query, options = {}) => ipcRenderer.invoke('search:project', {
+    sessionId, query,
+    caseSensitive: options.caseSensitive === true,
+    wholeWord: options.wholeWord === true,
+    regex: options.regex === true
+  }),
+  cancel: () => ipcRenderer.invoke('search:cancel')
+}));
+
 contextBridge.exposeInMainWorld('filesApi', Object.freeze({
   list: (sessionId, directoryPath = null, showHidden = false) => (
     ipcRenderer.invoke('files:list', { sessionId, directoryPath, showHidden: showHidden === true })

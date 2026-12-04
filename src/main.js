@@ -522,15 +522,46 @@ function ensureFileWatcher(event, directoryPath) {
 }
 
 const gitStatus = require('./main/git-status');
+const { createProjectSearch } = require('./main/project-search');
+const projectSearches = new Map();
+
+// Jedno wyszukiwanie na okno: nowe zapytanie zabija proces poprzedniego.
+function projectSearchFor(sender) {
+  const webContentsId = sender.id;
+  let searcher = projectSearches.get(webContentsId);
+  if (!searcher) {
+    searcher = createProjectSearch();
+    projectSearches.set(webContentsId, searcher);
+    sender.once('destroyed', () => {
+      searcher.cancel();
+      projectSearches.delete(webContentsId);
+    });
+  }
+  return searcher;
+}
+
+function sessionCwd(event, sessionId) {
+  const id = validSessionId(sessionId);
+  if (!id || !terminals.get(event.sender.id)?.has(id)) throw Error('Invalid terminal session ID.');
+  const state = terminalMetadataSessions.get(event.sender.id)?.states.get(id);
+  return state?.processCwd || state?.cwd;
+}
 
 function registerFilesIpc() {
+  ipcMain.handle('search:project', (event, payload = {}) => {
+    requireTrustedSender(event);
+    const cwd = sessionCwd(event, payload.sessionId);
+    return projectSearchFor(event.sender).search(cwd, payload.query, payload);
+  });
+  ipcMain.handle('search:cancel', (event) => {
+    requireTrustedSender(event);
+    projectSearches.get(event.sender.id)?.cancel();
+    return { status: 'ok' };
+  });
   for (const method of ['status', 'diff']) {
     ipcMain.handle('git:' + method, (event, payload = {}) => {
       requireTrustedSender(event);
-      const id = validSessionId(payload.sessionId);
-      if (!id || !terminals.get(event.sender.id)?.has(id)) throw Error('Invalid terminal session ID.');
-      const state = terminalMetadataSessions.get(event.sender.id)?.states.get(id);
-      return gitStatus[method](state?.processCwd || state?.cwd, payload.file, payload.cached);
+      return gitStatus[method](sessionCwd(event, payload.sessionId), payload.file, payload.cached);
     });
   }
   ipcMain.handle('files:list', async (event, payload = {}) => {

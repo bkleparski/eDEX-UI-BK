@@ -2,7 +2,7 @@
 
 // E2E skrótów klawiszowych (EDEX_SHORTCUTS_TEST=1). Panes/visual pokrywają
 // ⌘D ⇧⌘D ⇧⌘↵ ⌥⌘strzałki ⇧⌘W ⌘T ⌘1 ⌘2 ⇧⌘L ⇧⌘S ⇧⌘.; ten test dokłada resztę:
-// ⌘K ⇧⌘K ⌘F (terminal) ⌘3 ⇧⌘H oraz skróty panelu FILES (⌘F ⇧⌘N ⌘A ⌘C ⌘↑)
+// ⌘K ⇧⌘K ⌘F (terminal) ⌘3 ⇧⌘H ⇧⌘F (szukaj w projekcie) oraz skróty panelu FILES (⌘F ⇧⌘N ⌘A ⌘C ⌘↑)
 // i wspólne klawisze ⌘F (pierwszeństwo FILES, gdy fokus jest w panelu).
 // Zdarzenia idą na `document` jak w pozostałych testach e2e - bez ruchu myszą.
 
@@ -86,6 +86,19 @@ function runShortcutsTest(window) {
             evidence.shiftCmdHOpensSsh = visible('sshDialog');
             press('KeyH', { shiftKey: true });
             evidence.shiftCmdHClosesSsh = !visible('sshDialog');
+
+            // --- ⇧⌘F panel "Szukaj w projekcie": tworzony dopiero po otwarciu, Esc usuwa z DOM
+            evidence.searchPanelAbsentAtStart = !document.querySelector('.search-panel');
+            press('KeyF', { shiftKey: true });
+            const searchInput = document.querySelector('.search-panel__input');
+            evidence.shiftCmdFOpensProjectSearch = Boolean(searchInput) && document.activeElement === searchInput
+              && !visible('terminalSearchBar');
+            press('KeyF', { shiftKey: true });
+            evidence.shiftCmdFKeepsSinglePanel = document.querySelectorAll('.search-panel').length === 1;
+            evidence.projectSearchCloseInPalette = window.actionsApi.list()
+              .some((action) => action.id === 'search.project-close' && action.enabled);
+            pressKey(searchInput, 'Escape');
+            evidence.escClosesProjectSearch = !document.querySelector('.search-panel');
 
             // --- panel FILES: otwarcie i skróty z fokusem w panelu
             if (!visible('filesPanel')) press('Digit2');

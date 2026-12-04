@@ -308,6 +308,7 @@ function disposeConnection(state) {
   disposeFileWatcher(state);
   for (const controller of state.assistantRequests.values()) controller.abort();
   state.assistantRequests.clear();
+  state.projectSearch?.cancel();
 }
 
 async function publishTerminalMetadata(state) {
@@ -543,6 +544,17 @@ const HANDLERS = {
     const meta = state.metadataStates.get(id);
     return require('../main/git-status')[method](meta?.processCwd || meta?.cwd, file, cached);
   }])),
+  'searchApi:project': (state, [sessionId, query, options]) => {
+    const id = validSessionId(sessionId);
+    if (!id || !state.terminals.has(id)) throw Error('Invalid terminal session ID.');
+    const meta = state.metadataStates.get(id);
+    state.projectSearch ??= require('../main/project-search').createProjectSearch();
+    return state.projectSearch.search(meta?.processCwd || meta?.cwd, query, options);
+  },
+  'searchApi:cancel': (state) => {
+    state.projectSearch?.cancel();
+    return { status: 'ok' };
+  },
   'filesApi:list': (state, args) => handleFilesList(state, args),
   'filesApi:preview': (state, [filePath]) => previewImageFile(filePath, state.imagePreviewCache, defaultImagePreviewEncode),
   // No shell.openPath/showItemInFolder outside Electron — gated client-side

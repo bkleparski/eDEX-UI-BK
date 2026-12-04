@@ -168,6 +168,15 @@
     diff: (id, file, cached) => invoke('gitApi', 'diff', [id, file, cached])
   }));
 
+  contextBridgeShim('searchApi', Object.freeze({
+    project: (id, query, options = {}) => invoke('searchApi', 'project', [id, query, {
+      caseSensitive: options.caseSensitive === true,
+      wholeWord: options.wholeWord === true,
+      regex: options.regex === true
+    }]),
+    cancel: () => invoke('searchApi', 'cancel', [])
+  }));
+
   contextBridgeShim('filesApi', Object.freeze({
     list: (sessionId, directoryPath = null, showHidden = false) => (
       invoke('filesApi', 'list', [sessionId, directoryPath, showHidden === true])

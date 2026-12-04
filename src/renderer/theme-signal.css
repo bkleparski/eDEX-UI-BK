@@ -167,3 +167,21 @@
 [data-theme-style="signal"] .tty-tab .agent-status { color:var(--s-muted); }
 [data-theme-style="signal"] .tty-tab .agent-status[data-state="waiting"] { color:var(--s-focus); }
 [data-theme-style="signal"] .tty-tab .agent-status[data-state="error"] { color:var(--s-danger); }
+
+[data-theme-style="signal"] .search-panel {
+  border:1px solid var(--s-border); border-radius:12px; background:var(--s-surface);
+  box-shadow:0 24px 70px rgb(0 0 0/.36); font:13px "Mona Sans",sans-serif; animation:signal-enter 180ms var(--s-ease);
+}
+[data-theme-style="signal"] .search-panel__title { color:var(--s-text); font:600 13px "Mona Sans",sans-serif; letter-spacing:normal; }
+[data-theme-style="signal"] .search-panel button { border-color:var(--s-border); border-radius:6px; background:transparent; color:var(--s-muted); }
+[data-theme-style="signal"] .search-panel button:hover { background:var(--s-hover); color:var(--s-text); }
+[data-theme-style="signal"] .search-panel .search-panel__toggle[aria-pressed="true"] { background:var(--s-hover); border-color:var(--s-focus); color:var(--s-text); }
+[data-theme-style="signal"] .search-panel__input { border-color:var(--s-border); border-radius:8px; background:var(--s-window); }
+[data-theme-style="signal"] :is(.search-panel button,.search-panel__input):focus-visible { outline:2px solid var(--s-focus); outline-offset:1px; }
+[data-theme-style="signal"] .search-panel__status[data-state="copied"] { color:var(--s-text); }
+[data-theme-style="signal"] .search-panel__results { border-top-color:var(--s-border); }
+[data-theme-style="signal"] .search-panel__file-head { background:var(--s-surface); color:var(--s-text); }
+[data-theme-style="signal"] .search-panel__match { border-left:0; border-radius:6px; padding-left:12px; }
+[data-theme-style="signal"] .search-panel__match:hover { background:var(--s-hover); }
+[data-theme-style="signal"] .search-panel__match.is-active { background:var(--s-hover); box-shadow:inset 2px 0 0 var(--s-focus); }
+[data-theme-style="signal"] .search-panel__hit { color:var(--s-text); background:var(--s-selection); box-shadow:none; border-radius:3px; }
