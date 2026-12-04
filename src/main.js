@@ -27,6 +27,7 @@ const {
   collectTerminalMetadata, defaultShell, defaultStartupCwd, shellDisplayName, shellSpawnArgs, win32ShellArgs,
   reportTerminalCwd
 } = require('./main/terminal-metadata');
+const { BACKGROUND_CONCURRENCY, mapWithConcurrency, selectBackgroundSessions } = require('./main/metadata-scheduler');
 const { ensureThemesDirectory, readCustomThemes } = require('./main/themes');
 const { installMicrophoneMenu } = require('./main/microphone-access');
 
@@ -150,35 +151,53 @@ function disposeTerminal(webContentsId, sessionId = null) {
   }
 }
 
+async function pollTerminalMetadata(metadataSession, clientTerminals, sessionIds, concurrency) {
+  const now = Date.now();
+  const updates = (await mapWithConcurrency(sessionIds, concurrency, async (sessionId) => {
+    const terminal = clientTerminals.get(sessionId);
+    if (!terminal) return null;
+    metadataSession.lastPolledAt.set(sessionId, now);
+    try {
+      let state = metadataSession.states.get(sessionId);
+      if (!state) {
+        state = { cwd: null, cwdCheckedAt: 0, commandStartedAt: null, commandName: null };
+        metadataSession.states.set(sessionId, state);
+      }
+      return { sessionId, ...(await collectTerminalMetadata(terminal, state, now)) };
+    } catch {
+      return null;
+    }
+  })).filter(Boolean);
+  if (updates.length > 0 && !metadataSession.webContents.isDestroyed()) {
+    metadataSession.webContents.send('terminal:metadata', updates);
+  }
+}
+
+// Aktywna sesja co tik (własny guard), sesje w tle osobno: round-robin,
+// batch i ograniczona współbieżność - wolne lsof/ps tła nie blokuje aktywnej.
 async function publishTerminalMetadata(webContentsId) {
   const metadataSession = terminalMetadataSessions.get(webContentsId);
   const clientTerminals = terminals.get(webContentsId);
-  if (!metadataSession || metadataSession.inFlight || !clientTerminals || metadataSession.webContents.isDestroyed()) return;
-  metadataSession.inFlight = true;
-  const now = Date.now();
-  try {
-    const targets = [...clientTerminals.entries()].filter(([sessionId]) => (
-      sessionId === metadataSession.activeSessionId || metadataSession.tick % 3 === 0
-    ));
-    const updates = (await Promise.all(targets.map(async ([sessionId, terminal]) => {
-      try {
-        let state = metadataSession.states.get(sessionId);
-        if (!state) {
-          state = { cwd: null, cwdCheckedAt: 0, commandStartedAt: null, commandName: null };
-          metadataSession.states.set(sessionId, state);
-        }
-        return { sessionId, ...(await collectTerminalMetadata(terminal, state, now)) };
-      } catch {
-        return null;
-      }
-    }))).filter(Boolean);
-    if (updates.length > 0 && !metadataSession.webContents.isDestroyed()) {
-      metadataSession.webContents.send('terminal:metadata', updates);
-    }
-    metadataSession.tick += 1;
-  } finally {
-    metadataSession.inFlight = false;
+  if (!metadataSession || !clientTerminals || metadataSession.webContents.isDestroyed()) return;
+  const jobs = [];
+  const activeId = metadataSession.activeSessionId;
+  if (!metadataSession.activeInFlight && clientTerminals.has(activeId)) {
+    metadataSession.activeInFlight = true;
+    jobs.push(pollTerminalMetadata(metadataSession, clientTerminals, [activeId], 1)
+      .finally(() => { metadataSession.activeInFlight = false; }));
   }
+  if (!metadataSession.backgroundInFlight) {
+    for (const id of metadataSession.lastPolledAt.keys()) {
+      if (!clientTerminals.has(id)) metadataSession.lastPolledAt.delete(id);
+    }
+    const batch = selectBackgroundSessions([...clientTerminals.keys()], activeId, metadataSession.lastPolledAt, Date.now());
+    if (batch.length > 0) {
+      metadataSession.backgroundInFlight = true;
+      jobs.push(pollTerminalMetadata(metadataSession, clientTerminals, batch, BACKGROUND_CONCURRENCY)
+        .finally(() => { metadataSession.backgroundInFlight = false; }));
+    }
+  }
+  await Promise.all(jobs);
 }
 
 function ensureTerminalMetadataSession(webContents, activeSessionId) {
@@ -188,8 +207,9 @@ function ensureTerminalMetadataSession(webContents, activeSessionId) {
       webContents,
       activeSessionId,
       timer: null,
-      inFlight: false,
-      tick: 0,
+      activeInFlight: false,
+      backgroundInFlight: false,
+      lastPolledAt: new Map(),
       states: new Map()
     };
     terminalMetadataSessions.set(webContents.id, metadataSession);

@@ -238,7 +238,8 @@ function runPanesTest(window, terminalPids) {
             await window.webContents.executeJavaScript(`(async () => {
               const session = window.tabsApi.activeSession();
               window.terminalApi.write(session.id, 'sleep 60' + String.fromCharCode(13));
-              for (let n = 0; !session.foregroundBusy && n < 100; n++) await new Promise(r => setTimeout(r, 100));
+              // zsh swiezej sesji przy 24 shellach startuje >10 s; wejscie czeka w buforze PTY.
+              for (let n = 0; !session.foregroundBusy && n < 400; n++) await new Promise(r => setTimeout(r, 100));
               if (!session.foregroundBusy) throw Error('Foreground metadata missing');
               window.actionsApi.run('workspace.switch.default');
               const dialog = document.getElementById('workspaceDialog');
