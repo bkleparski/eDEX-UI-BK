@@ -764,6 +764,14 @@ function createWindow() {
     });
   }
 
+  let backgroundColor = '#02080a';
+  try {
+    const { windowTheme } = configStore.get();
+    if (windowTheme === 'light') backgroundColor = '#f2f2f5';
+    if (windowTheme === 'dark') backgroundColor = '#0e0e11';
+  } catch {
+    // The UI can still open when OS secret storage is unavailable.
+  }
   const window = new BrowserWindow({
     width: isVisualTest || isAssistantVisualTest ? visualTestWidth : 1440,
     height: isVisualTest || isAssistantVisualTest ? visualTestHeight : 900,
@@ -779,7 +787,7 @@ function createWindow() {
     // window chrome instead of an empty gap where the lights would be.
     ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 27, y: 36 } } : {}),
     show: !isAutomatedTest,
-    backgroundColor: '#02080a',
+    backgroundColor,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,

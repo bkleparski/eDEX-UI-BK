@@ -8,6 +8,7 @@
     <link rel="stylesheet" href="../../node_modules/@xterm/xterm/css/xterm.css">
     <link rel="stylesheet" href="theme-tokens.css">
     <link rel="stylesheet" href="styles.css">
+    <link rel="stylesheet" href="theme-signal.css">
   </head>
   <body class="booting">
     <div class="app-shell" id="appShell">
@@ -539,6 +540,10 @@
           <section class="settings-section theme-section">
             <h3 class="hud-label">WYGLĄD</h3>
             <div class="theme-grid">
+              <label for="themeStyle" class="field-label hud-label">STYL</label>
+              <select id="themeStyle" class="hud-select"><option value="tron">Tron / GRID</option><option value="signal">Signal</option></select>
+              <label for="themeMode" class="field-label hud-label">TRYB</label>
+              <select id="themeMode" class="hud-select"><option value="dark">Ciemny</option><option value="light">Jasny</option></select>
               <div class="theme-field">
                 <span class="field-label hud-label" id="themeAccentLabel">AKCENT HUD</span>
                 <div class="theme-swatches" id="themeAccents" role="radiogroup" aria-labelledby="themeAccentLabel"></div>

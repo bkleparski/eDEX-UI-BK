@@ -15,6 +15,7 @@ const SECRET_KEYS = Object.freeze(['braveApiKey', 'openRouterApiKey', 'openCodeG
 function defaultConfig() {
   return {
     version: CONFIG_VERSION,
+    windowTheme: 'tron',
     secrets: {
       braveApiKey: '',
       openRouterApiKey: '',
@@ -58,6 +59,7 @@ function normalizeConfig(input) {
     throw new Error(`Unsupported config version: ${input.version}`);
   }
   const config = structuredClone(defaults);
+  if (['light', 'dark'].includes(input.windowTheme)) config.windowTheme = input.windowTheme;
   for (const key of SECRET_KEYS) config.secrets[key] = cleanString(input.secrets?.[key], 4_096);
   // A bad stored URL (hand-edited file) only drops Hermes back to
   // unconfigured — it must not make the whole config, with every other
@@ -160,6 +162,7 @@ class ConfigStore {
 
   update(patch = {}) {
     const next = this.load();
+    if (patch.windowTheme !== undefined) next.windowTheme = patch.windowTheme;
     if (patch.selection && typeof patch.selection === 'object') {
       if (patch.selection.localProvider !== undefined) {
         if (!LOCAL_PROVIDERS.has(patch.selection.localProvider)) throw new TypeError('Invalid local provider.');

@@ -124,6 +124,8 @@ const FONT_SIZES = [11, 12, 13, 14, 15, 16];
 const SCROLLBACK_SIZES = [1_000, 10_000, 50_000, 100_000];
 
 const DEFAULT_THEME = Object.freeze({
+  style: 'tron',
+  mode: 'dark',
   accent: 'cyan',
   terminalColor: 'cyan',
   terminalFont: 'neon',
@@ -175,6 +177,8 @@ function normalizeTheme(value) {
   const accentCatalog = [...HUD_ACCENTS, ...customAccents];
   const terminalColorCatalog = [...TERMINAL_COLORS, ...customTerminalColors];
   return {
+    style: source.style === 'signal' ? 'signal' : 'tron',
+    mode: source.style === 'signal' && source.mode === 'light' ? 'light' : 'dark',
     accent: isPlausibleId(source.accent, accentCatalog) ? source.accent : DEFAULT_THEME.accent,
     terminalColor: isPlausibleId(source.terminalColor, terminalColorCatalog)
       ? source.terminalColor
@@ -206,9 +210,15 @@ let currentTheme = readStoredTheme();
 const listeners = new Set();
 
 function applyHudTokens(theme) {
+  const root = document.documentElement;
+  const signal = theme.style === 'signal';
+  root.dataset.themeStyle = theme.style;
+  root.dataset.themeMode = theme.mode;
+  for (const effect of ['Glow', 'Grid', 'Brackets', 'Crt']) root.dataset['fx' + effect] = String(!signal);
   const accent = accentById(theme.accent);
   for (const [token, value] of Object.entries(accent.tokens)) {
-    document.documentElement.style.setProperty(token, value);
+    if (signal) root.style.removeProperty(token);
+    else root.style.setProperty(token, value);
   }
   document.body.dataset.themeAccent = accent.id;
 }
@@ -217,16 +227,22 @@ function terminalAppearance(theme = currentTheme) {
   const color = terminalColorById(theme.terminalColor);
   const font = terminalFontById(theme.terminalFont);
   return {
-    foreground: color.foreground,
-    cursor: color.cursor,
-    fontFamily: font.family,
+    ...(theme.style === 'signal' ? { signalMode: theme.mode } : {}),
+    foreground: theme.style === 'signal' ? (theme.mode === 'light' ? '#18181c' : '#f7f7f9') : color.foreground,
+    cursor: theme.style === 'signal' ? (theme.mode === 'light' ? '#723bfa' : '#ae8dff') : color.cursor,
+    fontFamily: theme.style === 'signal' ? '"Geist Mono", "Monaspace Neon NF", monospace' : font.family,
     fontSize: theme.terminalFontSize,
     scrollback: theme.terminalScrollback
   };
 }
 
 function applyTheme(theme, { persist = true, notify = true } = {}) {
+  const previous = currentTheme;
   currentTheme = normalizeTheme(theme);
+  if (persist && (previous.mode !== currentTheme.mode || previous.style !== currentTheme.style)) {
+    const windowTheme = currentTheme.style === 'signal' ? currentTheme.mode : 'tron';
+    window.settingsApi?.update({ windowTheme }).catch(console.error);
+  }
   applyHudTokens(currentTheme);
   document.body.dataset.themeTerminalFont = currentTheme.terminalFont;
   document.body.dataset.themeTerminalSize = String(currentTheme.terminalFontSize);

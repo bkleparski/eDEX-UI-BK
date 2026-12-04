@@ -8,7 +8,7 @@
   if (!themeApi) return;
 
   const elements = Object.fromEntries([
-    'themeAccents', 'themeTerminalColors', 'themeFont', 'themeFontSize',
+    'themeStyle', 'themeMode', 'themeAccents', 'themeTerminalColors', 'themeFont', 'themeFontSize',
     'themePreview', 'themePreviewText', 'themeNote', 'themeReset', 'scrollbackSize',
     'clipboardWriteGroup'
   ].map((id) => [id, document.getElementById(id)]));
@@ -109,6 +109,14 @@
     for (const button of elements.clipboardWriteGroup.querySelectorAll('.theme-size')) {
       button.setAttribute('aria-checked', String((button.dataset.themeValue === 'on') === (theme.clipboardWrite !== false)));
     }
+    const signal = theme.style === 'signal';
+    elements.themeStyle.value = theme.style;
+    elements.themeMode.value = theme.mode;
+    elements.themeMode.disabled = !signal;
+    elements.themeFont.disabled = signal;
+    for (const group of [elements.themeAccents, elements.themeTerminalColors]) {
+      for (const button of group.children) button.disabled = signal;
+    }
     elements.themeFont.value = theme.terminalFont;
 
     elements.themePreviewText.textContent = PREVIEW_LINES;
@@ -117,7 +125,7 @@
     elements.themePreviewText.style.fontSize = `${appearance.fontSize}px`;
 
     const font = themeApi.terminalFonts.find((item) => item.id === theme.terminalFont);
-    elements.themeNote.textContent = font ? font.note : '';
+    elements.themeNote.textContent = signal ? 'Signal · Geist Mono' : font?.note || '';
   }
 
   function handleGroupClick(container, key, cast = (value) => value) {
@@ -134,6 +142,10 @@
   handleGroupClick(elements.themeFontSize, 'terminalFontSize', Number);
   handleGroupClick(elements.scrollbackSize, 'terminalScrollback', Number);
   handleGroupClick(elements.clipboardWriteGroup, 'clipboardWrite', (value) => value === 'on');
+
+  for (const [select, key] of [[elements.themeStyle, 'style'], [elements.themeMode, 'mode']]) {
+    select.addEventListener('change', () => themeApi.set({ [key]: select.value }));
+  }
 
   elements.themeFont.addEventListener('change', () => {
     themeApi.set({ terminalFont: elements.themeFont.value });

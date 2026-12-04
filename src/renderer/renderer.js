@@ -96,7 +96,28 @@ function withAlpha(color, alpha) {
 
 // xterm.js paints to a canvas, so the appearance chosen in SETTINGS reaches it
 // through terminal options rather than CSS custom properties.
+const signalAnsi = {
+  light: {
+    black: '#18181c', red: '#a92b36', green: '#236337', yellow: '#81570b',
+    blue: '#344e99', magenta: '#763985', cyan: '#13616b', white: '#686874',
+    brightBlack: '#555562', brightRed: '#ad3343', brightGreen: '#276a39', brightYellow: '#835b0f',
+    brightBlue: '#3f56a0', brightMagenta: '#803d91', brightCyan: '#1b6874', brightWhite: '#4b4b55',
+  },
+  dark: {
+    black: '#242429', red: '#ff8585', green: '#92c68a', yellow: '#e1bc76',
+    blue: '#9db6ff', magenta: '#c8a6ef', cyan: '#80c6d1', white: '#d8d8df',
+    brightBlack: '#9696a2', brightRed: '#ffaaaa', brightGreen: '#b1dea9', brightYellow: '#f3d598',
+    brightBlue: '#bbcaff', brightMagenta: '#ddc3ff', brightCyan: '#a6e2eb', brightWhite: '#f7f7f9',
+  }
+};
+
 function themedTerminalPalette(appearance = {}) {
+  if (appearance.signalMode) {
+    const light = appearance.signalMode === 'light';
+    const background = light ? '#ffffff' : '#111114';
+    return { ...signalAnsi[appearance.signalMode], foreground: appearance.foreground, cursor: appearance.cursor,
+      background, cursorAccent: background, selectionBackground: light ? '#e6dbff' : '#3a1594' };
+  }
   const foreground = appearance.foreground || terminalTheme.foreground;
   const cursor = appearance.cursor || terminalTheme.cursor;
   return {
@@ -990,6 +1011,8 @@ async function createTerminalSession({
 }
 
 async function initializeTerminal() {
+  const appearance = window.themeApi?.appearance();
+  if (appearance?.signalMode) await document.fonts.load(`${appearance.fontSize}px "Geist Mono"`);
   await document.fonts.ready;
 
   window.terminalApi.onData(({ sessionId, data }) => {
@@ -1067,7 +1090,12 @@ initializeFileBrowser();
 initializeFileDrop();
 // Re-apply on every appearance change, and once fonts are ready so xterm
 // measures the real glyph widths instead of the fallback face.
-window.themeApi?.onChange((appearance) => applyTerminalAppearance(appearance));
+window.themeApi?.onChange((appearance) => {
+  applyTerminalAppearance(appearance);
+  if (appearance.signalMode) {
+    document.fonts.load(`${appearance.fontSize}px "Geist Mono"`).then(() => applyTerminalAppearance()).catch(console.error);
+  }
+});
 document.fonts?.ready?.then(() => applyTerminalAppearance()).catch(() => {});
 
 // Hooks used only by the automated file-manager check (EDEX_FILES_TEST).

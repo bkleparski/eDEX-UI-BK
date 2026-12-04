@@ -132,3 +132,27 @@ test('themedTerminalPalette zachowuje 1:1 domyślny Tron hex i naprawia rgb(...)
   const fallbackPalette = themedTerminalPalette({ foreground: 'invalid-color' });
   assert.equal(fallbackPalette.selectionBackground, terminalTheme.selectionBackground);
 });
+
+test('Signal normalizuje zapis, dobiera font i paletę obu trybów', () => {
+  const window = { localStorage: { getItem: () => null, setItem() {} } };
+  const root = { dataset: {}, style: { setProperty() {}, removeProperty() {} } };
+  const document = { documentElement: root, body: { dataset: {} } };
+  const source = fs.readFileSync(path.join(__dirname, '../../src/renderer/theme.js'), 'utf8');
+  vm.runInNewContext(source, { window, document });
+  const api = window.themeApi;
+  assert.equal(api.get().style, 'tron');
+  api.set({ style: 'invalid', mode: 'light' });
+  assert.equal(api.get().mode, 'dark');
+  for (const [mode, background] of [['invalid', '#111114'], ['light', '#ffffff']]) {
+    api.set({ style: 'signal', mode });
+    assert.equal(root.dataset.themeMode, mode === 'invalid' ? 'dark' : 'light');
+    assert.equal(root.dataset.fxGlow, 'false');
+    assert.match(api.appearance().fontFamily, /Geist Mono/);
+    const palette = themedTerminalPalette(api.appearance());
+    assert.equal(palette.background, background);
+    assert.notEqual(palette.blue, terminalTheme.blue);
+  }
+  api.reset();
+  assert.equal(root.dataset.fxGlow, 'true');
+  assert.equal(root.dataset.themeMode, 'dark');
+});
