@@ -3903,3 +3903,21 @@ body.files-resizing {
 .workspace-dialog::backdrop { background: var(--surface-backdrop); }
 .workspace-dialog form { display: grid; gap: var(--space-md); }
 .workspace-dialog button { color: inherit; background: var(--surface-field); border: 1px solid var(--border-control); }
+
+.scm-panel {
+  position: fixed; z-index: 20; inset: 5rem 1rem 2rem auto; width: min(38rem, 92vw);
+  display: grid; grid-template-rows: auto minmax(0, 1fr) minmax(0, 1fr);
+  padding: 1rem; gap: .75rem; background: var(--bg-grid); color: var(--text-bright);
+  border: var(--panel-border); box-shadow: var(--panel-glow); font-family: monospace;
+}
+.scm-panel header { display: flex; align-items: center; gap: .7rem; }
+.scm-panel strong { margin-right: auto; }
+.scm-panel section, .scm-panel pre { overflow: auto; margin: 0; }
+.scm-panel pre { border-top: var(--panel-border); padding-top: .65rem; }
+.scm-panel button {
+  background: var(--bg-grid); color: var(--text-primary); border: var(--panel-border);
+  padding: .3rem .5rem; font: inherit; text-align: left; cursor: pointer;
+}
+.scm-panel section button { display: block; width: 100%; overflow-wrap: anywhere; }
+.scm-panel .scm-add { color: var(--text-primary); }
+.scm-panel .scm-del { color: var(--text-warning); }

@@ -501,7 +501,18 @@ function ensureFileWatcher(event, directoryPath) {
   }
 }
 
+const gitStatus = require('./main/git-status');
+
 function registerFilesIpc() {
+  for (const method of ['status', 'diff']) {
+    ipcMain.handle('git:' + method, (event, payload = {}) => {
+      requireTrustedSender(event);
+      const id = validSessionId(payload.sessionId);
+      if (!id || !terminals.get(event.sender.id)?.has(id)) throw Error('Invalid terminal session ID.');
+      const state = terminalMetadataSessions.get(event.sender.id)?.states.get(id);
+      return gitStatus[method](state?.processCwd || state?.cwd, payload.file, payload.cached);
+    });
+  }
   ipcMain.handle('files:list', async (event, payload = {}) => {
     requireTrustedSender(event);
     const sessionId = validSessionId(payload.sessionId);

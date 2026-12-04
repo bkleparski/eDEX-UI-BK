@@ -163,6 +163,11 @@
   // have no browser equivalent (shell.openPath, Finder, native dialogs) —
   // file-browser.js checks edexCapabilities below and never calls them in
   // web mode, so their handlers only exist as a defensive fallback.
+  contextBridgeShim('gitApi', Object.freeze({
+    status: id => invoke('gitApi', 'status', [id]),
+    diff: (id, file, cached) => invoke('gitApi', 'diff', [id, file, cached])
+  }));
+
   contextBridgeShim('filesApi', Object.freeze({
     list: (sessionId, directoryPath = null, showHidden = false) => (
       invoke('filesApi', 'list', [sessionId, directoryPath, showHidden === true])

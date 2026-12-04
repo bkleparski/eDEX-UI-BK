@@ -537,6 +537,12 @@ const HANDLERS = {
     state.monitoringTimer = null;
   },
 
+  ...Object.fromEntries(['status', 'diff'].map(method => ['gitApi:' + method, (state, [sessionId, file, cached]) => {
+    const id = validSessionId(sessionId);
+    if (!id || !state.terminals.has(id)) throw Error('Invalid terminal session ID.');
+    const meta = state.metadataStates.get(id);
+    return require('../main/git-status')[method](meta?.processCwd || meta?.cwd, file, cached);
+  }])),
   'filesApi:list': (state, args) => handleFilesList(state, args),
   'filesApi:preview': (state, [filePath]) => previewImageFile(filePath, state.imagePreviewCache, defaultImagePreviewEncode),
   // No shell.openPath/showItemInFolder outside Electron — gated client-side

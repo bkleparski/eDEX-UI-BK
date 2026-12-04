@@ -50,6 +50,11 @@ contextBridge.exposeInMainWorld('monitoringApi', Object.freeze({
   onData: (callback) => subscribe('monitoring:data', callback)
 }));
 
+contextBridge.exposeInMainWorld('gitApi', Object.freeze({
+  status: sessionId => ipcRenderer.invoke('git:status', { sessionId }),
+  diff: (sessionId, file, cached) => ipcRenderer.invoke('git:diff', { sessionId, file, cached })
+}));
+
 contextBridge.exposeInMainWorld('filesApi', Object.freeze({
   list: (sessionId, directoryPath = null, showHidden = false) => (
     ipcRenderer.invoke('files:list', { sessionId, directoryPath, showHidden: showHidden === true })
