@@ -286,7 +286,15 @@ function fitActiveTerminal({ focus = false } = {}) {
     terminalFitFrame = null;
     const shouldFocus = terminalFocusRequested;
     terminalFocusRequested = false;
-    for (const session of window.tabsApi.visibleSessions()) fitSession(session);
+    const visible = window.tabsApi.visibleSessions().filter(s => s.container.offsetParent !== null);
+    const accelerated = new Set(visible.filter(s => !s.webglDisabled).slice(0, MAX_WEBGL_PANES));
+    for (const session of window.tabsApi.sessions.values()) {
+      if (session.webglAddon && !accelerated.has(session)) releaseWebglAddon(session);
+    }
+    for (const session of visible) {
+      if (!session.webglAddon && accelerated.has(session)) loadWebglAddon(session);
+      fitSession(session);
+    }
     const session = window.tabsApi.activeSession();
     if (shouldFocus && session) session.terminal.focus();
     if (!document.getElementById('terminalSearchBar').hidden) positionTerminalSearchBar();
@@ -719,23 +727,42 @@ function handleCommandCompleted(session, completedCommand) {
   console.info(`Background command finished in ${paneLabel(session)}: ${completedCommand.name} (${Math.round(completedCommand.durationMs / 1000)}s)`);
 }
 
-// WebGL rendering is an upgrade, not a requirement — some GPUs/drivers refuse
-// a context (activate() throws), and an already-running one can lose its
-// context later (dropped GPU process, sleep/wake). Either way xterm's own
-// canvas renderer is still there underneath once the addon is gone.
+const MAX_WEBGL_PANES = 8;
+
+function refreshRenderer(session) {
+  fitSession(session);
+  session.terminal.refresh(0, session.terminal.rows - 1);
+}
+
+function releaseWebglAddon(session) {
+  // xterm detaches its canvas on dispose but leaves context reclamation to GC.
+  const context = session.webglContext;
+  session.webglAddon.dispose();
+  session.webglAddon = null;
+  session.webglContext = null;
+  if (context && !context.isContextLost()) context.getExtension('WEBGL_lose_context')?.loseContext();
+  refreshRenderer(session);
+}
+
 function loadWebglAddon(session) {
+  const addon = new WebglAddon.WebglAddon();
   try {
-    const webglAddon = new WebglAddon.WebglAddon();
-    webglAddon.onContextLoss(() => {
-      webglAddon.dispose();
-      if (session.webglAddon === webglAddon) session.webglAddon = null;
+    addon.onContextLoss(() => {
+      if (session.webglAddon !== addon) return;
+      session.webglDisabled = true;
+      session.webglContextLost = true;
+      releaseWebglAddon(session);
     });
-    session.terminal.loadAddon(webglAddon);
-    session.webglAddon = webglAddon;
+    session.terminal.loadAddon(addon);
+    session.webglAddon = addon;
+    session.webglContext = [...session.container.querySelectorAll('.xterm-screen > canvas')]
+      .map(canvas => canvas.getContext('webgl2')).find(Boolean);
   } catch (error) {
-    console.warn('WebGL terminal renderer unavailable, using canvas:', error);
-    session.webglAddon = null;
+    addon.dispose();
+    session.webglDisabled = true;
+    console.warn('WebGL terminal renderer unavailable:', error);
   }
+  refreshRenderer(session);
 }
 
 // A clipboard write from OSC 52 happens with no user gesture behind it and
@@ -976,7 +1003,7 @@ async function createTerminalSession({
   searchAddon.onDidChangeResults(({ resultIndex, resultCount }) => {
     if (getTerminalSearchSessionId() === sessionId) updateTerminalSearchCount(resultIndex, resultCount);
   });
-  loadWebglAddon(session);
+  fitActiveTerminal();
   paneResizeObserver.observe(container);
   container.addEventListener('pointerdown', () => {
     if (window.tabsApi.activeSessionId !== sessionId) window.tabsApi.switchSession(sessionId);
@@ -1065,6 +1092,7 @@ async function initializeTerminal() {
   window.terminalApi.onMetadata(updateTerminalMetadata);
 
   window.tabsApi.onDisposeSession((session) => {
+    if (session.webglAddon) releaseWebglAddon(session);
     paneResizeObserver.unobserve(session.container);
     if (getPasteWarningSessionId() === session.id) hidePasteWarning({ refocusTerminal: false });
   });

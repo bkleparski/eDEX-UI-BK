@@ -265,11 +265,55 @@ function runPanesTest(window, terminalPids) {
             "JSON.parse(localStorage.getItem('edex-ui-bk.workspaceSession.v2'))"
           );
           if (persisted.activeId !== 'ws-1' || persisted.workspaces.length !== 3) throw Error('Workspace persistence mismatch');
-          const output = path.join(os.tmpdir(), 'edex-workspaces');
+          await window.webContents.executeJavaScript(`(async () => {
+            const api = window.tabsApi;
+            const tabs = [...api.tabs.keys()];
+            const split = tabs.find(id => api.tabSessions(id).length > 1);
+            if (!split) throw Error('Missing split tab');
+            for (const id of [tabs[0], tabs.at(-1), tabs[Math.floor(tabs.length / 2)], split]) {
+              api.switchSession(api.tabSessions(id)[0].id);
+              await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+              const visible = api.visibleSessions();
+              const active = [...api.sessions.values()].filter(s => s.webglAddon);
+              if (active.length > 8 || active.some(s => !visible.includes(s))) {
+                throw Error('WebGL sessions: ' + active.length + ', visible: ' + visible.length);
+              }
+              for (const s of visible) {
+                window.terminalApi.write(s.id, 'echo ' + s.id + String.fromCharCode(13));
+                const b = s.terminal.buffer.active;
+                const hasText = () => Array.from({length: s.terminal.rows}, (_, i) =>
+                  b.getLine(b.viewportY + i)?.translateToString(true)).join(' ').includes(s.id);
+                for (let n = 0; !hasText() && n < 100; n++) await new Promise(r => setTimeout(r, 50));
+                const gl = s.webglContext;
+                const rendered = s.webglAddon ? gl && !gl.isContextLost()
+                  : s.container.querySelector('.xterm-rows')?.textContent.trim();
+                if (s.webglContextLost || !rendered || !hasText()) {
+                  throw Error('Empty or lost terminal ' + s.id);
+                }
+              }
+            }
+          })()`);
+          const output = path.join(os.tmpdir(), 'edex-webgl-fix');
           fs.mkdirSync(output, { recursive: true });
           for (const style of ['tron', 'signal']) {
             await window.webContents.executeJavaScript(`window.themeApi.set({style: '${style}'}); document.fonts.ready.then(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))))`);
-            fs.writeFileSync(path.join(output, style + '.png'), (await window.webContents.capturePage()).toPNG());
+            const rects = await window.webContents.executeJavaScript(`window.tabsApi.visibleSessions().map(s => {
+              const {x, y, width, height} = s.container.getBoundingClientRect();
+              return {x: Math.ceil(x), y: Math.ceil(y), width: Math.floor(width), height: Math.floor(height)};
+            })`);
+            for (const rect of rects) {
+              const pixels = (await window.webContents.capturePage(rect)).toBitmap();
+              let white = 0;
+              for (let i = 0; i < pixels.length; i += 4) {
+                if (Math.min(pixels[i], pixels[i + 1], pixels[i + 2]) > 220) white++;
+              }
+              if (!pixels.length || white > 0.9 * pixels.length / 4) throw Error('Blank ' + style + ' pane');
+            }
+            const png = (await window.webContents.capturePage()).toPNG();
+            fs.writeFileSync(path.join(output, style + '-24.png'), png);
+            const workspaceOutput = path.join(os.tmpdir(), 'edex-workspaces');
+            fs.mkdirSync(workspaceOutput, { recursive: true });
+            fs.writeFileSync(path.join(workspaceOutput, style + '.png'), png);
           }
           const capturedPath = await screenshotPath;
           if (capturedPath) console.log(`Split panes screenshot: ${capturedPath}`);
