@@ -456,6 +456,10 @@ function renderTabLabel(tabId) {
   tab.button.dataset.sessionId = session?.id || '';
   tab.button.dataset.paneCount = String(sessions.length);
   tab.button.title = session ? session.manualName || session.autoTitle || context : context;
+  if (tab.closeButton) {
+    const padded = String(tab.number).padStart(2, '0');
+    tab.closeButton.setAttribute('aria-label', `Zamknij zakładkę ${padded} (${context})`);
+  }
   // Only an unsplit tab needs the marker on the tab button itself — a split
   // tab's own chip carries it instead (below).
   tab.button.classList.toggle('is-zoomed', !split && session?.id === zoomedSessionId);
@@ -592,8 +596,13 @@ function closeTTYSession(sessionId) {
   session.closing = true;
   // Only the last pane takes its tab down with it, so keep the tab clickable
   // while siblings survive — the closing pane's own chip is what greys out.
-  if (window.tabsApi.tabSessions(session.tabId).length === 1) session.tab.disabled = true;
-  else if (session.chip) session.chip.disabled = true;
+  if (window.tabsApi.tabSessions(session.tabId).length === 1) {
+    session.tab.disabled = true;
+    const tab = window.tabsApi.tabs.get(session.tabId);
+    if (tab?.closeButton) tab.closeButton.disabled = true;
+  } else if (session.chip) {
+    session.chip.disabled = true;
+  }
   document.body.dataset.ttyContextCloseCount = String(
     (Number(document.body.dataset.ttyContextCloseCount) || 0) + 1
   );

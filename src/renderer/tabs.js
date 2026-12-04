@@ -15,7 +15,7 @@
 //   terminal-panes.js - getTtyContextSessionId, hideTTYContextMenu, getTtyRenameSessionId,
 //                       hideTTYRename, getTerminalSearchSessionId, closeTerminalSearch,
 //                       getZoomedSessionId, exitPaneZoom, removePaneContainer,
-//                       renderTabLabel, renderTerminalTabLabel, showTTYContextMenu
+//                       renderTabLabel, renderTerminalTabLabel, showTTYContextMenu, closeTTYSession
 //   file-browser.js   - getFileBrowserMode, resumeLiveFileBrowser, refreshFileBrowser, renderFileBrowser
 //   renderer.js       - focusTerminal, fitActiveTerminal, createTerminalSession
 //   workspace-session.js - parseWorkspaceSession, serializeWorkspaceSession, WORKSPACE_SESSION_*
@@ -66,6 +66,7 @@ function createTabsStore(deps = {}) {
     removePaneContainer: (container) => (deps.removePaneContainer || removePaneContainer)(container),
     renderTabLabel: (tabId) => (deps.renderTabLabel || renderTabLabel)(tabId),
     showTTYContextMenu: (sessionId, x, y) => (deps.showTTYContextMenu || showTTYContextMenu)(sessionId, x, y),
+    closeTTYSession: (sessionId) => (deps.closeTTYSession || closeTTYSession)(sessionId),
     getFileBrowserMode: () => (deps.getFileBrowserMode || getFileBrowserMode)(),
     resumeLiveFileBrowser: (opts) => (deps.resumeLiveFileBrowser || resumeLiveFileBrowser)(opts),
     refreshFileBrowser: () => (deps.refreshFileBrowser || refreshFileBrowser)(),
@@ -282,12 +283,24 @@ function createTabsStore(deps = {}) {
       if (tab?.activePaneId) ui.showTTYContextMenu(tab.activePaneId, event.clientX, event.clientY);
     });
 
+    const closeButton = doc.createElement('button');
+    closeButton.className = 'tty-tab-close';
+    closeButton.type = 'button';
+    closeButton.dataset.tabId = tabId;
+    closeButton.setAttribute('aria-label', `Zamknij zakładkę ${String(tabNumber).padStart(2, '0')}`);
+    closeButton.title = 'Zamknij zakładkę';
+    closeButton.textContent = '×';
+    closeButton.addEventListener('click', (event) => {
+      event.stopPropagation?.();
+      for (const session of tabSessions(tabId)) ui.closeTTYSession(session.id);
+    });
+
     // Once a tab is split, every pane gets its own chip in the bar so it can be
     // focused, renamed and closed on its own.
     const group = doc.createElement('div');
     group.className = 'tty-tab-group';
     group.dataset.tabId = tabId;
-    group.append(button);
+    group.append(button, closeButton);
     doc.getElementById('ttyTabs').append(group);
 
     const view = doc.createElement('div');
@@ -299,7 +312,7 @@ function createTabsStore(deps = {}) {
     view.hidden = true;
     doc.getElementById('terminalSessions').append(view);
 
-    const tab = { id: tabId, number: tabNumber, button, group, view, activePaneId: null };
+    const tab = { id: tabId, number: tabNumber, button, closeButton, group, view, activePaneId: null };
     tabMap.set(tabId, tab);
     return tab;
   }

@@ -13,10 +13,12 @@ const {
 function createFakeElement(tagName = 'div') {
   const classes = new Set();
   const attributes = new Map();
+  const listeners = new Map();
   const element = {
     tagName: tagName.toUpperCase(),
     id: '',
     type: '',
+    title: '',
     tabIndex: 0,
     hidden: false,
     textContent: '',
@@ -40,7 +42,13 @@ function createFakeElement(tagName = 'div') {
     },
     setAttribute: (key, value) => attributes.set(key, String(value)),
     getAttribute: (key) => attributes.get(key) ?? null,
-    addEventListener: () => {},
+    addEventListener: (type, handler) => {
+      if (!listeners.has(type)) listeners.set(type, []);
+      listeners.get(type).push(handler);
+    },
+    dispatch: (type, event = {}) => {
+      for (const handler of listeners.get(type) || []) handler(event);
+    },
     append: (...nodes) => {
       for (const node of nodes) {
         node.parentElement = element;
@@ -95,6 +103,7 @@ function createFixture({ testMode = null } = {}) {
   };
   const calls = {
     setActive: [],
+    closedSessions: [],
     focusTerminal: 0,
     fitActiveTerminal: 0,
     respawn: 0,
@@ -121,6 +130,7 @@ function createFixture({ testMode = null } = {}) {
     removePaneContainer: (container) => container.remove(),
     renderTabLabel: () => {},
     showTTYContextMenu: () => {},
+    closeTTYSession: (id) => calls.closedSessions.push(id),
     getFileBrowserMode: () => 'live',
     resumeLiveFileBrowser: () => {},
     refreshFileBrowser: () => {},
@@ -272,4 +282,30 @@ test('createTabsStore: saveNow serializuje układ kart, kierunek splitu, cwd i m
   testFixture.makeSession(tTab, { id: 'tty-01', cwd: '/tmp' });
   testFixture.store.switchSession('tty-01');
   assert.equal(testFixture.storageMap.size, 0);
+});
+
+test('createTabsStore: createTab dodaje dostępny z klawiatury button.tty-tab-close zamykający sesję zakładki', () => {
+  const { store, calls, makeSession } = createFixture();
+  const tab1 = store.createTab();
+  makeSession(tab1, { id: 'tty-01' });
+  makeSession(tab1, { id: 'tty-02' });
+  const tab2 = store.createTab();
+  makeSession(tab2, { id: 'tty-03' });
+
+  assert.equal(tab1.closeButton.tagName, 'BUTTON');
+  assert.equal(tab1.closeButton.type, 'button');
+  assert.equal(tab1.closeButton.classList.contains('tty-tab-close'), true);
+  assert.equal(tab1.closeButton.tabIndex, 0);
+  assert.match(tab1.closeButton.getAttribute('aria-label') || '', /Zamknij zakładkę 01/);
+  assert.equal(tab1.group.children.includes(tab1.closeButton), true);
+
+  store.switchSession('tty-02');
+  let stopped = false;
+  tab1.closeButton.dispatch('click', { stopPropagation: () => { stopped = true; } });
+  assert.equal(stopped, true);
+  assert.deepEqual(calls.closedSessions, ['tty-01', 'tty-02']);
+
+  // Zakładka w tle bez ustawionego activePaneId zamyka swój pierwszy panel.
+  tab2.closeButton.dispatch('click', { stopPropagation: () => {} });
+  assert.deepEqual(calls.closedSessions, ['tty-01', 'tty-02', 'tty-03']);
 });

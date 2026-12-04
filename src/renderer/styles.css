@@ -968,6 +968,10 @@ body.system-panel-hidden.network-panel-hidden .workspace {
   min-width: 0;
 }
 
+.tty-tab-close {
+  display: none;
+}
+
 .tty-pane-chip {
   appearance: none;
   display: inline-flex;
