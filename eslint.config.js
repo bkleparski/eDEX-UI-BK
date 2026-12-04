@@ -172,6 +172,7 @@ const rendererSharedGlobals = {
   persistableTerminalCwd: 'readonly',
   shouldPersistTerminalCwd: 'readonly',
   parseOsc52Clipboard: 'readonly',
+  createWorkspaceLibrary: 'readonly',
   parseWorkspaceSession: 'readonly',
   pasteClipboardImage: 'readonly',
   pasteWarningSessionId: 'readonly',
@@ -360,7 +361,7 @@ module.exports = [
         ...rendererEnvGlobals,
         ...withoutOwn(
           'WORKSPACE_SESSION_STORAGE_KEY', 'WORKSPACE_SESSION_VERSION',
-          'parseWorkspaceSession', 'sanitizeWorkspaceSession', 'serializeWorkspaceSession'
+          'createWorkspaceLibrary', 'parseWorkspaceSession', 'sanitizeWorkspaceSession', 'serializeWorkspaceSession'
         )
       }
     },

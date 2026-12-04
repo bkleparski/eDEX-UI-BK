@@ -3880,3 +3880,26 @@ body.files-resizing {
   .agent-status[data-state="working"] { animation:agent-spin 1.2s linear infinite; }
 }
 @keyframes agent-spin { to { transform:rotate(360deg); } }
+
+.terminal-heading:has(#workspaceChip) { grid-template-columns: auto auto minmax(0, 1fr) auto; }
+[data-theme-style="signal"] .terminal-heading:has(#workspaceChip) { grid-template-columns: auto minmax(0, 1fr) auto; }
+#workspaceChip {
+  display: inline-block;
+  max-width: 14ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-control);
+  padding: 2px 6px;
+}
+.workspace-dialog {
+  color: var(--text-primary);
+  background: var(--surface-popover);
+  border: 1px solid var(--border-popover);
+  font-family: var(--font-ui);
+}
+.workspace-dialog::backdrop { background: var(--surface-backdrop); }
+.workspace-dialog form { display: grid; gap: var(--space-md); }
+.workspace-dialog button { color: inherit; background: var(--surface-field); border: 1px solid var(--border-control); }

@@ -688,6 +688,7 @@ function updateTerminalMetadata(updates) {
     const session = window.tabsApi.sessions.get(metadata?.sessionId);
     if (!session) return;
     const context = typeof metadata.label === 'string' && metadata.label ? metadata.label : '~';
+    if (typeof metadata.idle === 'boolean') session.foregroundBusy = !metadata.idle;
     session.processAgent = metadata.agentName;
     if (metadata.shellIdle) session.titleAgent = null;
     session.autoContext = context;
@@ -849,8 +850,10 @@ async function createTerminalSession({
   initialCwd = null,
   manualName = null,
   sshAlias = null,
+  restoring = false,
   activate = true
 } = {}) {
+  if (window.tabsApi.switching && !restoring) return null;
   if (window.tabsApi.sessions.size >= window.tabsApi.MAX_SESSIONS) {
     window.tabsApi.activeSession()?.terminal.write(`\r\n[TTY LIMIT: ${window.tabsApi.MAX_SESSIONS}]\r\n`);
     return null;

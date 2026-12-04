@@ -113,6 +113,7 @@ function createFixture({ testMode = null } = {}) {
   const store = createTabsStore({
     testMode,
     doc,
+    createWorkspaceLibrary: require('../../src/renderer/workspace-session').createWorkspaceLibrary,
     storage,
     terminalApi: { setActive: (id) => calls.setActive.push(id) },
     serializeWorkspaceSession,
@@ -262,9 +263,9 @@ test('createTabsStore: saveNow serializuje układ kart, kierunek splitu, cwd i m
   makeSession(tab2, { id: 'tty-03', cwd: '/var/log' });
 
   store.switchSession('tty-02');
-  const raw = storageMap.get(WORKSPACE_SESSION_STORAGE_KEY);
+  const raw = storageMap.get('edex-ui-bk.workspaceSession.v2');
   assert.ok(raw, 'saveNow powinno zapisać zserializowaną sesję');
-  const parsed = parseWorkspaceSession(raw);
+  const parsed = parseWorkspaceSession(JSON.stringify(JSON.parse(raw).workspaces[0].session));
   assert.equal(parsed.activeTabIndex, 0);
   assert.equal(parsed.tabs.length, 2);
   assert.equal(parsed.tabs[0].activePaneIndex, 1);

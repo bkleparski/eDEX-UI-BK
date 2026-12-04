@@ -369,6 +369,13 @@
         </div>
       </div>
 
+      <dialog id="workspaceDialog" aria-labelledby="workspaceQuestion" class="workspace-dialog hud-frame">
+        <form method="dialog">
+          <label id="workspaceQuestion" for="workspaceName" class="hud-label"></label>
+          <input id="workspaceName" class="tty-rename-input" maxlength="24" autocomplete="off">
+          <div><button value="ok">OK</button> <button value="cancel" formnovalidate>Anuluj</button></div>
+        </form>
+      </dialog>
       <div class="tty-rename-popover hud-frame" id="ttyRenamePopover" aria-hidden="true" hidden>
         <label class="hud-label" for="ttyRenameInput">TTY NAME</label>
         <input class="tty-rename-input" id="ttyRenameInput" type="text" maxlength="24"

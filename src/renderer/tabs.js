@@ -49,7 +49,7 @@ function createTabsStore(deps = {}) {
   const getStorage = () => ('storage' in deps ? deps.storage : window.localStorage);
   const getTerminalApi = () => deps.terminalApi || window.terminalApi;
   const serializeWorkspace = (payload) => (deps.serializeWorkspaceSession || serializeWorkspaceSession)(payload);
-  const parseWorkspace = (raw) => (deps.parseWorkspaceSession || parseWorkspaceSession)(raw);
+
   const workspaceVersion = 'workspaceSessionVersion' in deps ? deps.workspaceSessionVersion : WORKSPACE_SESSION_VERSION;
   const workspaceStorageKey = 'workspaceSessionStorageKey' in deps ? deps.workspaceSessionStorageKey : WORKSPACE_SESSION_STORAGE_KEY;
 
@@ -82,8 +82,24 @@ function createTabsStore(deps = {}) {
   let workspaceSessionSaveTimer = null;
   let shuttingDown = false;
 
+  const libraryKey = 'edex-ui-bk.workspaceSession.v2';
+  let raw, legacy;
+  try {
+    if (!testMode || testMode === 'panes') {
+      raw = getStorage().getItem(libraryKey);
+      legacy = getStorage().getItem(workspaceStorageKey);
+    }
+  } catch { /* storage unavailable */ }
+  const library = (deps.createWorkspaceLibrary || createWorkspaceLibrary)(raw, legacy);
+  let switching = false;
+  let drained;
+  function persist() {
+    if (testMode && testMode !== 'panes') return;
+    try { getStorage().setItem(libraryKey, JSON.stringify(library.state)); } catch { /* storage unavailable */ }
+  }
+
   function saveWorkspaceSessionNow() {
-    if (testMode) return;
+    if (switching) return;
     clearTimeout(workspaceSessionSaveTimer);
     workspaceSessionSaveTimer = null;
     const tabOrder = [...tabMap.values()];
@@ -113,11 +129,8 @@ function createTabsStore(deps = {}) {
       tabs
     });
     if (!serialized) return;
-    try {
-      getStorage().setItem(workspaceStorageKey, serialized);
-    } catch {
-      // Ignore storage quota / disabled storage errors.
-    }
+    library.active().session = JSON.parse(serialized);
+    persist();
   }
 
   function scheduleWorkspaceSessionSave() {
@@ -218,6 +231,14 @@ function createTabsStore(deps = {}) {
     ui.removePaneContainer(session.container);
     doc.body.dataset.terminalExitCount = String((Number(doc.body.dataset.terminalExitCount) || 0) + 1);
 
+    if (switching) {
+      if (!tabSessions(tabId).length) removeTerminalTab(tabId);
+      if (!sessionMap.size) {
+        activeSessionId = null;
+        drained?.();
+      }
+      return;
+    }
     if (stopAfterRemoval?.() === true) return;
     if (shuttingDown) return;
 
@@ -336,15 +357,9 @@ function createTabsStore(deps = {}) {
 
   // Odtwarza zapisany układ (taby, panele, cwd, nazwy). Zwraca true, gdy
   // utworzono co najmniej jedną sesję; false = wołający startuje pustą sesję.
-  async function restoreWorkspaceSession() {
-    if (testMode) return false;
-    let saved = null;
-    try {
-      saved = parseWorkspace(getStorage().getItem(workspaceStorageKey));
-    } catch {
-      // Ignore unavailable storage and start with a single fresh pane.
-    }
-    if (!saved || saved.tabs.length === 0) return false;
+  async function restoreWorkspaceSession(saved) {
+    if (!saved && (testMode || (!raw && !legacy))) return false;
+    saved ||= library.active().session;
 
     let targetActiveSessionId = null;
     for (let tabIdx = 0; tabIdx < saved.tabs.length; tabIdx += 1) {
@@ -358,6 +373,7 @@ function createTabsStore(deps = {}) {
           direction: pane.direction === 'column' ? 'column' : 'row',
           initialCwd: pane.cwd,
           manualName: pane.manualName,
+          restoring: true,
           activate: false
         });
         if (!created) continue;
@@ -409,7 +425,34 @@ function createTabsStore(deps = {}) {
     updateShellStatus,
     saveNow: saveWorkspaceSessionNow,
     scheduleSave: scheduleWorkspaceSessionSave,
-    restoreWorkspace: restoreWorkspaceSession,
+    library, persist,
+    get switching() { return switching; },
+    async changeWorkspace(id, removeOld = false) {
+      if ([...sessionMap.values()].some(s => !s.online && !s.failed)) return false;
+      if (switching || !library.state.workspaces.some(w => w.id === id) || library.state.activeId === id) return false;
+      saveWorkspaceSessionNow();
+      switching = true;
+      const previous = library.state.activeId;
+      try {
+        if (sessionMap.size) {
+          const exits = new Promise(resolve => { drained = resolve; });
+          for (const session of [...sessionMap.values()]) ui.closeTTYSession(session.id);
+          await exits;
+        }
+        library.select(id);
+        if (removeOld) library.remove(previous);
+        persist();
+        return await restoreWorkspaceSession(library.active().session);
+      } finally { drained = null; switching = false; }
+    },
+    async restoreWorkspace() {
+      switching = true;
+      try {
+        const restored = await restoreWorkspaceSession();
+        if (restored) persist();
+        return restored;
+      } finally { switching = false; }
+    },
     // Po tym wywołaniu wyjście sesji nie otwiera nowych tabów ani nie zapisuje
     // układu (zamykanie okna).
     beginShutdown() {
@@ -424,4 +467,82 @@ if (typeof window !== 'undefined') {
 
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = { createTabsStore, allocateFreeSessionNumber };
+}
+
+if (typeof window !== 'undefined') {
+  const tabs = window.tabsApi;
+  const { library } = tabs;
+  const registry = window.actionsApi;
+  const dialog = document.getElementById('workspaceDialog');
+  let busy = false;
+  let dynamicIds = [];
+
+  function ask(question, initial) {
+    const input = document.getElementById('workspaceName');
+    document.getElementById('workspaceQuestion').textContent = question;
+    input.hidden = initial === undefined;
+    input.required = !input.hidden;
+    input.value = initial || '';
+    dialog.returnValue = 'cancel';
+    dialog.showModal();
+    if (input.hidden) dialog.querySelector('[value="cancel"]').focus();
+    else { input.focus(); input.select(); }
+    return new Promise(resolve => dialog.addEventListener('close', () => {
+      resolve(dialog.returnValue === 'ok' ? (input.hidden || input.value.trim()) : false);
+    }, { once: true }));
+  }
+
+  const register = (id, title, action, enabled = () => true) => registry.register({
+    id, title: 'Workspace: ' + title, when: () => !busy && !tabs.switching && enabled(),
+    async run() {
+      busy = true;
+      try { await action(); } finally { tabs.persist(); refresh(); busy = false; }
+    }
+  });
+  const guarded = async () => {
+    const sessions = [...tabs.sessions.values()];
+    if (sessions.some(s => !s.online && !s.failed)) return false;
+    return !sessions.some(s => s.foregroundBusy)
+      || await ask('Zamknąć sesje z uruchomionym procesem?');
+  };
+  function refresh() {
+    for (const id of dynamicIds) registry.unregister(id);
+    dynamicIds = [];
+    let chip = document.getElementById('workspaceChip');
+    if (library.state.workspaces.length < 2) { chip?.remove(); return; }
+    if (!chip) {
+      chip = document.createElement('span');
+      chip.id = 'workspaceChip';
+      chip.className = 'hud-label';
+      document.getElementById('ttyTabs').before(chip);
+    }
+    chip.textContent = library.active().name;
+    for (const w of library.state.workspaces) {
+      const id = 'workspace.switch.' + w.id;
+      dynamicIds.push(id);
+      register(id, 'przełącz na ' + w.name, async () => {
+        if (await guarded()) await tabs.changeWorkspace(w.id);
+      }, () => library.active().id !== w.id);
+    }
+  }
+  const hasRoom = () => library.state.workspaces.length < 12;
+  register('workspace.save', 'zapisz bieżący jako…', async () => {
+    const name = await ask('Nazwa kopii workspace', '');
+    if (!name) return;
+    tabs.saveNow();
+    const item = library.add(name, true);
+    if (item) library.select(item.id);
+  }, hasRoom);
+  register('workspace.new', 'nowy pusty', async () => {
+    const name = await ask('Nazwa nowego workspace', '');
+    if (!name || !await guarded()) return;
+    const item = library.add(name, false);
+    if (item && !await tabs.changeWorkspace(item.id)) library.remove(item.id);
+  }, hasRoom);
+  register('workspace.rename', 'zmień nazwę', async () => library.rename(await ask('Nazwa workspace', library.active().name)));
+  register('workspace.delete', 'usuń', async () => {
+    if (!await ask('Usunąć workspace „' + library.active().name + '”?') || !await guarded()) return;
+    await tabs.changeWorkspace(library.state.workspaces.find(w => w.id !== library.active().id).id, true);
+  }, () => library.state.workspaces.length > 1);
+  refresh();
 }

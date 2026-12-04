@@ -160,7 +160,13 @@
       return false;
     }
 
-    return Object.freeze({ register, list, run, handleKeydown, conflicts });
+    function unregister(id) {
+      const action = byId.get(id);
+      if (!action) return;
+      actions.splice(actions.indexOf(action), 1);
+      byId.delete(id);
+    }
+    return Object.freeze({ register, unregister, list, run, handleKeydown, conflicts });
   }
 
   if (typeof module !== 'undefined' && module.exports) {
