@@ -102,6 +102,41 @@
   --boot-line:    250ms;   /* faza 1: linia scaleX 0 -> 1 */
   --boot-flicker: 350ms;   /* faza 2: flicker neonu na ramkach */
   --boot-stagger: 100ms;   /* faza 3: opoznienie miedzy panelami */
+
+  /* --- Tokeny semantyczne (warstwa motywów, domyślnie Tron 1:1) --- */
+  --surface-base:     var(--bg-grid);
+  --surface-panel:    var(--panel-bg);
+  --surface-elevated: rgb(2 8 10 / .96);
+  --surface-popover:  rgb(2 8 10 / .97);
+  --surface-field:    rgb(0 0 0 / .5);
+  --surface-backdrop: rgb(0 0 0 / .74);
+  --surface-hover:    rgb(var(--cyan-rgb) / .08);
+  --surface-active:   rgb(var(--cyan-rgb) / .1);
+  --surface-warning:  rgb(var(--amber-rgb) / .12);
+
+  --text-muted: var(--cyan-dim);
+
+  --border-panel:   rgb(var(--cyan-rgb) / .28);
+  --border-subtle:  rgb(var(--cyan-dim-rgb) / .28);
+  --border-control: rgb(var(--cyan-dim-rgb) / .32);
+  --border-strong:  rgb(var(--cyan-rgb) / .75);
+  --border-popover: rgb(var(--cyan-bright-rgb) / .72);
+
+  --accent:        var(--cyan);
+  --accent-bright: var(--cyan-bright);
+  --focus-ring:    var(--cyan);
+
+  --radius-panel:   0px;
+  --radius-control: 0px;
+  --radius-sm:      2px;
+
+  --space-sm: 8px;
+  --space-md: 12px;
+  --space-lg: 14px;
+
+  --font-display: var(--font-hud);
+  --font-ui:      var(--font-hud-label);
+  --font-mono:    var(--font-terminal);
 }
 
 /* --- Keyframes (nie moga byc w zmiennych) --- */
@@ -128,7 +163,7 @@
 
 /* Naglowek HUD — Orbitron, uppercase, mocny glow */
 .hud-title {
-  font-family: var(--font-hud);
+  font-family: var(--font-display);
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: var(--hud-title-spacing);
@@ -138,7 +173,7 @@
 
 /* Drobna etykieta / liczba w panelach — Chakra Petch, minimalny glow */
 .hud-label {
-  font-family: var(--font-hud-label);
+  font-family: var(--font-ui);
   font-weight: 500;
   color: var(--text-secondary);
   text-shadow: var(--glow-label);
@@ -146,7 +181,7 @@
 
 /* Panel: cienka przygaszona ramka + neonowa rurka */
 .panel {
-  background: var(--panel-bg);
+  background: var(--surface-panel);
   border: var(--panel-border);
   box-shadow: var(--panel-glow);
 }
@@ -205,7 +240,7 @@ body.scanlines-on .scanlines {
   left: 10%;
   right: 10%;
   height: 1px;
-  background: var(--cyan);
+  background: var(--accent);
   box-shadow: var(--glow-title);
   transform: scaleX(0);
   animation: boot-line var(--boot-line) var(--ease-out) forwards;
