@@ -33,6 +33,7 @@ const rendererSharedGlobals = {
   WORKSPACE_SESSION_VERSION: 'readonly',
   accentById: 'readonly',
   applyHudTokens: 'readonly',
+  isDarwinPlatform: 'readonly',
   applyPlatformShortcutGlyphs: 'readonly',
   applySelectionClasses: 'readonly',
   applyTerminalAppearance: 'readonly',
@@ -321,7 +322,7 @@ module.exports = [
       ecmaVersion: 'latest',
       globals: {
         ...rendererEnvGlobals,
-        ...withoutOwn('applyPlatformShortcutGlyphs', 'primaryModifier', 'quoteShellPath', 'secondaryPlatformModifier')
+        ...withoutOwn('isDarwinPlatform', 'applyPlatformShortcutGlyphs', 'primaryModifier', 'quoteShellPath', 'secondaryPlatformModifier')
       }
     },
     rules: rendererRules
@@ -513,7 +514,7 @@ module.exports = [
     // globals (terminalSessions, activeSessionId, ...) are no longer declared.
     files: [
       'src/renderer/assistant-ui.js', 'src/renderer/filesystem-ui.js', 'src/renderer/theme-ui.js',
-      'src/renderer/ssh-launcher.js', 'src/renderer/actions.js', 'src/renderer/tabs.js'
+      'src/renderer/command-palette.js', 'src/renderer/ssh-launcher.js', 'src/renderer/actions.js', 'src/renderer/tabs.js'
     ],
     languageOptions: {
       sourceType: 'script',

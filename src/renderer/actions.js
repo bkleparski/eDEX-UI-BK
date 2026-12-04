@@ -19,7 +19,7 @@
 // dwie akcje tylko wtedy, gdy obie mają `when` (kontekst je rozstrzyga);
 // inaczej register() rzuca błąd konfliktu.
 //
-// Skrót ⇧⌘P jest ZAREZERWOWANY na przyszłą paletę komend - register() go odrzuca.
+// Skrót ⇧⌘P jest ZAREZERWOWANY dla akcji palette.toggle.
 
 (() => {
   // Format skrótu: 'Mod+Alt+Shift+<KeyboardEvent.code>', np. 'Mod+Shift+KeyL'.
@@ -106,7 +106,7 @@
 
       const keys = [...new Set(defaultKeys.map(normalizeKeys))];
       for (const key of keys) {
-        if (reserved.has(key)) throw new Error(`Skrót ${key} jest zarezerwowany (akcja "${id}")`);
+        if (reserved.has(key) && !(id === 'palette.toggle' && key === 'Mod+Shift+KeyP')) throw new Error(`Skrót ${key} jest zarezerwowany (akcja "${id}")`);
         for (const other of actions) {
           if (!other.keys.includes(key)) continue;
           if (other.when && when) continue;

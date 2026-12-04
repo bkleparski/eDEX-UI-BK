@@ -605,7 +605,6 @@ function initializeControls() {
 
 // Globalne skróty ⌘ (⌃ poza macOS) - definicje do rejestru window.actionsApi
 // (actions.js). Klawisze bez zmian względem poprzedniego, rozproszonego handlera.
-// ⇧⌘P zostaje wolne na przyszłą paletę komend.
 function registerShortcutActions() {
   const { register } = window.actionsApi;
   // ⌘F/⌘K nie mogą kraść zwykłego pisania w polach tekstowych poza terminalem

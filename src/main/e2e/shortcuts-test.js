@@ -153,10 +153,10 @@ function runShortcutsTest(window) {
             press('Period', { shiftKey: true });
             evidence.shiftCmdDotRestores = document.body.dataset.dotfilesVisible === dotsBefore;
 
-            // ⇧⌘P zostaje wolne (przyszła paleta komend)
-            const reserved = new KeyboardEvent('keydown', { code: 'KeyP', ...mod, shiftKey: true, bubbles: true, cancelable: true });
-            document.dispatchEvent(reserved);
-            evidence.shiftCmdPUnclaimed = reserved.defaultPrevented === false;
+            press('KeyP', { shiftKey: true });
+            evidence.paletteOpened = document.activeElement.matches('.command-palette__filter');
+            press('KeyP', { shiftKey: true });
+            evidence.paletteClosed = !document.querySelector('.command-palette');
 
             if (Date.now() - started > 55_000) throw new Error('shortcuts test timed out');
             resolve(evidence);
