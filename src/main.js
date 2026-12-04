@@ -68,7 +68,7 @@ let smokeTimeout;
 let gracefulShutdownStarted = false;
 
 const TERMINAL_METADATA_INTERVAL_MS = 500;
-const MAX_TERMINALS_PER_WINDOW = 8;
+const MAX_TERMINALS_PER_WINDOW = 24;
 // Mirror of MAX_TEXT_BYTES in src/renderer/osc52-clipboard.js, re-checked on
 // this side of the bridge because the payload came out of terminal output.
 const CLIPBOARD_MAX_TEXT_LENGTH = 1024 * 1024;

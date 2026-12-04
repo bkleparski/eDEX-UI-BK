@@ -113,3 +113,24 @@ test('all classic renderer scripts in index.html parse cleanly in a single share
     .join('\n;\n');
   assert.doesNotThrow(() => new vm.Script(combinedSource, { filename: 'combined-renderer.js' }));
 });
+
+test('desktop, server, renderer and workspace share the 24-session limit', () => {
+  for (const [file, name] of [
+    ['main.js', 'MAX_TERMINALS_PER_WINDOW'],
+    ['server/index.js', 'MAX_TERMINALS_PER_CONNECTION'],
+    ['renderer/tabs.js', 'MAX_SESSIONS'],
+    ['renderer/workspace-session.js', 'WORKSPACE_SESSION_MAX_PANES']
+  ]) {
+    const source = fs.readFileSync(path.join(__dirname, '../../src', file), 'utf8');
+    assert.match(source, new RegExp(`const ${name} = 24;`), file);
+  }
+});
+
+test('workspace v1 preserves the first 24 panes across tabs', () => {
+  const tabs = Array.from({ length: 5 }, (_, tab) => ({
+    panes: Array.from({ length: 5 }, (_, pane) => ({ manualName: String(tab * 5 + pane) }))
+  }));
+  const saved = sanitizeWorkspaceSession({ version: 1, tabs });
+  assert.deepEqual(saved.tabs.flatMap(tab => tab.panes.map(pane => pane.manualName)),
+    Array.from({ length: 24 }, (_, i) => String(i)));
+});

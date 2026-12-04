@@ -76,7 +76,7 @@ const authorizeRequest = createRequestAuth({
   origins: configuredOrigins(process.env.EDEX_WEB_ORIGINS, PORT)
 });
 const TERMINAL_METADATA_INTERVAL_MS = 500;
-const MAX_TERMINALS_PER_CONNECTION = 8;
+const MAX_TERMINALS_PER_CONNECTION = 24;
 const FILE_WATCH_DEBOUNCE_MS = 200;
 
 // Electron keeps its config/themes under Electron's own userData directory

@@ -19,7 +19,6 @@
 //   file-browser.js   - getFileBrowserMode, resumeLiveFileBrowser, refreshFileBrowser, renderFileBrowser
 //   renderer.js       - focusTerminal, fitActiveTerminal, createTerminalSession
 //   workspace-session.js - parseWorkspaceSession, serializeWorkspaceSession, WORKSPACE_SESSION_*
-// Limit 8 PTY (MAX_SESSIONS) bez zmian - to temat osobnej fali.
 
 // Recykling wolnych numerów sesji w zakresie 1..99 (regex /^tty-[0-9]{2}$/ w main.js).
 function allocateFreeSessionNumber(occupiedSessions, startFrom = 1, maxNumber = 99) {
@@ -35,7 +34,7 @@ function allocateFreeSessionNumber(occupiedSessions, startFrom = 1, maxNumber = 
 }
 
 function createTabsStore(deps = {}) {
-  const MAX_SESSIONS = 8;
+  const MAX_SESSIONS = 24;
   // Rejestry udostępnione jako żywe instancje Map dla istniejących konsumentów
   // w rendererze; konwencja: konsumenci tylko czytają, mutacje idą przez API.
   const sessionMap = new Map();

@@ -185,6 +185,23 @@ function runPanesTest(window) {
               evidence.notificationClearsOnSwitch = !hiddenTabButton.classList.contains('has-notification');
 
               if (Date.now() - started > 25_000) throw new Error('panes test timed out');
+              for (let count = window.tabsApi.sessions.size; count < 24; count += 1) {
+                const session = await createTerminalSession();
+                if (!session?.online) throw new Error('PTY startup failed at session ' + (count + 1));
+              }
+              evidence.online24 = window.tabsApi.sessions.size === 24
+                && [...window.tabsApi.sessions.values()].every(session => session.online);
+              const bar = document.getElementById('ttyTabs');
+              bar.scrollLeft = bar.scrollWidth;
+              evidence.lastTabReachable = bar.scrollLeft > 0
+                && tabs().at(-1).getBoundingClientRect().right <= bar.getBoundingClientRect().right + 1;
+              evidence.rejects25 = await createTerminalSession() === null && window.tabsApi.sessions.size === 24;
+              const buffer = window.tabsApi.activeSession().terminal.buffer.active;
+              for (let attempt = 0; attempt < 30 && !evidence.limitMessage; attempt += 1) {
+                await wait(100);
+                evidence.limitMessage = Array.from({ length: buffer.length }, (_, i) =>
+                  buffer.getLine(i).translateToString(true)).join('').includes('[TTY LIMIT: 24]');
+              }
               resolve(evidence);
             };
             function terminalPaneAlive(id) {

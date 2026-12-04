@@ -16,7 +16,7 @@
 
 const WORKSPACE_SESSION_STORAGE_KEY = 'edex-ui-bk.workspaceSession.v1';
 const WORKSPACE_SESSION_VERSION = 1;
-const WORKSPACE_SESSION_MAX_PANES = 8;
+const WORKSPACE_SESSION_MAX_PANES = 24;
 const WORKSPACE_SESSION_MAX_CWD_LENGTH = 4_096;
 const WORKSPACE_SESSION_MAX_NAME_LENGTH = 24;
 // eslint-disable-next-line no-control-regex -- rejecting control characters in persisted cwd/names

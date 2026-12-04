@@ -815,10 +815,11 @@ body.system-panel-hidden.network-panel-hidden .workspace {
 .tty-tabs {
   display: flex;
   align-items: center;
-  justify-content: center;
+  justify-content: safe center;
   gap: 4px;
   min-width: 0;
-  overflow: hidden;
+  overflow-x: auto;
+  overflow-y: hidden;
 }
 
 .tty-tab {
@@ -962,6 +963,7 @@ body.system-panel-hidden.network-panel-hidden .workspace {
 }
 
 .tty-tab-group {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   gap: 2px;
