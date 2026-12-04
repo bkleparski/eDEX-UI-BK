@@ -79,4 +79,4 @@ async function diff(cwd, name, cached) {
   }
 }
 
-module.exports = { status, diff, relativeFile, parseStatus, clip };
+module.exports = { status, diff, repository, relativeFile, parseStatus, clip };
