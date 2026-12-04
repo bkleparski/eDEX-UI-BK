@@ -1,5 +1,6 @@
 'use strict';
 
+const { sanitizePtyEnv } = require('./main/pty-env');
 const { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, safeStorage, shell } = require('electron');
 const { randomUUID } = require('node:crypto');
 const fs = require('node:fs');
@@ -306,7 +307,7 @@ function registerTerminalIpc() {
       rows,
       cwd: startupCwd,
       env: {
-        ...process.env,
+        ...sanitizePtyEnv(process.env),
         SHELL: shell,
         TERM: 'xterm-256color',
         COLORTERM: 'truecolor',

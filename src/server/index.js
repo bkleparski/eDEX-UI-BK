@@ -11,6 +11,7 @@
 // loaded here, and web-preload.js is never loaded by Electron (only this
 // server injects it into the HTML it serves).
 
+const { sanitizePtyEnv } = require('../main/pty-env');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const http = require('node:http');
@@ -478,7 +479,7 @@ async function handleTerminalStart(state, args) {
     cols,
     rows,
     cwd: startupCwd,
-    env: { ...process.env, SHELL, TERM: 'xterm-256color', COLORTERM: 'truecolor' }
+    env: { ...sanitizePtyEnv(process.env), SHELL, TERM: 'xterm-256color', COLORTERM: 'truecolor' }
   });
 
   state.terminals.set(id, terminal);
