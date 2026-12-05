@@ -1,5 +1,13 @@
 'use strict';
 
+// Electron logs rejected IPC calls to stderr. A launcher may close its end
+// of the log pipe while the application and renderer are still running.
+for (const stream of [process.stdout, process.stderr]) {
+  stream?.on('error', error => {
+    if (error.code !== 'EPIPE') throw error;
+  });
+}
+
 const { sanitizePtyEnv } = require('./main/pty-env');
 const { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, safeStorage, shell } = require('electron');
 const fs = require('node:fs');
