@@ -3,13 +3,7 @@
 const { randomUUID } = require('node:crypto');
 const { WebContentsView, session } = require('electron');
 
-function webUrl(value) {
-  if (typeof value !== 'string' || value.length > 8192) return null;
-  try {
-    const url = new URL(value);
-    return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password ? url.href : null;
-  } catch { return null; }
-}
+const { webUrl, addressBarUrl } = require('./browser-address');
 
 class WorkspaceBrowser {
   constructor(window, publish, exitFocus) {
@@ -102,7 +96,7 @@ class WorkspaceBrowser {
     const navigation = this.contents.navigationHistory;
     this.error = '';
     if (action === 'go') {
-      const target = webUrl(value);
+      const target = addressBarUrl(value);
       if (!target) throw Error('Wpisz adres HTTP lub HTTPS bez danych logowania.');
       this.contents.loadURL(target).catch(() => this.update());
     } else if (action === 'back' && navigation.canGoBack()) navigation.goBack();
