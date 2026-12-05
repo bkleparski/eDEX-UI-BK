@@ -140,13 +140,14 @@
 .workspace-browser-divider::before {
   content: "";
   position: absolute;
-  top: 0;
-  bottom: 0;
+  top: 50%;
+  height: 32px;
+  transform: translateY(-50%);
   left: 50%;
   width: 2px;
   margin-left: -1px;
   border-radius: 2px;
-  background: transparent;
+  background: color-mix(in srgb, var(--text-secondary) 55%, transparent);
   transition: background-color var(--dur-fast) var(--ease-out);
 }
 

@@ -581,6 +581,7 @@
 
   function endDrag(event) {
     if (!dragging || (event && event.pointerId !== undefined && event.pointerId !== dragging.id)) return;
+    if (event?.type === 'pointerup') moveDrag(event);
     const divider = $('BrowserDivider');
     try {
       if (divider.hasPointerCapture(dragging.id)) divider.releasePointerCapture(dragging.id);
@@ -598,8 +599,7 @@
   {
     const divider = $('BrowserDivider');
     divider.addEventListener('pointerdown', beginDrag);
-    divider.addEventListener('pointermove', moveDrag);
-    divider.addEventListener('pointerup', endDrag);
+    document.addEventListener('pointermove', moveDrag, true);
     divider.addEventListener('pointercancel', endDrag);
     divider.addEventListener('lostpointercapture', () => endDrag());
     document.addEventListener('pointerup', endDrag, true);

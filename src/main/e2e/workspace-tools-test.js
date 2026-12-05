@@ -182,10 +182,15 @@ async function run(window, ownerFor, cwd) {
     await click('BrowserBack');
     await wait(el('Address') + '.value.endsWith("/one")', 'wstecz do zrzutu');
     const visits = requests.filter(url => url === '/one').length;
+    const reloaded = once(page, 'did-finish-load');
     await click('BrowserReload');
+    await reloaded;
     await wait('!' + el('Capture') + '.disabled', 'po przeładowaniu');
     assert(requests.filter(url => url === '/one').length > visits);
+    if (process.platform === 'darwin') app.focus({ steal: true });
     window.focus();
+    await waitBrowserVisibility(true);
+    await wait('!' + el('PageFocus') + '.disabled', 'fokus strony dostępny po przeładowaniu');
     await click('PageFocus');
     assert(await waitForRendererCondition(page, 'document.hasFocus()', { timeoutMs: 3000 }) && page.isFocused(), 'Strona powinna dostać fokus po kliknięciu');
     page.sendInputEvent({ type: 'keyDown', keyCode: 'F6' });
