@@ -33,10 +33,10 @@ function fakeTransport() {
   return { child, calls, emit };
 }
 
-async function setup(t) {
+async function setup(t, model) {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'edex-codex-unit-'));
   const server = fakeTransport();
-  const chat = new CodexChat({ cwd, tempRoot: cwd, version: 'test', launch: () => server.child, publish() {} });
+  const chat = new CodexChat({ cwd, tempRoot: cwd, version: 'test', launch: () => server.child, publish() {}, model });
   t.after(() => {
     chat.dispose();
     fs.rmSync(cwd, { force: true, recursive: true });
@@ -87,4 +87,16 @@ test('Image temp files are deleted on cancel and on process loss', async t => {
   assert.deepEqual(fs.readdirSync(cwd), []);
   assert.equal(chat.snapshot().state, 'disconnected');
   assert.equal(chat.snapshot().busy, false);
+});
+
+test('Codex passes the chosen model through thread/start with its existing permission policy', async t => {
+  const { chat, calls } = await setup(t, 'fixture-model');
+  const start = once(calls, 'thread/start');
+  await chat.submit('Fixture', null);
+  const [{ params }] = await start;
+  assert.equal(params.model, 'fixture-model');
+  assert.equal(params.approvalPolicy, 'untrusted');
+  assert.equal(params.sandbox, 'workspace-write');
+  assert.equal(chat.snapshot().providerId, 'codex');
+  assert.equal(chat.snapshot().model, 'fixture-model');
 });

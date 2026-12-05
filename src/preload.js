@@ -117,15 +117,20 @@ const workspaceInvoke = (channel, workspace, payload = {}) => (
 
 contextBridge.exposeInMainWorld('workspaceToolsApi', Object.freeze({
   select: (workspace, ids) => workspaceInvoke('select', workspace, { ids }),
-  openChat: (workspace, sessionId) => workspaceInvoke('chat-open', workspace, { sessionId }),
-  submit: (workspace, text, attachmentId) => workspaceInvoke('chat-submit', workspace, { text, attachmentId }),
-  cancel: workspace => workspaceInvoke('chat-cancel', workspace),
-  decide: (workspace, key, allow) => workspaceInvoke('chat-decide', workspace, { key, allow }),
-  removeAttachment: (workspace, id) => workspaceInvoke('chat-remove', workspace, { id }),
+  listProviders: (workspace, refresh = false) => workspaceInvoke('providers-list', workspace, { refresh }),
+  enableProvider: (workspace, providerId, enabled) => workspaceInvoke('provider-enable', workspace, { providerId, enabled }),
+  openChat: (workspace, sessionId, { providerId, model, chatId } = {}) => (
+    workspaceInvoke('chat-open', workspace, { sessionId, providerId, model, chatId })
+  ),
+  closeChat: (workspace, chatId) => workspaceInvoke('chat-close', workspace, { chatId }),
+  submit: (workspace, text, attachmentId, chatId) => workspaceInvoke('chat-submit', workspace, { text, attachmentId, chatId }),
+  cancel: (workspace, chatId) => workspaceInvoke('chat-cancel', workspace, { chatId }),
+  decide: (workspace, key, allow, chatId) => workspaceInvoke('chat-decide', workspace, { key, allow, chatId }),
+  removeAttachment: (workspace, id, chatId) => workspaceInvoke('chat-remove', workspace, { id, chatId }),
   openBrowser: workspace => workspaceInvoke('browser-open', workspace),
   closeBrowser: workspace => workspaceInvoke('browser-close', workspace),
   layoutBrowser: (workspace, bounds) => workspaceInvoke('browser-layout', workspace, { bounds }),
   controlBrowser: (workspace, action, url) => workspaceInvoke('browser-action', workspace, { action, url }),
-  capture: (workspace, sessionId) => workspaceInvoke('capture', workspace, { sessionId }),
+  capture: (workspace, sessionId, chatId) => workspaceInvoke('capture', workspace, { sessionId, chatId }),
   onEvent: callback => subscribe('workspace-tools:event', callback)
 }));

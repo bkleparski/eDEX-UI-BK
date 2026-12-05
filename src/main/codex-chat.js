@@ -4,9 +4,8 @@ const { randomUUID } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { CodexTransport, launchCodex } = require('./codex-transport');
+const { WorkspaceChat, MAX_DETAIL } = require('./workspace-chat');
 
-const MAX_ROWS = 150;
-const MAX_DETAIL = 12_000;
 const approvalMethods = {
   'item/commandExecution/requestApproval': 'Polecenie',
   'item/fileChange/requestApproval': 'Zmiana plików',
@@ -27,53 +26,21 @@ function itemRow(item) {
   }
 }
 
-class CodexChat {
-  constructor({ cwd, publish, launch = launchCodex, tempRoot, version }) {
-    this.cwd = cwd;
-    this.publish = publish;
-    this.launch = launch;
-    this.tempRoot = tempRoot;
-    this.version = version;
-    this.rows = new Map();
-    this.approvals = new Map();
-    this.state = 'disconnected';
-    this.turn = null;
-    this.attachment = null;
-    this.disposed = false;
-  }
+async function initializeCodex(transport, version) {
+  const init = await transport.request('initialize', {
+    clientInfo: { name: 'ebartnet_ui', title: 'EBARTNET-UI', version },
+    capabilities: { experimentalApi: true, requiredHumanApproval: true, requestAttestation: false }
+  });
+  if (typeof init?.userAgent !== 'string') throw Error('Codex CLI nie potwierdził protokołu app-server.');
+  transport.write({ method: 'initialized' });
+  return transport.request('account/read', { refreshToken: false });
+}
 
-  snapshot(includePreview = false) {
-    const attachment = this.attachment;
-    return {
-      cwd: this.cwd, state: this.state, message: this.message || '', busy: Boolean(this.turn),
-      cancelling: Boolean(this.turn?.cancelling), rows: [...this.rows.values()],
-      approvals: [...this.approvals.values()].map(({ key, label, detail, canAccept, permission }) => ({ key, label, detail, canAccept, permission })),
-      attachment: attachment && { id: attachment.id, url: attachment.url, ...(includePreview && { preview: attachment.preview }) }
-    };
-  }
-
-  emit() {
-    if (this.disposed || this.publishTimer) return;
-    this.publishTimer = setTimeout(() => {
-      this.publishTimer = null;
-      this.publish(this.snapshot());
-    }, 40);
-  }
-
-  addRow(row) {
-    this.rows.set(row.id, { ...row, text: row.text?.slice(0, MAX_DETAIL) || '' });
-    if (this.rows.size > MAX_ROWS) this.rows.delete(this.rows.keys().next().value);
-  }
-
-  async connect() {
-    if (this.disposed) throw Error('Czat został zamknięty.');
-    if (this.state === 'ready') return;
-    if (this.connecting) return this.connecting;
-    this.state = 'connecting';
-    this.message = '';
-    this.connecting = this.initialize().finally(() => { this.connecting = null; });
-    this.emit();
-    return this.connecting;
+class CodexChat extends WorkspaceChat {
+  constructor({ launch = launchCodex, tempRoot, version, ...options }) {
+    super({ ...options, providerId: 'codex' });
+    Object.assign(this, { launch, tempRoot, version });
+    this.requestedModel = this.model;
   }
 
   async initialize() {
@@ -89,13 +56,7 @@ class CodexChat {
         this.emit();
       });
       this.transport = transport;
-      const init = await transport.request('initialize', {
-        clientInfo: { name: 'ebartnet_ui', title: 'EBARTNET-UI', version: this.version },
-        capabilities: { experimentalApi: true, requiredHumanApproval: true, requestAttestation: false }
-      });
-      if (typeof init?.userAgent !== 'string') throw Error('Codex CLI nie potwierdził protokołu app-server.');
-      transport.write({ method: 'initialized' });
-      const account = await transport.request('account/read', { refreshToken: false });
+      const account = await initializeCodex(transport, this.version);
       if (!account?.account) {
         throw Error('Zaloguj się do lokalnego Codex CLI poleceniem codex login i ponów połączenie.');
       }
@@ -110,23 +71,8 @@ class CodexChat {
     }
   }
 
-  attach({ png, url, preview }) {
-    if (this.disposed) throw Error('Czat został zamknięty.');
-    this.attachment = { id: randomUUID(), png, url, preview };
-    this.emit();
-  }
-
-  removeAttachment(id) {
-    if (this.attachment?.id === id) this.attachment = null;
-    this.emit();
-  }
-
   async submit(text, attachmentId) {
-    if (this.disposed || this.state !== 'ready' || this.turn) throw Error('Czat jest zajęty lub rozłączony.');
-    if (typeof text !== 'string' || text.length > MAX_DETAIL || (!text.trim() && !attachmentId)) {
-      throw Error('Wpisz wiadomość do Codexa (maks. 12 000 znaków) lub dołącz zrzut.');
-    }
-    if ((this.attachment?.id || null) !== attachmentId) throw Error('Załącznik uległ zmianie. Sprawdź podgląd.');
+    this.validateSubmit(text, attachmentId);
     const attachment = this.attachment;
     const turn = { id: null, cancelling: false, userRowId: randomUUID(), submitted: false };
     this.turn = turn;
@@ -135,11 +81,13 @@ class CodexChat {
 
     try {
       if (!this.threadId) {
-        const { thread } = await this.transport.request('thread/start', {
-          cwd: this.cwd, sandbox: 'workspace-write', approvalPolicy: 'untrusted', approvalsReviewer: 'user'
+        const { thread, model } = await this.transport.request('thread/start', {
+          cwd: this.cwd, ...(this.requestedModel && { model: this.requestedModel }),
+          sandbox: 'workspace-write', approvalPolicy: 'untrusted', approvalsReviewer: 'user'
         });
         if (typeof thread?.id !== 'string') throw Error('Codex CLI nie zwrócił identyfikatora rozmowy.');
         this.threadId = thread.id;
+        if (typeof model === 'string') this.model = model;
       }
       if (this.turn !== turn || turn.cancelling) throw Error('Anulowano wysłanie wiadomości.');
       const input = [{ type: 'text', text: attachment ? text + '\n\nAdres widoczny na zrzucie: ' + attachment.url : text, text_elements: [] }];
@@ -287,13 +235,6 @@ class CodexChat {
     this.emit();
   }
 
-  dispose() {
-    this.disposed = true;
-    clearTimeout(this.publishTimer);
-    this.finishTurn();
-    this.attachment = null;
-    this.transport?.close();
-  }
 }
 
-module.exports = { CodexChat };
+module.exports = { CodexChat, initializeCodex };

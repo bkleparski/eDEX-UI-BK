@@ -1,41 +1,24 @@
 'use strict';
 
-const { spawn } = require('node:child_process');
-const { accessSync, constants, statSync } = require('node:fs');
-const { homedir } = require('node:os');
-const path = require('node:path');
 const { StringDecoder } = require('node:string_decoder');
+const { launchCli } = require('./local-agent-process');
 
 const MAX_FRAME_LENGTH = 32 * 1024 * 1024;
 
 function launchCodex(cwd) {
-  // Finder-launched applications lack the user's interactive PATH. Resolve the
-  // executable without evaluating shell startup files or searching cwd.
-  const directories = [
-    ...(process.env.PATH || '').split(path.delimiter),
-    path.join(homedir(), '.local/bin'), path.join(homedir(), 'bin'),
-    '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin'
-  ].filter(directory => path.isAbsolute(directory));
-  const executable = directories.map(directory => path.join(directory, 'codex')).find(file => {
-    try {
-      accessSync(file, constants.X_OK);
-      return statSync(file).isFile();
-    } catch { return false; }
-  });
-  if (!executable) throw Error('Nie znaleziono polecenia codex. Zainstaluj Codex CLI i udostępnij je w PATH.');
-  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
-    /^(?:HOME|USER|LOGNAME|SHELL|TMPDIR|LANG|LC_\w+|CODEX_HOME|SSL_CERT_FILE|SSL_CERT_DIR)$/.test(key)));
-  env.PATH = [...new Set(directories)].join(path.delimiter);
-  return spawn(executable, ['app-server', '--listen', 'stdio://'], {
-    cwd, env, stdio: ['pipe', 'pipe', 'ignore'], shell: false
-  });
+  return launchCli('codex', ['app-server', '--listen', 'stdio://'], cwd);
 }
 
 class CodexTransport {
-  constructor(child, onMessage, onClose, timeoutMs = 30_000) {
+  constructor(child, onMessage, onClose, {
+    timeoutMs = 30_000, label = 'Codex CLI', decode = message => message,
+    envelope = (id, method, params) => ({ id, method, params })
+  } = {}) {
     this.child = child;
     this.onClose = onClose;
     this.timeoutMs = timeoutMs;
+    this.label = label;
+    this.envelope = envelope;
     this.pending = new Map();
     this.nextId = 0;
     this.closed = false;
@@ -45,38 +28,38 @@ class CodexTransport {
       if (this.closed) return;
       const lines = (remainder + decoder.write(chunk)).split('\n');
       remainder = lines.pop();
-      if (remainder.length > MAX_FRAME_LENGTH) return this.close('Przekroczono limit odpowiedzi Codex CLI.');
+      if (remainder.length > MAX_FRAME_LENGTH) return this.close('Przekroczono limit odpowiedzi: ' + this.label + '.');
       for (const line of lines) {
         if (this.closed) return;
-        if (line.length > MAX_FRAME_LENGTH) return this.close('Przekroczono limit odpowiedzi Codex CLI.');
+        if (line.length > MAX_FRAME_LENGTH) return this.close('Przekroczono limit odpowiedzi: ' + this.label + '.');
         if (!line.trim()) continue;
         try {
-          const message = JSON.parse(line);
+          const message = decode(JSON.parse(line));
           if (!message || typeof message !== 'object') throw Error();
           if (typeof message.method === 'string') onMessage(message);
           else this.resolve(message);
         } catch {
-          this.close('Nieprawidłowa odpowiedź Codex CLI.');
+          this.close('Nieprawidłowa odpowiedź: ' + this.label + '.');
         }
       }
     });
-    child.on('error', () => this.close('Nie udało się uruchomić Codex CLI.'));
-    child.on('exit', () => this.close('Połączenie z Codex CLI zostało zakończone.'));
-    child.stdin.on('error', () => this.close('Utracono połączenie z Codex CLI.'));
+    child.on('error', () => this.close('Nie udało się uruchomić: ' + this.label + '.'));
+    child.on('exit', () => this.close('Połączenie zostało zakończone: ' + this.label + '.'));
+    child.stdin.on('error', () => this.close('Utracono połączenie: ' + this.label + '.'));
   }
 
   write(message) {
-    if (this.closed || !this.child.stdin.writable) throw Error('Codex CLI jest rozłączony.');
+    if (this.closed || !this.child.stdin.writable) throw Error('Utracono połączenie: ' + this.label + '.');
     this.child.stdin.write(JSON.stringify(message) + '\n');
   }
 
-  request(method, params) {
+  request(method, params, timeoutMs = this.timeoutMs) {
     return new Promise((resolve, reject) => {
       const id = ++this.nextId;
-      const timer = setTimeout(() => this.close('Codex CLI nie odpowiedział na czas.'), this.timeoutMs);
+      const timer = setTimeout(() => this.close('Przekroczono czas oczekiwania: ' + this.label + '.'), timeoutMs);
       this.pending.set(id, { resolve, reject, timer });
-      try { this.write({ id, method, params }); }
-      catch { this.close('Utracono połączenie z Codex CLI.'); }
+      try { this.write(this.envelope(id, method, params)); }
+      catch { this.close('Utracono połączenie: ' + this.label + '.'); }
     });
   }
 
@@ -87,13 +70,13 @@ class CodexTransport {
     clearTimeout(pending.timer);
     if (error) {
       // Protocol errors may contain arbitrary user configuration or secrets.
-      pending.reject(Error('Codex CLI odrzucił żądanie.'));
+      pending.reject(Object.assign(Error('CLI odrzucił żądanie: ' + this.label + '.'), { code: error.code }));
     } else {
       pending.resolve(result);
     }
   }
 
-  close(reason = 'Połączenie z Codex CLI zostało zamknięte.') {
+  close(reason = 'Połączenie zostało zamknięte: ' + this.label + '.') {
     if (this.closed) return;
     this.closed = true;
     for (const pending of this.pending.values()) {

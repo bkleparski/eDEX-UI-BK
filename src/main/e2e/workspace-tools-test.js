@@ -6,6 +6,7 @@ const { once } = require('node:events');
 const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
+const { setTimeout: delay } = require('node:timers/promises');
 const { app, nativeImage } = require('electron');
 const { waitForRendererCondition } = require('./visual-test');
 
@@ -14,6 +15,16 @@ function launchFakeCodex(cwd) {
   return spawn(process.execPath, ['-e', code], {
     cwd, stdio: ['pipe', 'pipe', 'inherit'], env: { ELECTRON_RUN_AS_NODE: '1' }
   });
+}
+
+function fixtureProviders() {
+  const available = [
+    { id: 'codex', name: 'Codex', installed: true, version: '1.0.0', status: 'ready',
+      models: [{ id: 'fixture-model', name: 'Fixture model' }], defaultModel: 'fixture-model' },
+    { id: 'claude', name: 'Claude Code', installed: false, version: null, status: 'missing', models: [], defaultModel: null },
+    { id: 'agy', name: 'Antigravity', installed: false, version: null, status: 'missing', models: [], defaultModel: null }
+  ];
+  return { list: async () => available, inspect: async id => available.find(provider => provider.id === id) };
 }
 
 function setupWorkspaceToolsTest(root) {
@@ -51,8 +62,14 @@ async function run(window, ownerFor, cwd) {
   const wait = async (condition, label) => {
     assert(await waitForRendererCondition(hud, condition, { timeoutMs: 9_000 }), 'Brak: ' + label);
   };
-  const chat = () => ownerFor(window).entries.get('default').chat;
+  const chat = () => ownerFor(window).entries.get('default').chats.get('default')?.chat;
   const browser = () => ownerFor(window).entries.get('default').browser;
+
+  async function waitBrowserVisibility(visible) {
+    const deadline = Date.now() + 5_000;
+    while (browser().visible !== visible && Date.now() < deadline) await delay(50);
+    assert.equal(browser().visible, visible);
+  }
 
   async function choose(id) {
     await click('Add');
@@ -152,12 +169,35 @@ async function run(window, ownerFor, cwd) {
     assert.deepEqual(browser().view.getBounds(), expectedBounds);
     await js("document.getElementById('settingsToggle').click()");
     await wait("!document.getElementById('settingsDialog').hidden", 'modal');
-    await new Promise(resolve => setTimeout(resolve, 120));
-    assert.equal(browser().visible, false);
+    await waitBrowserVisibility(false);
     await js("document.getElementById('settingsClose').click()");
     await wait("document.getElementById('settingsDialog').hidden", 'zamknięcie modalu');
-    await new Promise(resolve => setTimeout(resolve, 120));
-    assert.equal(browser().visible, true);
+    await waitBrowserVisibility(true);
+
+    const tab = await js(`(async () => {
+      const api = window.workspaceToolsApi;
+      const providers = await api.listProviders('default', true);
+      const model = providers.find(p => p.id === 'codex' && p.enabled).defaultModel;
+      const session = window.tabsApi.activeSessionId;
+      return api.openChat('default', session, { chatId: 'second', providerId: 'codex', model });
+    })()`);
+    assert.equal(tab.chatId, 'second');
+    assert.equal(tab.providerId, 'codex');
+    assert.equal(tab.model, 'fixture-model');
+    const capture = await js("window.workspaceToolsApi.capture('default', window.tabsApi.activeSessionId, 'second')");
+    assert.equal(capture.chatId, 'second');
+    assert(capture.attachment.preview.startsWith('data:image/png;base64,'));
+    assert.equal(chat().attachment, null);
+    await js("window.workspaceToolsApi.closeChat('default', 'second')");
+    assert(!ownerFor(window).entries.get('default').chats.has('second'));
+    const switches = await js(`(async () => {
+      const api = window.workspaceToolsApi;
+      const disabled = await api.enableProvider('default', 'codex', false);
+      const reported = (await api.listProviders('default')).find(provider => provider.id === 'codex');
+      const enabled = await api.enableProvider('default', 'codex', true);
+      return [disabled.enabled, reported.enabled, enabled.enabled];
+    })()`);
+    assert.deepEqual(switches, [false, false, true]);
 
     await click('Capture');
     await wait('!' + el('Attachment') + '.hidden', 'podgląd zrzutu');
@@ -196,7 +236,7 @@ async function run(window, ownerFor, cwd) {
     })()`);
     await wait(el('Chat') + '.hidden && ' + el('Browser') + '.hidden', 'izolacja workspace');
     assert.equal(browser().visible, false);
-    assert(!ownerFor(window).entries.get(otherId).chat);
+    assert(!ownerFor(window).entries.get(otherId).chats.size);
     await js("window.tabsApi.changeWorkspace('default', true)");
     await wait('!' + el('Chat') + '.hidden && !' + el('Browser') + '.hidden', 'powrót do workspace');
     assert.equal(await js(el('Transcript') + '.querySelectorAll("img").length'), 1);
@@ -234,4 +274,4 @@ function runWorkspaceToolsTest(window, ownerFor, cwd) {
   });
 }
 
-module.exports = { launchFakeCodex, setupWorkspaceToolsTest, runWorkspaceToolsTest };
+module.exports = { launchFakeCodex, fixtureProviders, setupWorkspaceToolsTest, runWorkspaceToolsTest };

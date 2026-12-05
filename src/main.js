@@ -915,7 +915,9 @@ app.whenReady().then(async () => {
   if (isWorkspaceToolsTest) {
     const fixture = require('./main/e2e/workspace-tools-test');
     workspaceTestCwd = fixture.setupWorkspaceToolsTest(app.getPath('userData'));
-    workspaceTestOwner = registerWorkspaceTools({ requireTrustedSender, activeProjectCwd, launch: fixture.launchFakeCodex });
+    workspaceTestOwner = registerWorkspaceTools({
+      requireTrustedSender, activeProjectCwd, launch: fixture.launchFakeCodex, providers: fixture.fixtureProviders()
+    });
   } else {
     registerWorkspaceTools({ requireTrustedSender, activeProjectCwd });
   }
