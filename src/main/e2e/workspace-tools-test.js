@@ -157,8 +157,9 @@ async function run(window, ownerFor, cwd) {
     await click('BrowserReload');
     await wait('!' + el('Capture') + '.disabled', 'po przeładowaniu');
     assert(requests.filter(url => url === '/one').length > visits);
+    window.focus();
     await click('PageFocus');
-    assert(page.isFocused(), 'Strona powinna dostać fokus po kliknięciu');
+    assert(await waitForRendererCondition(page, 'document.hasFocus()', { timeoutMs: 3000 }) && page.isFocused(), 'Strona powinna dostać fokus po kliknięciu');
     page.sendInputEvent({ type: 'keyDown', keyCode: 'F6' });
     await wait(el('Address') + ' === document.activeElement', 'F6 wraca do adresu');
 
