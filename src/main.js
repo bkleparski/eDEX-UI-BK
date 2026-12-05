@@ -919,7 +919,7 @@ app.whenReady().then(async () => {
       requireTrustedSender, activeProjectCwd, launch: fixture.launchFakeCodex, providers: fixture.fixtureProviders()
     });
   } else {
-    registerWorkspaceTools({ requireTrustedSender, activeProjectCwd });
+    registerWorkspaceTools({ requireTrustedSender, activeProjectCwd, configStore });
   }
   ipcMain.handle('app:get-version', (event) => {
     requireTrustedSender(event);

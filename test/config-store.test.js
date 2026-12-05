@@ -278,3 +278,13 @@ test('ENOENT while writing missing-file defaults is not mistaken for a missing c
   assert.throws(() => new ConfigStore(directory, { secretStorage: testSecretStorage(), fsImpl }).get(), /Cannot save config.json/);
   assert.equal(fs.existsSync(path.join(directory, 'config.json')), false);
 });
+
+test('chat provider choices survive reopening the config, including disabling all providers', t => {
+  const directory = temporaryDirectory(t);
+  const options = { secretStorage: testSecretStorage() };
+  const store = new ConfigStore(directory, options);
+  for (const chatProviders of [['codex', 'agy'], []]) {
+    store.update({ chatProviders });
+    assert.deepEqual(new ConfigStore(directory, options).get().chatProviders, chatProviders);
+  }
+});

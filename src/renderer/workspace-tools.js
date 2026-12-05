@@ -778,8 +778,7 @@
   function tabForEvent(state, value) {
     const chats = chatTabs(state);
     if (value?.chatId) {
-      // Backend mógł nadać własne ID, zanim odpowiedź openChat dotarła do HUD.
-      return chats.find(tab => tab.chatId === value.chatId) || chats.find(tab => tab.opening);
+      return chats.find(tab => tab.chatId === value.chatId);
     }
     return chats.find(tab => tab.opened || tab.opening);
   }

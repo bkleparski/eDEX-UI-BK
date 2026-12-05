@@ -17,8 +17,9 @@ function chatIdFor(payload) {
   return id;
 }
 
-function registerWorkspaceTools({ requireTrustedSender, activeProjectCwd, launch, providers }) {
+function registerWorkspaceTools({ requireTrustedSender, activeProjectCwd, launch, providers, configStore }) {
   const owners = new Map();
+  const enabledProviders = new Set(configStore?.get().chatProviders || ['codex']);
   const version = app.getVersion();
   const registry = providers || new WorkspaceProviders({ version, launchCodex: launch });
 
@@ -57,8 +58,7 @@ function registerWorkspaceTools({ requireTrustedSender, activeProjectCwd, launch
       }
       if (!owner.entries.has(workspace) && owner.entries.size >= 12) throw Error('Limit obszarów roboczych.');
       const entry = owner.entries.get(workspace) || {
-        chats: new Map(),
-        enabled: new Set(['codex'])
+        chats: new Map()
       };
       owner.entries.set(workspace, entry);
       const send = (type, value) => {
@@ -85,9 +85,9 @@ function registerWorkspaceTools({ requireTrustedSender, activeProjectCwd, launch
     }
   });
 
-  handle('providers-list', async ({ entry, payload }) =>
+  handle('providers-list', async ({ payload }) =>
     (await registry.list(payload.refresh === true)).map(provider => ({
-      ...provider, enabled: entry.enabled.has(provider.id)
+      ...provider, enabled: enabledProviders.has(provider.id)
     }))
   );
 
@@ -99,11 +99,15 @@ function registerWorkspaceTools({ requireTrustedSender, activeProjectCwd, launch
     const provider = await registry.inspect(providerId);
     if (entry.disposed) throw Error('Workspace został zamknięty.');
     if (enabled && !provider.installed) throw Error('Najpierw zainstaluj lokalne CLI dostawcy.');
-    if (enabled) entry.enabled.add(providerId);
+    const next = new Set(enabledProviders);
+    if (enabled) next.add(providerId);
+    else next.delete(providerId);
+    configStore?.update({ chatProviders: [...next] });
+    if (enabled) enabledProviders.add(providerId);
     else {
-      entry.enabled.delete(providerId);
-      for (const slot of entry.chats.values()) {
-        if (slot.providerId === providerId) slot.chat?.cancel();
+      enabledProviders.delete(providerId);
+      for (const owner of owners.values()) for (const item of owner.entries.values()) {
+        for (const slot of item.chats.values()) if (slot.providerId === providerId) slot.chat?.cancel();
       }
     }
     return { ...provider, enabled };
@@ -116,7 +120,7 @@ function registerWorkspaceTools({ requireTrustedSender, activeProjectCwd, launch
     const model = payload.model === undefined ? existing?.model ?? null : payload.model;
     if (typeof providerId !== 'string' || !Object.hasOwn(chatTypes, providerId)) throw Error('Nieznany dostawca czatu.');
     if (model !== null && (typeof model !== 'string' || !MODEL_ID.test(model))) throw Error('Nieprawidłowy identyfikator modelu.');
-    if (!entry.enabled.has(providerId)) throw Error('Włącz dostawcę czatu w tym workspace.');
+    if (!enabledProviders.has(providerId)) throw Error('Włącz dostawcę czatu w tym workspace.');
     if (existing) {
       // A retry can carry either the originally selected alias or the model
       // confirmed by the CLI. An existing chat cannot route to a new model.
@@ -144,7 +148,7 @@ function registerWorkspaceTools({ requireTrustedSender, activeProjectCwd, launch
       }
       if (entry.disposed || entry.chats.get(chatId) !== slot) throw Error('Czat został zamknięty.');
       if (workspace !== owner.active) throw Error('Workspace został przełączony.');
-      if (!entry.enabled.has(providerId)) throw Error('Dostawca został wyłączony.');
+      if (!enabledProviders.has(providerId)) throw Error('Dostawca został wyłączony.');
       slot.chat = new Chat({
         cwd: root, chatId, model, publish: value => send('chat', value),
         tempRoot: app.getPath('temp'), version, ...(providerId === 'codex' && { launch })
@@ -162,7 +166,8 @@ function registerWorkspaceTools({ requireTrustedSender, activeProjectCwd, launch
     if (workspace !== owner.active) throw Error('Workspace został przełączony.');
     const chat = await ensureChat(context);
     if (chat.disposed || workspace !== owner.active) throw Error('Czat został zamknięty lub workspace został przełączony.');
-    chat.connect().catch(() => {});
+    await chat.connect();
+    if (chat.disposed || workspace !== owner.active) throw Error('Czat został zamknięty lub workspace został przełączony.');
     return chat.snapshot();
   });
 
@@ -181,7 +186,7 @@ function registerWorkspaceTools({ requireTrustedSender, activeProjectCwd, launch
     handle('chat-' + name, ({ entry, owner, workspace, payload }) => {
       const chat = entry.chats.get(chatIdFor(payload))?.chat;
       if (owner.active !== workspace || !chat) throw Error('Brak aktywnego czatu.');
-      if (name === 'submit' && !entry.enabled.has(chat.providerId)) throw Error('Dostawca został wyłączony.');
+      if (name === 'submit' && !enabledProviders.has(chat.providerId)) throw Error('Dostawca został wyłączony.');
       return action(chat, payload);
     });
   }
