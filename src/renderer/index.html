@@ -600,7 +600,7 @@
         </header>
         <div class="ssh-body">
           <input class="hud-input ssh-search" id="sshSearchInput" type="text" autocomplete="off"
-            spellcheck="false" placeholder="FILTRUJ HOSTA (NP. S11, CODING, MACMINI)…">
+            spellcheck="false" aria-label="Filtruj hosty SSH" placeholder="Filtruj hosty SSH…">
           <ul class="ssh-host-list" id="sshHostList" role="listbox" aria-label="Hosty SSH"></ul>
         </div>
         <footer class="settings-footer">
@@ -613,47 +613,44 @@
       aria-labelledby="settingsTitle" aria-hidden="true" hidden>
       <section class="settings-panel panel hud-frame">
         <header class="settings-heading">
-          <div>
-            <span class="hud-label section-kicker">CONFIG</span>
-            <h2 class="hud-title" id="settingsTitle">SETTINGS</h2>
-          </div>
-          <button class="icon-action hud-label" id="settingsClose" type="button">CLOSE</button>
+          <h2 class="hud-title" id="settingsTitle">Ustawienia</h2>
+          <button class="icon-action hud-label" id="settingsClose" type="button">Zamknij</button>
         </header>
         <div class="settings-body">
           <section class="settings-section theme-section">
-            <h3 class="hud-label">WYGLĄD</h3>
+            <h3 class="hud-label">Wygląd</h3>
             <div class="theme-grid">
-              <label for="themeStyle" class="field-label hud-label">STYL</label>
+              <label for="themeStyle" class="field-label hud-label">Styl</label>
               <select id="themeStyle" class="hud-select"><option value="tron">Tron / GRID</option><option value="signal">Signal</option></select>
-              <label for="themeMode" class="field-label hud-label">TRYB</label>
+              <label for="themeMode" class="field-label hud-label">Tryb</label>
               <select id="themeMode" class="hud-select"><option value="dark">Ciemny</option><option value="light">Jasny</option></select>
               <div class="theme-field">
-                <span class="field-label hud-label" id="themeAccentLabel">AKCENT HUD</span>
+                <span class="field-label hud-label" id="themeAccentLabel">Akcent interfejsu</span>
                 <div class="theme-swatches" id="themeAccents" role="radiogroup" aria-labelledby="themeAccentLabel"></div>
               </div>
               <div class="theme-field">
-                <span class="field-label hud-label" id="themeColorLabel">KOLOR TERMINALA</span>
+                <span class="field-label hud-label" id="themeColorLabel">Kolor terminala</span>
                 <div class="theme-swatches" id="themeTerminalColors" role="radiogroup" aria-labelledby="themeColorLabel"></div>
               </div>
-              <label class="field-label hud-label" for="themeFont">KRÓJ TERMINALA</label>
+              <label class="field-label hud-label" for="themeFont">Krój terminala</label>
               <select class="hud-select" id="themeFont"></select>
-              <label class="field-label hud-label" for="themeFontSize">ROZMIAR</label>
-              <div class="theme-sizes" id="themeFontSize" role="radiogroup" aria-label="Rozmiar czcionki terminala"></div>
+              <span class="field-label hud-label" id="themeFontSizeLabel">Rozmiar</span>
+              <div class="theme-sizes" id="themeFontSize" role="radiogroup" aria-labelledby="themeFontSizeLabel"></div>
             </div>
             <div class="theme-preview" id="themePreview" aria-hidden="true">
               <pre id="themePreviewText"></pre>
             </div>
             <div class="theme-footer">
               <span class="theme-note hud-label" id="themeNote"></span>
-              <button class="text-action hud-label" id="themeReset" type="button">PRZYWRÓĆ DOMYŚLNE</button>
+              <button class="text-action hud-label" id="themeReset" type="button">Przywróć domyślne</button>
             </div>
           </section>
           <section class="settings-section provider-section" id="providerSection" aria-labelledby="providerTitle" hidden>
             <div class="provider-heading">
-              <h3 class="hud-label" id="providerTitle">DOSTAWCY CZATU <span id="providerCount"></span></h3>
+              <h3 class="hud-label" id="providerTitle">Dostawcy czatu <span id="providerCount"></span></h3>
               <div class="provider-actions">
-                <button class="text-action hud-label" id="providerRefresh" type="button" aria-label="Odśwież dostawców" title="Wykryj ponownie">ODŚWIEŻ</button>
-                <button class="text-action hud-label" id="providerAdd" type="button" aria-expanded="false" aria-controls="providerCandidates">+ DODAJ</button>
+                <button class="text-action hud-label" id="providerRefresh" type="button" aria-label="Odśwież dostawców" title="Wykryj ponownie">Odśwież</button>
+                <button class="text-action hud-label" id="providerAdd" type="button" aria-expanded="false" aria-controls="providerCandidates">+ Dodaj</button>
               </div>
             </div>
             <ul class="provider-list" id="providerList" aria-label="Dostawcy czatu"></ul>
@@ -661,105 +658,28 @@
             <p class="theme-note settings-hint hud-label" id="providerStatus" role="status"></p>
           </section>
           <section class="settings-section">
-            <h3 class="hud-label">SCROLLBACK</h3>
+            <h3 class="hud-label">Historia terminala</h3>
             <div class="theme-grid">
-              <label class="field-label hud-label" for="scrollbackSize">HISTORIA LINII</label>
-              <div class="theme-sizes" id="scrollbackSize" role="radiogroup" aria-label="Rozmiar scrollbacku terminala"></div>
+              <span class="field-label hud-label" id="scrollbackLabel">Liczba linii</span>
+              <div class="theme-sizes" id="scrollbackSize" role="radiogroup" aria-labelledby="scrollbackLabel"></div>
             </div>
           </section>
           <section class="settings-section">
-            <h3 class="hud-label">SCHOWEK</h3>
+            <h3 class="hud-label">Schowek</h3>
             <div class="theme-grid">
-              <label class="field-label hud-label" for="clipboardWriteToggle">ZAPIS PRZEZ OSC 52</label>
+              <span class="field-label hud-label" id="clipboardWriteLabel">Zapis przez OSC 52</span>
               <div class="theme-sizes" id="clipboardWriteGroup" role="radiogroup"
-                aria-label="Zapis do schowka przez sekwencje OSC 52">
+                aria-labelledby="clipboardWriteLabel">
                 <button class="theme-size" id="clipboardWriteToggle" type="button" role="radio"
                   data-theme-value="on" aria-checked="true">WŁ</button>
                 <button class="theme-size" type="button" role="radio"
                   data-theme-value="off" aria-checked="false">WYŁ</button>
               </div>
             </div>
-            <p class="theme-note settings-hint hud-label">PROGRAMY W TERMINALU (TAKŻE PRZEZ SSH) MOGĄ PISAĆ DO SCHOWKA MACA.
-              ODCZYT SCHOWKA JEST ZAWSZE ZABLOKOWANY.</p>
-          </section>
-          <section class="settings-section">
-            <h3 class="hud-label">LOCAL INFERENCE</h3>
-            <div class="settings-grid">
-              <label class="field-label hud-label" for="localProvider">DEFAULT PROVIDER</label>
-              <select class="hud-select" id="localProvider">
-                <option value="ollama">OLLAMA / 127.0.0.1:11434</option>
-                <option value="lmstudio">LM STUDIO / 127.0.0.1:1234</option>
-              </select>
-              <label class="field-label hud-label" for="localModel">ACTIVE MODEL</label>
-              <div class="field-with-action">
-                <select class="hud-select" id="localModel"></select>
-                <button class="text-action hud-label" type="button" data-refresh-provider="local">REFRESH</button>
-              </div>
-            </div>
-          </section>
-          <section class="settings-section">
-            <h3 class="hud-label">WEB SEARCH</h3>
-            <div class="settings-grid">
-              <label class="field-label hud-label" for="braveApiKey">BRAVE API KEY</label>
-              <input class="hud-input" id="braveApiKey" type="password" autocomplete="off" placeholder="UNCHANGED">
-              <span class="credential-state hud-label" id="braveState">NOT CONFIGURED</span>
-            </div>
-          </section>
-          <section class="settings-section">
-            <h3 class="hud-label">OPENROUTER</h3>
-            <div class="settings-grid">
-              <label class="field-label hud-label" for="openRouterApiKey">API KEY</label>
-              <div class="field-with-action">
-                <input class="hud-input" id="openRouterApiKey" type="password" autocomplete="off" placeholder="UNCHANGED">
-                <button class="text-action hud-label" type="button" data-test-provider="openrouter">TEST</button>
-              </div>
-              <label class="field-label hud-label" for="openRouterModel">ACTIVE MODEL</label>
-              <div class="field-with-action">
-                <select class="hud-select" id="openRouterModel"></select>
-                <button class="text-action hud-label" type="button" data-refresh-provider="openrouter">REFRESH</button>
-              </div>
-              <span class="credential-state hud-label" id="openRouterState">NOT CONFIGURED</span>
-            </div>
-          </section>
-          <section class="settings-section">
-            <h3 class="hud-label">OPENCODE GO</h3>
-            <div class="settings-grid">
-              <label class="field-label hud-label" for="openCodeGoApiKey">API KEY</label>
-              <div class="field-with-action">
-                <input class="hud-input" id="openCodeGoApiKey" type="password" autocomplete="off" placeholder="UNCHANGED">
-                <button class="text-action hud-label" type="button" data-test-provider="opencode-go">CATALOG TEST</button>
-              </div>
-              <label class="field-label hud-label" for="openCodeGoModel">ACTIVE MODEL</label>
-              <div class="field-with-action">
-                <select class="hud-select" id="openCodeGoModel"></select>
-                <button class="text-action hud-label" type="button" data-refresh-provider="opencode-go">REFRESH</button>
-              </div>
-              <span class="credential-state hud-label" id="openCodeGoState">NOT CONFIGURED</span>
-            </div>
-          </section>
-          <section class="settings-section">
-            <h3 class="hud-label">HERMES / AGENT</h3>
-            <div class="settings-grid">
-              <label class="field-label hud-label" for="hermesUrl">SERVER URL</label>
-              <input class="hud-input" id="hermesUrl" type="text" maxlength="300" autocomplete="off" placeholder="http://hermes:8642">
-              <label class="field-label hud-label" for="hermesApiKey">API KEY</label>
-              <div class="field-with-action">
-                <input class="hud-input" id="hermesApiKey" type="password" autocomplete="off" placeholder="UNCHANGED">
-                <button class="text-action hud-label" type="button" data-test-provider="hermes">TEST</button>
-              </div>
-              <label class="field-label hud-label" for="hermesModel">ACTIVE MODEL</label>
-              <div class="field-with-action">
-                <select class="hud-select" id="hermesModel"></select>
-                <button class="text-action hud-label" type="button" data-refresh-provider="hermes">REFRESH</button>
-              </div>
-              <span class="credential-state hud-label" id="hermesState">NOT CONFIGURED</span>
-            </div>
+            <p class="theme-note settings-hint hud-label">Programy w terminalu, również przez SSH, mogą zapisywać do schowka.
+              Odczyt schowka jest zablokowany.</p>
           </section>
         </div>
-        <footer class="settings-footer">
-          <span class="settings-status hud-label" id="settingsStatus" role="status">READY</span>
-          <button class="primary-action hud-label" id="settingsSave" type="button">SAVE CONFIG</button>
-        </footer>
       </section>
     </div>
 

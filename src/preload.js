@@ -143,6 +143,7 @@ const workspaceInvoke = (channel, workspace, payload = {}) => (
 contextBridge.exposeInMainWorld('workspaceToolsApi', Object.freeze({
   select: (workspace, ids) => workspaceInvoke('select', workspace, { ids }),
   listProviders: (workspace, refresh = false) => workspaceInvoke('providers-list', workspace, { refresh }),
+  listProviderSettings: workspace => workspaceInvoke('providers-settings', workspace),
   enableProvider: (workspace, providerId, enabled) => workspaceInvoke('provider-enable', workspace, { providerId, enabled }),
   openChat: (workspace, sessionId, { providerId, model, chatId } = {}) => (
     workspaceInvoke('chat-open', workspace, { sessionId, providerId, model, chatId })

@@ -81,23 +81,52 @@ function runShortcutsTest(window) {
               && !window.actionsApi.list().some((action) => action.id === 'view.toggle-assistant');
             evidence.cmd3IsUnbound = press('Digit3');
 
-            // SETTINGS still opens, persists local provider selection and returns focus.
-            await waitUntil(() => document.getElementById('settingsStatus').textContent === 'CONFIG LOADED',
-              'konfiguracja SETTINGS');
             const settingsToggle = document.getElementById('settingsToggle');
             settingsToggle.focus();
             settingsToggle.click();
-            const localProvider = document.getElementById('localProvider');
-            evidence.settingsOpens = visible('settingsDialog') && document.activeElement === localProvider;
-            localProvider.value = localProvider.value === 'ollama' ? 'lmstudio' : 'ollama';
-            const expectedProvider = localProvider.value;
-            localProvider.dispatchEvent(new Event('change'));
-            await waitUntil(() => !document.getElementById('settingsStatus').textContent.startsWith('SCANNING'),
-              'odświeżenie modeli SETTINGS');
-            document.getElementById('settingsSave').click();
-            await waitUntil(() => !document.getElementById('settingsSave').disabled, 'zapis SETTINGS');
-            evidence.settingsPersistsLocalProvider = (await window.settingsApi.get()).selection.localProvider === expectedProvider;
-            pressKey(localProvider, 'Escape');
+            const style = document.getElementById('themeStyle');
+            const mode = document.getElementById('themeMode');
+            evidence.settingsOpens = visible('settingsDialog') && document.activeElement === style;
+            evidence.legacySettingsAbsent = !document.querySelector('#localProvider, #settingsSave, #braveApiKey, [data-test-provider]');
+            const config = await window.settingsApi.get();
+            style.value = 'signal';
+            style.dispatchEvent(new Event('change'));
+            const accent = document.querySelector('#themeAccents [data-theme-value="violet"]');
+            const color = document.querySelector('#themeTerminalColors [data-theme-value="amber"]');
+            const terminal = () => window.tabsApi.activeSession().terminal.options;
+            for (const value of ['light', 'dark']) {
+              mode.value = value;
+              mode.dispatchEvent(new Event('change'));
+              const focusBefore = getComputedStyle(document.documentElement).getPropertyValue('--s-focus').trim();
+              const foregroundBefore = terminal().theme.foreground;
+              accent.click();
+              color.click();
+              const preview = document.getElementById('themePreviewText');
+              const cssColor = hex => {
+                const span = document.createElement('span');
+                span.style.color = hex;
+                return span.style.color;
+              };
+              const focus = getComputedStyle(document.documentElement).getPropertyValue('--s-focus').trim();
+              const accentColor = getComputedStyle(accent.firstElementChild).backgroundColor;
+              evidence['signalSwatches_' + value] = focus !== focusBefore
+                && cssColor(focus) === accentColor && foregroundBefore !== terminal().theme.foreground
+                && accent.getAttribute('aria-checked') === 'true' && color.getAttribute('aria-checked') === 'true';
+              evidence['signalPreview_' + value] = getComputedStyle(preview).color === cssColor(terminal().theme.foreground)
+                && getComputedStyle(preview.parentElement).backgroundColor === cssColor(terminal().theme.background)
+                && getComputedStyle(preview).getPropertyValue('--preview-cursor') === terminal().theme.cursor
+                && getComputedStyle(preview).fontFamily === terminal().fontFamily;
+              accent.focus();
+              pressKey(accent, 'ArrowLeft');
+              evidence['signalKeyboard_' + value] = document.activeElement === accent.previousElementSibling
+                && accent.previousElementSibling.getAttribute('aria-checked') === 'true';
+              document.querySelector('#themeTerminalColors [data-theme-value="cyan"]').click();
+            }
+            const stored = JSON.parse(localStorage.getItem('edex-ui-bk.theme.v1'));
+            evidence.settingsAutosave = stored.style === 'signal' && stored.accent === 'amber';
+            evidence.legacyConfigPreserved = JSON.stringify((await window.settingsApi.get()).selection) === JSON.stringify(config.selection);
+            document.getElementById('themeReset').click();
+            pressKey(style, 'Escape');
             evidence.settingsCloses = !visible('settingsDialog') && document.activeElement === settingsToggle;
             evidence.terminalOpensHttps = (await window.terminalApi.openLink('https://example.test/terminal')).opened === true;
             evidence.terminalRejectsUnsupportedLink = await window.terminalApi.openLink('file:///tmp/test').then(

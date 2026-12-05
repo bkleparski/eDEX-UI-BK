@@ -114,6 +114,18 @@ class WorkspaceProviders {
     } catch { return record; }
   }
 
+  localStatus(id) {
+    const installed = Boolean(this.resolve(id));
+    const cached = installed ? this.cache.get(id)?.value : null;
+    return {
+      id,
+      name: PROVIDERS[id],
+      installed,
+      version: cached?.version ?? null,
+      status: installed ? cached?.status : 'missing'
+    };
+  }
+
   list(refresh) {
     return Promise.all(Object.keys(PROVIDERS).map(id => this.inspect(id, refresh)));
   }

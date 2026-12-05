@@ -95,7 +95,7 @@ const HUD_ACCENTS = [
 ];
 
 const TERMINAL_COLORS = [
-  { id: 'cyan', label: 'OBECNY CYAN', foreground: '#00e5ff', cursor: '#8ff8ff' },
+  { id: 'cyan', label: 'CYJAN', foreground: '#00e5ff', cursor: '#8ff8ff' },
   { id: 'steel', label: 'STALOWY BŁĘKIT', foreground: '#a8c4d4', cursor: '#7fd6e8' },
   { id: 'ice', label: 'LODOWA BIEL', foreground: '#cfe9f0', cursor: '#8ff8ff' },
   { id: 'mint', label: 'MIĘTA', foreground: '#9fe8c4', cursor: '#6fe0a8' },
@@ -209,6 +209,37 @@ function saveTheme(theme) {
 let currentTheme = readStoredTheme();
 const listeners = new Set();
 
+const signalSurfaces = {
+  dark: { background: '#111114', contrastSurface: '#1a1a1e', ink: '#111114' },
+  light: { background: '#ffffff', contrastSurface: '#ededf1', ink: '#ffffff' }
+};
+
+function relativeLuminance(color) {
+  const [red, green, blue] = color.slice(1).match(/../g).map((hex) => {
+    const channel = Number.parseInt(hex, 16) / 255;
+    return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+}
+
+// Built-in colors use hex and validated custom presets use rgb(). Move
+// each toward black or white as needed for text on Signal's surfaces.
+function signalColor(color, mode) {
+  const reference = relativeLuminance(signalSurfaces[mode].contrastSurface) + 0.05;
+  const channels = color.startsWith('#')
+    ? color.slice(1).match(/../g).map(hex => Number.parseInt(hex, 16))
+    : color.match(/\d+/g).map(Number);
+  const target = mode === 'light' ? 0 : 255;
+  for (let step = 0; step < 100; step++) {
+    const result = '#' + channels.map(channel =>
+      Math.round(channel + (target - channel) * step / 100).toString(16).padStart(2, '0')
+    ).join('');
+    const luminance = relativeLuminance(result) + 0.05;
+    if (Math.max(luminance, reference) / Math.min(luminance, reference) >= 5.5) return result;
+  }
+  return mode === 'light' ? '#000000' : '#ffffff';
+}
+
 function applyHudTokens(theme) {
   const root = document.documentElement;
   const signal = theme.style === 'signal';
@@ -220,16 +251,24 @@ function applyHudTokens(theme) {
     if (signal) root.style.removeProperty(token);
     else root.style.setProperty(token, value);
   }
+  if (signal) {
+    root.style.setProperty('--s-accent', signalColor(accent.swatch, theme.mode));
+    root.style.setProperty('--s-accent-ink', signalSurfaces[theme.mode].ink);
+  } else {
+    root.style.removeProperty('--s-accent');
+    root.style.removeProperty('--s-accent-ink');
+  }
   document.body.dataset.themeAccent = accent.id;
 }
 
 function terminalAppearance(theme = currentTheme) {
   const color = terminalColorById(theme.terminalColor);
   const font = terminalFontById(theme.terminalFont);
+  const signal = theme.style === 'signal';
   return {
-    ...(theme.style === 'signal' ? { signalMode: theme.mode } : {}),
-    foreground: theme.style === 'signal' ? (theme.mode === 'light' ? '#18181c' : '#f7f7f9') : color.foreground,
-    cursor: theme.style === 'signal' ? (theme.mode === 'light' ? '#723bfa' : '#ae8dff') : color.cursor,
+    ...(signal ? { signalMode: theme.mode, background: signalSurfaces[theme.mode].background } : {}),
+    foreground: signal ? signalColor(color.foreground, theme.mode) : color.foreground,
+    cursor: signal ? signalColor(color.cursor, theme.mode) : color.cursor,
     fontFamily: theme.style === 'signal' ? '"Geist Mono", "Monaspace Neon NF", monospace' : font.family,
     fontSize: theme.terminalFontSize,
     scrollback: theme.terminalScrollback
@@ -307,7 +346,9 @@ window.themeApi = Object.freeze({
   scrollbackSizes: SCROLLBACK_SIZES,
   defaults: DEFAULT_THEME,
   get: () => ({ ...currentTheme }),
-  appearance: () => terminalAppearance(),
+  appearance: (theme) => terminalAppearance(theme),
+  accentColor: (accent, theme = currentTheme) => theme.style === 'signal'
+    ? signalColor(accent.swatch, theme.mode) : accent.swatch,
   set: (patch) => applyTheme({ ...currentTheme, ...patch }),
   reset: () => applyTheme({ ...DEFAULT_THEME }),
   onChange: (listener) => {

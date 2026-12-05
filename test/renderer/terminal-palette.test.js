@@ -157,22 +157,81 @@ test('Signal normalizuje zapis, dobiera font i paletę obu trybów', () => {
   assert.equal(root.dataset.themeMode, 'dark');
 });
 
-test('Signal light zapewnia kontrast WCAG 4.5:1 dla wszystkich 16 kolorów ANSI', () => {
-  function luminance(hex) {
-    const [r, g, b] = hex.slice(1).match(/../g).map(channel => {
-      const value = parseInt(channel, 16) / 255;
-      return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
-    });
-    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  }
+function luminance(hex) {
+  const [r, g, b] = hex.slice(1).match(/../g).map(channel => {
+    const value = parseInt(channel, 16) / 255;
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
 
+function contrast(foreground, background) {
+  const ink = luminance(foreground);
+  const surface = luminance(background);
+  return (Math.max(ink, surface) + 0.05) / (Math.min(ink, surface) + 0.05);
+}
+
+test('Signal light zapewnia kontrast WCAG 4.5:1 dla wszystkich 16 kolorów ANSI', () => {
   const palette = themedTerminalPalette({ signalMode: 'light' });
-  const background = luminance(palette.background);
   for (const name of ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white']) {
     for (const key of [name, 'bright' + name[0].toUpperCase() + name.slice(1)]) {
-      const ink = luminance(palette[key]);
-      const ratio = (Math.max(ink, background) + 0.05) / (Math.min(ink, background) + 0.05);
+      const ratio = contrast(palette[key], palette.background);
       assert.ok(ratio >= 4.5, `${key}: ${ratio.toFixed(2)}:1`);
     }
   }
+});
+
+
+test('Signal adapts built-in and custom swatches to each surface and restores their saved IDs', async () => {
+  const { validateThemeFile } = require('../../src/main/theme-file-validator');
+  const custom = validateThemeFile({
+    name: 'Custom',
+    accent: { cyan: [255, 255, 255], cyanBright: [255, 255, 255], cyanDim: [32, 32, 32] },
+    terminalColor: { foreground: [0, 0, 0], cursor: [252, 240, 0] }
+  });
+  const id = 'CUSTOM:test';
+  let saved = JSON.stringify({ style: 'signal', mode: 'light', accent: id, terminalColor: id });
+  const window = {
+    localStorage: { getItem: () => saved, setItem: (_, value) => { saved = value; } },
+    themesApi: { listCustom: async () => [{ id, ...custom }] }
+  };
+  const tokens = new Map();
+  const root = { dataset: {}, style: {
+    setProperty: (key, value) => tokens.set(key, value),
+    removeProperty: key => tokens.delete(key)
+  } };
+  const document = { documentElement: root, body: { dataset: {} } };
+  const source = fs.readFileSync(path.join(__dirname, '../../src/renderer/theme.js'), 'utf8');
+  vm.runInNewContext(source, { window, document });
+  const api = window.themeApi;
+  await new Promise(resolve => api.onCatalogChange(resolve));
+  assert.equal(api.get().accent, id);
+  assert.equal(api.get().terminalColor, id);
+  assert.match(tokens.get('--s-accent'), /^#[0-9a-f]{6}$/);
+
+  for (const mode of ['dark', 'light']) {
+    api.set({ mode });
+    for (const accent of api.accents) {
+      api.set({ accent: accent.id });
+      const effectiveAccent = tokens.get('--s-accent');
+      const surface = mode === 'dark' ? '#1a1a1e' : '#ededf1';
+      assert.equal(effectiveAccent, api.accentColor(accent));
+      assert.ok(contrast(effectiveAccent, surface) >= 4.5, accent.id);
+      assert.ok(contrast(tokens.get('--s-accent-ink'), effectiveAccent) >= 4.5, accent.id);
+    }
+    for (const color of api.terminalColors) {
+      api.set({ terminalColor: color.id });
+      const { foreground, background, cursor } = api.appearance();
+      assert.ok(contrast(foreground, background) >= 4.5, color.id);
+      assert.ok(contrast(cursor, background) >= 4.5, color.id);
+    }
+  }
+
+  vm.runInNewContext(source, { window, document });
+  assert.equal(window.themeApi.get().accent, id);
+  assert.equal(window.themeApi.get().terminalColor, id);
+  await new Promise(resolve => window.themeApi.onCatalogChange(resolve));
+  window.themeApi.set({ style: 'tron' });
+  assert.equal(tokens.get('--cyan'), custom.tokens['--cyan']);
+  assert.equal(tokens.has('--s-accent'), false);
 });

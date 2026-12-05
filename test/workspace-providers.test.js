@@ -69,6 +69,10 @@ test('discovery returns CLI-reported model names and auth status with no model t
         : { code: 1, output: '', errorOutput: 'Please sign in to view available models.' };
     }
   });
+  assert.deepEqual(registry.localStatus('codex'), {
+    id: 'codex', name: 'Codex', installed: true, version: null, status: undefined
+  });
+  assert.equal(invocations, 0);
   const result = await registry.list();
   assert.deepEqual(result.map(({ id, version, status, defaultModel }) => ({ id, version, status, defaultModel })), [
     { id: 'codex', version: '1.2.3', status: 'ready', defaultModel: 'codex-default' },
@@ -80,10 +84,13 @@ test('discovery returns CLI-reported model names and auth status with no model t
   ]);
   assert(!JSON.stringify(result).includes('private@example.test'));
   await registry.list();
+  assert.equal(registry.localStatus('codex').version, '1.2.3');
+  assert.equal(registry.localStatus('codex').status, 'ready');
   assert.equal(invocations, 5);
   loggedIn = agyLoggedIn = false;
   assert.deepEqual((await registry.list(true)).map(provider => provider.status), ['ready', 'login-required', 'login-required']);
   agyInstalled = false;
+  assert.equal(registry.localStatus('agy').status, 'missing');
   assert.equal((await registry.inspect('agy', true)).status, 'missing');
 });
 

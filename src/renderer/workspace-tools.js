@@ -17,7 +17,7 @@
   const workspaces = new Map();
   // Starszy backend nie zna dostawców: wtedy działa jeden czat bez pickera.
   const multi = typeof api.listProviders === 'function';
-  const providers = { list: null, loading: null, error: '' };
+  const providers = { list: null, loading: null, error: '', dirty: false };
   const CHOICE_KEY = 'edex-ui-bk.chatChoice.v1';
   const MAX_TAB_TITLE = 28;
   let lastChoice = readChoice();
@@ -222,8 +222,11 @@
 
   function loadProviders(refresh) {
     if (!multi) return Promise.resolve();
-    if (providers.list && !refresh) return Promise.resolve(providers.list);
-    providers.loading ||= api.listProviders(active, Boolean(refresh)).then(setProviders).catch(error => {
+    if (providers.list && !providers.dirty && !refresh) return Promise.resolve(providers.list);
+    if (providers.loading) return providers.loading;
+    providers.dirty = false;
+    providers.loading = api.listProviders(active, Boolean(refresh)).then(setProviders).catch(error => {
+      providers.dirty = true;
       providers.error = errorText(error);
     }).finally(() => {
       providers.loading = null;
@@ -232,10 +235,11 @@
     return providers.loading;
   }
 
-  window.addEventListener('chat-providers', event => {
-    if (event.detail === providers.list) return;
-    providers.list = event.detail;
-    providers.error = '';
+  window.addEventListener('chat-provider-toggled', ({ detail }) => {
+    providers.dirty = true;
+    if (!providers.list) return;
+    providers.list = providers.list.map(provider => provider.id === detail.id
+      ? { ...provider, enabled: detail.enabled } : provider);
     for (const state of workspaces.values()) chatTabs(state).forEach(applyDefaultChoice);
     if (workspaces.size) render();
   });

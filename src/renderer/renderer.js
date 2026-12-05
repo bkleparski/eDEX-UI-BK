@@ -114,9 +114,9 @@ const signalAnsi = {
 function themedTerminalPalette(appearance = {}) {
   if (appearance.signalMode) {
     const light = appearance.signalMode === 'light';
-    const background = light ? '#ffffff' : '#111114';
+    const background = appearance.background || (light ? '#ffffff' : '#111114');
     return { ...signalAnsi[appearance.signalMode], foreground: appearance.foreground, cursor: appearance.cursor,
-      background, cursorAccent: background, selectionBackground: light ? '#e6dbff' : '#3a1594' };
+      background, cursorAccent: background, selectionBackground: withAlpha(appearance.foreground, 0.15) };
   }
   const foreground = appearance.foreground || terminalTheme.foreground;
   const cursor = appearance.cursor || terminalTheme.cursor;
@@ -606,7 +606,7 @@ function initializeControls() {
   registerFileBrowserActions();
   registerShortcutActions();
   document.addEventListener('keydown', (event) => {
-    if (bootActive) return;
+    if (bootActive || document.getElementById('appShell').inert) return;
     window.actionsApi.handleKeydown(event);
   }, true);
 }
@@ -913,6 +913,7 @@ async function createTerminalSession({
     fontWeight: '400',
     letterSpacing: 0.2,
     lineHeight: 1.16,
+    minimumContrastRatio: appearance.signalMode ? 4.5 : 1,
     scrollback: appearance.scrollback || 10_000,
     theme: themedTerminalPalette(appearance)
   });

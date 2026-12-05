@@ -2,12 +2,12 @@
 
 // Ustawienia -> Dostawcy czatu: lista włączonych dostawców (wersja, status,
 // przełącznik), odświeżanie wykrywania i dodawanie z wykrytych kandydatów.
-// Dane pochodzą wyłącznie z workspaceToolsApi.listProviders/enableProvider;
+// Wykrywanie w ustawieniach sprawdza lokalne pliki CLI i ostatni znany status.
 // bez tego API (wersja web, starszy backend) sekcja pozostaje ukryta.
 (() => {
   const api = window.workspaceToolsApi;
   const format = window.chatFormat;
-  if (!api?.listProviders || !api.enableProvider || !format) return;
+  if (!api?.listProviderSettings || !api.enableProvider || !format) return;
 
   const $ = id => document.getElementById(id);
   const section = $('providerSection');
@@ -22,10 +22,6 @@
     $('providerStatus').dataset.state = tone;
   }
 
-  function publish() {
-    window.dispatchEvent(new CustomEvent('chat-providers', { detail: state.list }));
-  }
-
   function el(tag, className, text) {
     const node = document.createElement(tag);
     if (className) node.className = className;
@@ -34,6 +30,9 @@
   }
 
   async function toggle(provider, enabled) {
+    if (state.loading || state.busy.has(provider.id)) return;
+    const switchSelector = `[data-provider="${provider.id}"] button`;
+    const restoreFocus = document.activeElement === $('providerList').querySelector(switchSelector);
     state.busy.add(provider.id);
     render();
     try {
@@ -43,12 +42,15 @@
       if (index >= 0) state.list[index] = next;
       if (enabled) state.shown.add(provider.id);
       setStatus(enabled ? provider.name + ' włączony.' : provider.name + ' wyłączony.');
-      publish();
+      window.dispatchEvent(new CustomEvent('chat-provider-toggled', { detail: next }));
     } catch (error) {
       setStatus(errorText(error), 'error');
     } finally {
       state.busy.delete(provider.id);
       render();
+      if (restoreFocus && document.activeElement === document.body && !section.closest('[hidden]')) {
+        $('providerList').querySelector(switchSelector)?.focus();
+      }
     }
   }
 
@@ -68,7 +70,7 @@
     toggleButton.setAttribute('role', 'switch');
     toggleButton.setAttribute('aria-checked', String(Boolean(provider.enabled)));
     toggleButton.setAttribute('aria-label', (provider.enabled ? 'Wyłącz ' : 'Włącz ') + (provider.name || provider.id));
-    toggleButton.disabled = state.busy.has(provider.id) || (!provider.installed && !provider.enabled);
+    toggleButton.disabled = state.loading || state.busy.has(provider.id) || (!provider.installed && !provider.enabled);
     toggleButton.addEventListener('click', () => toggle(provider, !provider.enabled));
     item.append(info, toggleButton);
     return item;
@@ -109,29 +111,32 @@
       list.append(el('li', 'provider-empty', state.loaded
         ? 'Brak włączonych dostawców. Użyj „+ Dodaj”, aby włączyć wykrytego.' : 'Wykrywanie dostawców…'));
     }
-    $('providerRefresh').disabled = state.loading;
+    $('providerRefresh').disabled = state.loading || state.busy.size > 0;
     $('providerAdd').disabled = state.loading;
     if (!$('providerCandidates').hidden) renderCandidates();
   }
 
   async function load(refresh) {
-    if (state.loading) return;
+    if (state.loading || state.busy.size) return;
+    const restoreFocus = document.activeElement === $('providerRefresh');
     state.loading = true;
     setStatus(refresh ? 'Ponowne wykrywanie…' : '');
     render();
     try {
-      const list = await api.listProviders(workspace(), Boolean(refresh));
+      const list = await api.listProviderSettings(workspace());
       state.list = Array.isArray(list) ? list : [];
       state.shown = new Set(state.list.filter(provider => provider.enabled).map(provider => provider.id));
       state.loaded = true;
       setStatus('');
-      publish();
     } catch (error) {
       state.loaded = true;
       setStatus(errorText(error), 'error');
     } finally {
       state.loading = false;
       render();
+      if (restoreFocus && document.activeElement === document.body && !section.closest('[hidden]')) {
+        $('providerRefresh').focus();
+      }
     }
   }
 
@@ -148,14 +153,16 @@
     toggleCandidates(false);
     load(false);
   });
-  window.addEventListener('chat-providers', event => {
-    if (event.detail !== state.list) {
-      // Lista zmieniona poza Ustawieniami (np. odświeżenie z pickera czatu).
-      state.list = event.detail;
-      for (const provider of state.list) if (provider.enabled) state.shown.add(provider.id);
-      state.loaded = true;
-      render();
+  window.addEventListener('chat-providers', ({ detail }) => {
+    const catalog = new Map(detail.map(provider => [provider.id, provider]));
+    for (const provider of state.list) {
+      const current = catalog.get(provider.id);
+      if (provider.installed && current?.installed) {
+        provider.version = current.version;
+        provider.status = current.status;
+      }
     }
+    if (!section.closest('[hidden]') && !section.contains(document.activeElement)) render();
   });
   render();
 })();

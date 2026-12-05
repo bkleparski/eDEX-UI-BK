@@ -91,13 +91,16 @@ function registerWorkspaceTools({ requireTrustedSender, activeProjectCwd, launch
     }))
   );
 
-  handle('provider-enable', async ({ entry, payload }) => {
+  handle('providers-settings', () => Object.keys(PROVIDERS).map(id => ({
+    ...registry.localStatus(id), enabled: enabledProviders.has(id)
+  })));
+
+  handle('provider-enable', ({ payload }) => {
     const { providerId, enabled } = payload;
     if (typeof providerId !== 'string' || !Object.hasOwn(PROVIDERS, providerId) || typeof enabled !== 'boolean') {
       throw Error('Nieprawidłowe ustawienie dostawcy czatu.');
     }
-    const provider = await registry.inspect(providerId);
-    if (entry.disposed) throw Error('Workspace został zamknięty.');
+    const provider = registry.localStatus(providerId);
     if (enabled && !provider.installed) throw Error('Najpierw zainstaluj lokalne CLI dostawcy.');
     const next = new Set(enabledProviders);
     if (enabled) next.add(providerId);

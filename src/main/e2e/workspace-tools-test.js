@@ -24,7 +24,8 @@ function fixtureProviders() {
     { id: 'claude', name: 'Claude Code', installed: false, version: null, status: 'missing', models: [], defaultModel: null },
     { id: 'agy', name: 'Antigravity', installed: false, version: null, status: 'missing', models: [], defaultModel: null }
   ];
-  return { list: async () => available, inspect: async id => available.find(provider => provider.id === id) };
+  const find = id => available.find(provider => provider.id === id);
+  return { list: async () => available, inspect: async id => find(id), localStatus: find };
 }
 
 function setupWorkspaceToolsTest(root) {
