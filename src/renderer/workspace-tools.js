@@ -25,11 +25,26 @@
   let selection;
   let layoutFrame;
   let lastBounds;
+  let dragging = null;
+  let splitWidth = readSplit();
+  const split = window.browserSplit;
+  const SPLIT_KEY = 'edex-ui-bk.browserWidth.v1';
   let tabsKey;
   let pickerKey;
 
   function readChoice() {
     try { return JSON.parse(localStorage.getItem(CHOICE_KEY)) || null; } catch { return null; }
+  }
+
+  function readSplit() {
+    try {
+      const stored = Number.parseFloat(localStorage.getItem('edex-ui-bk.browserWidth.v1'));
+      return Number.isFinite(stored) ? stored : null;
+    } catch { return null; }
+  }
+
+  function saveSplit() {
+    try { localStorage.setItem(SPLIT_KEY, String(splitWidth)); } catch { /* tryb prywatny */ }
   }
 
   function saveChoice(tab) {
@@ -70,6 +85,7 @@
     $('Chat').hidden = !tab;
     terminals.hidden = Boolean(tab);
     $('Browser').hidden = !state.browserOpened;
+    $('BrowserDivider').hidden = !state.browserOpened;
     surface.classList.toggle('has-workspace-tool', Boolean(tab || state.browserOpened));
     surface.classList.toggle('has-workspace-browser', Boolean(state.browserOpened));
     $('AddChat').textContent = !multi && chatTabs(state).length ? 'Otwórz czat' : 'Nowy czat';
@@ -77,6 +93,7 @@
     renderTabs(state);
     renderChat(state, tab);
     renderBrowser(state);
+    applySplit();
     scheduleLayout();
   }
 
@@ -468,10 +485,13 @@
     const visiblePage = Boolean(browser?.url && !browser.loading && !browser.error);
     $('PageFocus').disabled = !visiblePage;
     $('Capture').disabled = !visiblePage || Boolean(state.capturing || chatTabs(state).some(tab => tab.submitting || tab.opening));
-    const status = state.browserError || browser?.error || (browser?.loading
-      ? 'Ładowanie strony…' : browser?.url ? '' : 'Wpisz adres, np. localhost:3000 lub example.com.');
+    const status = state.browserError || browser?.error || (browser?.loading ? 'Ładowanie strony…' : '');
     $('BrowserStatus').textContent = status;
     $('BrowserStatus').hidden = !status;
+    $('BrowserStatus').dataset.tone = state.browserError || browser?.error ? 'error' : 'info';
+    // Pusty stan tylko, gdy nie ma strony ani błędu ani ładowania.
+    $('BrowserBlank').hidden = Boolean(browser?.url || browser?.loading || browser?.error || state.browserError);
+    $('Browser').classList.toggle('is-blank', !$('BrowserBlank').hidden);
   }
 
   const modal = '.settings-backdrop:not([hidden]), .command-palette-backdrop, dialog[open],'
@@ -482,7 +502,7 @@
     const state = current();
     if (!state?.browserOpened) return;
     const browser = state.browser;
-    const shown = browser?.url && !browser.error
+    const shown = browser?.url && !browser.error && !dragging
       && !$('Browser').hidden && !document.querySelector(modal);
     let bounds = null;
     if (shown) {
@@ -497,6 +517,107 @@
     if (key === lastBounds) return;
     lastBounds = key;
     api.layoutBrowser(state.id, bounds).catch(console.error);
+  }
+
+  // ---- dzielnik przeglądarki ---------------------------------------------
+
+  function surfaceWidth() {
+    const style = getComputedStyle(surface);
+    return surface.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0);
+  }
+
+  // Zapisana preferencja zostaje nietknięta; na ekranie widać wartość
+  // dociętą do bieżącej szerokości (okno bywa węższe niż przy zapisie).
+  function applySplit() {
+    const divider = $('BrowserDivider');
+    if (divider.hidden || !current()?.browserOpened) return;
+    const total = surfaceWidth();
+    if (total <= 0) return;
+    const { min, max } = split.bounds(total);
+    const width = splitWidth === null ? split.defaultWidth(total) : split.clamp(splitWidth, total);
+    surface.style.setProperty('--workspace-browser-width', width + 'px');
+    divider.setAttribute('aria-valuemin', String(min));
+    divider.setAttribute('aria-valuemax', String(max));
+    divider.setAttribute('aria-valuenow', String(width));
+    divider.setAttribute('aria-valuetext', `Przeglądarka ${width} px`);
+    surface.dataset.browserWidth = String(width);
+  }
+
+  function setSplit(width, { persist = true } = {}) {
+    splitWidth = split.clamp(width, surfaceWidth());
+    if (persist) saveSplit();
+    applySplit();
+    refitTerminals();
+    scheduleLayout();
+  }
+
+  function refitTerminals() {
+    try { window.tabsApi.fitActiveTerminal(); } catch (error) { console.warn(error); }
+  }
+
+  // WebContentsView leży ponad rendererem i połyka zdarzenia myszy, więc na
+  // czas przeciągania przeglądarka jest chowana (layout -> null), a przy
+  // puszczeniu wraca na nowe granice. Bez tego drag w stronę przeglądarki
+  // urywałby się nad natywnym widokiem.
+  function beginDrag(event) {
+    if (event.button !== 0 || dragging) return;
+    event.preventDefault();
+    const divider = $('BrowserDivider');
+    dragging = {
+      id: event.pointerId, startX: event.clientX,
+      startWidth: Number(divider.getAttribute('aria-valuenow')) || split.defaultWidth(surfaceWidth())
+    };
+    try { divider.setPointerCapture(event.pointerId); } catch { /* syntetyczny wskaźnik */ }
+    document.body.classList.add('is-resizing-browser');
+    $('Browser').classList.add('is-resizing');
+    divider.classList.add('is-dragging');
+    layout();
+  }
+
+  function moveDrag(event) {
+    if (!dragging || event.pointerId !== dragging.id) return;
+    setSplit(dragging.startWidth + dragging.startX - event.clientX, { persist: false });
+  }
+
+  function endDrag(event) {
+    if (!dragging || (event && event.pointerId !== undefined && event.pointerId !== dragging.id)) return;
+    const divider = $('BrowserDivider');
+    try {
+      if (divider.hasPointerCapture(dragging.id)) divider.releasePointerCapture(dragging.id);
+    } catch { /* brak przechwycenia */ }
+    dragging = null;
+    document.body.classList.remove('is-resizing-browser');
+    $('Browser').classList.remove('is-resizing');
+    divider.classList.remove('is-dragging');
+    setSplit(Number(divider.getAttribute('aria-valuenow')));
+    lastBounds = undefined;
+    layout();
+    refitTerminals();
+  }
+
+  {
+    const divider = $('BrowserDivider');
+    divider.addEventListener('pointerdown', beginDrag);
+    divider.addEventListener('pointermove', moveDrag);
+    divider.addEventListener('pointerup', endDrag);
+    divider.addEventListener('pointercancel', endDrag);
+    divider.addEventListener('lostpointercapture', () => endDrag());
+    document.addEventListener('pointerup', endDrag, true);
+    window.addEventListener('blur', () => endDrag());
+    divider.addEventListener('dblclick', () => {
+      splitWidth = null;
+      try { localStorage.removeItem(SPLIT_KEY); } catch { /* tryb prywatny */ }
+      applySplit();
+      refitTerminals();
+      scheduleLayout();
+    });
+    divider.addEventListener('keydown', event => {
+      const current = Number(divider.getAttribute('aria-valuenow')) || split.defaultWidth(surfaceWidth());
+      const next = split.keyboardWidth(current, event.key, event.shiftKey, surfaceWidth());
+      if (next === null) return;
+      event.preventDefault();
+      setSplit(next);
+    });
   }
 
   function scheduleLayout() {
@@ -809,10 +930,10 @@
     }
   });
 
-  const resize = new ResizeObserver(scheduleLayout);
+  const resize = new ResizeObserver(() => { applySplit(); scheduleLayout(); });
   resize.observe($('Viewport'));
   resize.observe(surface);
-  window.addEventListener('resize', scheduleLayout);
+  window.addEventListener('resize', () => { applySplit(); scheduleLayout(); });
   const overlays = new MutationObserver(scheduleLayout);
   overlays.observe(document.body, { childList: true });
   for (const overlay of document.querySelectorAll('dialog, .settings-backdrop, .tty-rename-popover, .tty-context-menu')) {

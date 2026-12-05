@@ -21,17 +21,37 @@
 
 .workspace-tabs:empty { display: none; }
 
-.workspace-tab-group { position: relative; }
+.workspace-tab-group {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: 0 1 auto;
+  min-width: 64px;
+}
 
-.workspace-tab {
-  max-width: 160px;
+/* Etykieta karty to zwykły blok z elipsą; "×" ma własny, zarezerwowany pas po
+   prawej, więc tekst nigdy nie wchodzi pod przycisk zamknięcia. */
+.terminal-heading .workspace-tabs .workspace-tab {
+  display: block;
+  flex: 0 1 auto;
+  max-width: 168px;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   text-transform: none;
-  letter-spacing: .02em;
-  font-size: 10px;
-  padding-right: 18px;
+  letter-spacing: 0;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  line-height: 18px;
+  padding: 3px 28px 3px 10px;
+  border-radius: var(--radius-sm);
+}
+
+.terminal-heading .workspace-tabs .workspace-tab.is-active {
+  color: var(--text-bright);
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
 
 .workspace-tab.is-pane { border-color: rgb(var(--cyan-rgb) / .4); }
@@ -54,11 +74,11 @@
 .workspace-tab-close {
   appearance: none;
   position: absolute;
-  right: 2px;
+  right: 5px;
   top: 50%;
   transform: translateY(-50%);
-  width: 14px;
-  height: 14px;
+  width: 18px;
+  height: 18px;
   padding: 0;
   display: grid;
   place-items: center;
@@ -66,15 +86,22 @@
   border-radius: 50%;
   color: var(--text-secondary);
   background: transparent;
-  font-size: 12px;
-  line-height: 1;
+  font: 14px/1 var(--font-ui);
   cursor: pointer;
 }
 
 .workspace-tab-close:hover,
-.workspace-tab-close:focus-visible { color: var(--text-bright); background: var(--surface-hover); }
+.workspace-tab-close:focus-visible { color: var(--text-bright); background: var(--surface-active); }
+.workspace-tab-close:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
-.workspace-add { font-size: 12px; padding: 1px 8px; }
+.workspace-tabs + .workspace-add {
+  margin-left: 2px;
+  min-width: 26px;
+  font: 500 14px/18px var(--font-ui);
+  letter-spacing: 0;
+  padding: 3px 8px;
+  border-radius: var(--radius-sm);
+}
 
 .workspace-tools-heading {
   display: flex;
@@ -90,9 +117,46 @@
 }
 
 .terminal-surface.has-workspace-browser {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 8px;
+  --workspace-divider: 10px;
+  grid-template-columns: minmax(0, 1fr) var(--workspace-divider) minmax(0, var(--workspace-browser-width, 1fr));
+  gap: 0;
 }
+
+.terminal-surface.has-workspace-browser > #terminalSessions,
+.terminal-surface.has-workspace-browser > .workspace-chat { grid-column: 1; }
+.terminal-surface.has-workspace-browser > .workspace-browser-divider { grid-column: 2; }
+.terminal-surface.has-workspace-browser > .workspace-browser { grid-column: 3; }
+
+/* Dzielnik: separator ARIA do przeciągania i obsługi klawiaturą. */
+.workspace-browser-divider {
+  position: relative;
+  z-index: 3;
+  min-width: 0;
+  cursor: col-resize;
+  touch-action: none;
+  outline: none;
+}
+
+.workspace-browser-divider::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 2px;
+  margin-left: -1px;
+  border-radius: 2px;
+  background: transparent;
+  transition: background-color var(--dur-fast) var(--ease-out);
+}
+
+.workspace-browser-divider:hover::before { background: var(--border-strong); }
+.workspace-browser-divider:focus-visible::before,
+.workspace-browser-divider.is-dragging::before { width: 3px; margin-left: -1.5px; background: var(--accent); }
+.workspace-browser-divider[hidden] { display: none; }
+
+body.is-resizing-browser,
+body.is-resizing-browser * { cursor: col-resize !important; user-select: none; }
 
 .workspace-chat,
 .workspace-browser {
@@ -114,8 +178,12 @@
 }
 
 .workspace-browser {
+  --wb-accent: var(--accent);
+  container-type: inline-size;
   display: grid;
-  grid-template-rows: auto auto auto minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr);
+  border-radius: var(--radius-panel);
+  font-family: var(--font-ui);
 }
 
 .terminal-sessions[hidden],
@@ -412,22 +480,148 @@
 
 /* ---- przeglądarka ---- */
 
-.workspace-browser-navigation,
-.workspace-browser-actions { flex-wrap: wrap; }
-
-.workspace-browser-navigation input {
-  flex: 1 1 8em;
+/* Jeden rząd: nawigacja, pole adresu, akcje strony. */
+.workspace-browser-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
   min-width: 0;
-  width: 100%;
-  color: inherit;
-  font: inherit;
-  padding: 5px;
-  border: 1px solid var(--border-control);
-  background: var(--surface-field);
+  padding: 8px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--surface-base);
 }
 
-.workspace-browser-viewport { grid-row: 4; min-height: 0; position: relative; }
-#workspaceBrowserStatus { padding: 8px; color: var(--text-secondary); }
+.workspace-browser .wb-button {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  min-height: 0;
+  padding: 0;
+  color: var(--text-secondary);
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+}
+
+.workspace-browser .wb-button:hover:enabled { color: var(--text-bright); background: var(--surface-hover); }
+.workspace-browser .wb-button:active:enabled { background: var(--surface-active); }
+.workspace-browser .wb-button:disabled { opacity: .35; }
+.workspace-browser .wb-icon { display: block; flex: 0 0 auto; }
+#workspacePageFocus { margin-left: 2px; }
+
+.workspace-address-field {
+  flex: 1 1 8em;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 4px 0 12px;
+  color: var(--text-secondary);
+  border: 1px solid var(--border-control);
+  border-radius: 999px;
+  background: var(--surface-field);
+  transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
+}
+
+.workspace-address-field:hover { border-color: var(--border-strong); }
+.workspace-address-field:focus-within {
+  color: var(--accent);
+  border-color: var(--wb-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--wb-accent) 22%, transparent);
+}
+
+.workspace-address-field input {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  color: var(--text-primary);
+  font: 13px/1 var(--font-ui);
+  letter-spacing: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  text-overflow: ellipsis;
+}
+
+.workspace-browser .workspace-address-field input:focus-visible { outline: 0; }
+.workspace-address-field input::placeholder { color: var(--text-secondary); opacity: .85; }
+
+.workspace-browser .workspace-address-go {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  min-height: 0;
+  padding: 0;
+  color: var(--text-secondary);
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+}
+
+.workspace-browser .workspace-address-go:hover:enabled,
+.workspace-address-field:focus-within .workspace-address-go {
+  color: var(--surface-base);
+  background: var(--wb-accent);
+}
+
+.workspace-browser-viewport { grid-row: 3; min-height: 0; position: relative; }
+
+.workspace-browser-status {
+  grid-row: 2;
+  padding: 6px 12px;
+  color: var(--text-secondary);
+  font: 12px/1.4 var(--font-ui);
+  border-bottom: 1px solid var(--border-subtle);
+  overflow-wrap: anywhere;
+}
+
+.workspace-browser-status[data-tone="error"] { color: var(--text-warning); }
+
+/* Pusty stan: spokojny, wyśrodkowany, bez ramek. */
+.workspace-browser-blank {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px;
+  text-align: center;
+  color: var(--text-secondary);
+  background: radial-gradient(60% 50% at 50% 42%, color-mix(in srgb, var(--wb-accent) 7%, transparent), transparent 70%);
+}
+
+.workspace-browser-blank svg { color: var(--wb-accent); opacity: .85; margin-bottom: 4px; }
+.workspace-browser-blank h2 { margin: 0; color: var(--text-bright); font: 600 20px/1.3 var(--font-ui); letter-spacing: 0; text-transform: none; }
+.workspace-browser-blank p { margin: 0; max-width: 28em; font: 13px/1.6 var(--font-ui); }
+.workspace-browser-blank code { padding: 1px 6px; border-radius: 6px; font: 12px var(--font-mono); background: var(--surface-active); color: var(--text-primary); }
+
+/* Podczas przeciągania natywny widok jest schowany: pokaż, gdzie jest strona. */
+.workspace-browser.is-resizing .workspace-browser-viewport::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--wb-accent) 8%, var(--surface-base));
+}
+
+/* Wąska przeglądarka: Enter zastępuje przycisk "Przejdź", znika fokus strony. */
+@container (max-width: 360px) {
+  .workspace-browser .workspace-address-go,
+  #workspacePageFocus { display: none; }
+}
+
+@media (max-width: 1000px) {
+  .workspace-browser-toolbar { gap: 2px; padding: 6px; }
+  .workspace-browser .wb-button { width: 30px; height: 30px; }
+}
 
 /* ---- Ustawienia: dostawcy czatu ---- */
 

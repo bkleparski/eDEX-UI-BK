@@ -67,6 +67,15 @@ async function run(window, ownerFor, cwd) {
   const browser = () => entry().browser;
   const tabs = kind => js(`[...document.querySelectorAll('#workspaceTabs .workspace-tab${kind ? `[data-kind="${kind}"]` : ''}')].map(tab => tab.textContent)`);
 
+  // Opcjonalne zrzuty do porównania przed/po: EDEX_WORKSPACE_TOOLS_SHOTS=<katalog>.
+  async function shot(name) {
+    const directory = process.env.EDEX_WORKSPACE_TOOLS_SHOTS;
+    if (!directory) return;
+    fs.mkdirSync(directory, { recursive: true });
+    await delay(250);
+    fs.writeFileSync(path.join(directory, name + '.png'), (await window.webContents.capturePage()).toPNG());
+  }
+
   async function waitBrowserVisibility(visible) {
     const deadline = Date.now() + 5_000;
     while (browser().visible !== visible && Date.now() < deadline) await delay(50);
@@ -141,11 +150,13 @@ async function run(window, ownerFor, cwd) {
     await choose('Browser');
     await wait(el('Address') + ' === document.activeElement', 'fokus adresu');
     assert.equal(await js(el('Address') + '.type'), 'text');
+    await shot('browser-blank');
     assert.equal(await js(`${el('Add')}.previousElementSibling === ${el('Tabs')} && ${el('Tabs')}.lastElementChild.querySelector('[data-kind="browser"]') !== null`), true, '+ za kartą przeglądarki');
     assert.equal(await js(`!${el('Chat')}.hidden && !${el('Browser')}.hidden`), true, 'przeglądarka obok czatu');
     await address(root + '/one');
     await wait('!' + el('Capture') + '.disabled', 'strona gotowa');
     const page = browser().contents;
+    await shot('browser-page');
     assert.notEqual(page.session, hud.session);
     assert.equal(await page.executeJavaScript('[typeof require, typeof process, typeof workspaceToolsApi, typeof terminalApi].join()'), 'undefined,undefined,undefined,undefined');
     assert.equal(await page.executeJavaScript("navigator.permissions.query({name:'geolocation'}).then(p => p.state)"), 'denied');
@@ -185,6 +196,95 @@ async function run(window, ownerFor, cwd) {
       return { x: Math.ceil(r.left), y: Math.ceil(r.top), width: Math.floor(r.right) - Math.ceil(r.left), height: Math.floor(r.bottom) - Math.ceil(r.top) };
     })()`);
     assert.deepEqual(browser().view.getBounds(), expectedBounds);
+    // ---- dzielnik: prawdziwe zdarzenia wejścia, oba kierunki, natywny widok ----
+    const divider = el('BrowserDivider');
+    const dividerState = () => js(`(() => { const d = ${divider}; const r = d.getBoundingClientRect(); return {
+      now: Number(d.getAttribute('aria-valuenow')), min: Number(d.getAttribute('aria-valuemin')), max: Number(d.getAttribute('aria-valuemax')),
+      stored: Number(localStorage.getItem('edex-ui-bk.browserWidth.v1')), role: d.getAttribute('role'), focusable: d.tabIndex === 0,
+      center: { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + 60) },
+      surface: document.querySelector('.terminal-surface').clientWidth } })()`);
+    const mouse = (type, x, y, extra = {}) => hud.sendInputEvent({ type, x, y, button: 'left', clickCount: 1, ...extra });
+    const before = await dividerState();
+    assert.equal(before.role, 'separator');
+    assert.equal(before.focusable, true);
+    assert(before.now >= before.min && before.now <= before.max);
+    await shot('browser-split-before-drag');
+
+    mouse('mouseDown', before.center.x, before.center.y);
+    await wait("document.body.classList.contains('is-resizing-browser')", 'start przeciągania');
+    await waitBrowserVisibility(false);
+    for (let step = 1; step <= 6; step++) {
+      mouse('mouseMove', before.center.x - step * 25, before.center.y, { modifiers: ['leftButtonDown'] });
+      await delay(30);
+    }
+    mouse('mouseUp', before.center.x - 150, before.center.y);
+    await wait("!document.body.classList.contains('is-resizing-browser')", 'koniec przeciągania w lewo');
+    const wider = await dividerState();
+    assert(wider.now > before.now + 100 || wider.now === wider.max, `przeglądarka powinna się poszerzyć: ${before.now} -> ${wider.now}`);
+    assert.equal(wider.stored, wider.now, 'szerokość zapisana');
+    await waitBrowserVisibility(true);
+    const viewportAfter = await js(`(() => { const r = ${el('Viewport')}.getBoundingClientRect(); return { x: Math.ceil(r.left), width: Math.floor(r.right) - Math.ceil(r.left) }; })()`);
+    assert.equal(browser().view.getBounds().x, viewportAfter.x, 'natywny widok na nowych granicach');
+    assert.equal(browser().view.getBounds().width, viewportAfter.width);
+
+    // Z powrotem w prawo, aż nad obszar, gdzie wcześniej leżał natywny widok.
+    mouse('mouseDown', wider.center.x, wider.center.y);
+    await waitBrowserVisibility(false);
+    for (let step = 1; step <= 8; step++) {
+      mouse('mouseMove', wider.center.x + Math.round(step * 220 / 8), wider.center.y, { modifiers: ['leftButtonDown'] });
+      await delay(30);
+    }
+    mouse('mouseUp', wider.center.x + 220, wider.center.y);
+    await wait("!document.body.classList.contains('is-resizing-browser')", 'koniec przeciągania w prawo');
+    const narrower = await dividerState();
+    assert(narrower.now < wider.now - 100 || narrower.now === narrower.min, `przeglądarka powinna się zwęzić: ${wider.now} -> ${narrower.now}`);
+    await waitBrowserVisibility(true);
+    await shot('browser-split-after-drag');
+
+    // Klawiatura: strzałki, Home/End.
+    await js(`${divider}.focus()`);
+    const key = async keyCode => { hud.sendInputEvent({ type: 'keyDown', keyCode }); hud.sendInputEvent({ type: 'keyUp', keyCode }); await delay(80); };
+    const base = (await dividerState()).now;
+    await key('Left');
+    assert.equal((await dividerState()).now, Math.min(base + 16, narrower.max));
+    await key('Right');
+    assert.equal((await dividerState()).now, base);
+    await key('End');
+    assert.equal((await dividerState()).now, narrower.max);
+    await key('Home');
+    const atMin = await dividerState();
+    assert.equal(atMin.now, atMin.min);
+    assert.equal(atMin.stored, atMin.min, 'klawiatura zapisuje szerokość');
+
+    // Terminal obok przeglądarki przelicza kolumny po zmianie szerokości.
+    await js('window.workbenchUi.showTerminal()');
+    await wait(`!${el('Browser')}.hidden && ${el('Chat')}.hidden`, 'terminal obok przeglądarki');
+    await js(`${divider}.focus()`);
+    await key('End');
+    const colsNarrow = await js('window.tabsApi.activeSession().terminal.cols');
+    await key('Home');
+    await wait(`window.tabsApi.activeSession().terminal.cols > ${colsNarrow}`, 'xterm przeliczony po zwężeniu przeglądarki');
+    await key('End');
+    await wait(`window.tabsApi.activeSession().terminal.cols === ${colsNarrow}`, 'xterm wraca po poszerzeniu przeglądarki');
+
+    // Responsywność 960 px: przycięcie bez utraty zapisanej preferencji.
+    const [oldWidth, oldHeight] = window.getSize();
+    const storedBefore = (await dividerState()).stored;
+    window.setSize(960, 720);
+    await wait('window.innerWidth <= 960', 'okno 960 px');
+    await delay(300);
+    const narrow = await dividerState();
+    assert(narrow.now <= narrow.max && narrow.now >= narrow.min);
+    assert(narrow.surface - narrow.now - 10 >= 270, `lewy panel zachowuje min. szerokość: ${JSON.stringify(narrow)}`);
+    assert.equal(narrow.stored, storedBefore, 'przycięcie nie nadpisuje preferencji');
+    const toolbarFits = await js(`(() => { const bar = document.getElementById('workspaceAddressForm'); const centers = [...bar.children].filter(c => c.offsetParent !== null).map(c => { const r = c.getBoundingClientRect(); return r.top + r.height / 2; }); return { rows: Math.max(...centers) - Math.min(...centers) < 4 ? 1 : 2, overflow: bar.scrollWidth > bar.clientWidth }; })()`);
+    assert.deepEqual(toolbarFits, { rows: 1, overflow: false }, 'toolbar w jednym rzędzie bez przepełnienia przy 960 px');
+    await shot('browser-960');
+    window.setSize(oldWidth, oldHeight);
+    await wait(`window.innerWidth >= ${Math.min(oldWidth, 1000)}`, 'przywrócony rozmiar okna');
+    await js(`document.querySelector('#workspaceTabs .workspace-tab[data-kind="chat"]').click()`);
+    await wait('!' + el('Chat') + '.hidden', 'powrót do czatu po teście dzielnika');
+
     await js("document.getElementById('settingsToggle').click()");
     await wait("!document.getElementById('settingsDialog').hidden", 'modal');
     assert.equal(await js("document.getElementById('providerSection').hidden"), !multi);
@@ -269,8 +369,12 @@ async function run(window, ownerFor, cwd) {
     assert.equal(browser().contents, page);
     assert(!ownerFor(window).entries.has(otherId));
 
+    await js("window.themeApi.set({ style:'signal', mode:'dark' })");
+    await wait("document.documentElement.dataset.themeStyle === 'signal' && document.documentElement.dataset.themeMode === 'dark'", 'Signal Dark');
+    await shot('signal-dark');
     await js("window.themeApi.set({ style:'signal', mode:'light' })");
     await wait("document.documentElement.dataset.themeStyle === 'signal' && document.documentElement.dataset.themeMode === 'light'", 'Signal Light');
+    await shot('signal-light');
     const markdown = await js(`(() => {
       const node = chatFormat.renderMarkdown(document, '**ok** <img src=x onerror=alert(1)> [x](javascript:alert(1)) https://example.com/a?utm_source=t&id=2', {});
       const link = node.querySelector('a');
