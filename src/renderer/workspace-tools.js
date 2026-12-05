@@ -1,5 +1,10 @@
 'use strict';
 
+// Widoki obszaru roboczego poza terminalem: wiele niezależnych czatów (karty
+// po prawej od kart terminala) oraz jedna przeglądarka na workspace, która może
+// towarzyszyć dowolnemu czatowi. Stan trzymany jest per workspace; karta czatu
+// powstaje lokalnie, a rozmowa w backendzie dopiero przy pierwszym wysłaniu lub
+// zrzucie (wtedy openChat dostaje wybór dostawcy i modelu).
 (() => {
   const api = window.workspaceToolsApi;
   if (!api) return;
@@ -8,19 +13,36 @@
   const surface = document.querySelector('.terminal-surface');
   const terminals = document.getElementById('terminalSessions');
   const library = window.tabsApi.library;
+  const format = window.chatFormat;
   const workspaces = new Map();
-  const statusLabels = {
-    inProgress: 'w toku', completed: 'gotowe', failed: 'błąd',
-    declined: 'odmowa', interrupted: 'zatrzymano'
-  };
+  // Starszy backend nie zna dostawców: wtedy działa jeden czat bez pickera.
+  const multi = typeof api.listProviders === 'function';
+  const providers = { list: null, loading: null, error: '' };
+  const CHOICE_KEY = 'edex-ui-bk.chatChoice.v1';
+  const MAX_TAB_TITLE = 28;
+  let lastChoice = readChoice();
   let active;
   let selection;
   let layoutFrame;
   let lastBounds;
+  let tabsKey;
+  let pickerKey;
+
+  function readChoice() {
+    try { return JSON.parse(localStorage.getItem(CHOICE_KEY)) || null; } catch { return null; }
+  }
+
+  function saveChoice(tab) {
+    lastChoice = { providerId: tab.providerId, model: tab.model || null };
+    try { localStorage.setItem(CHOICE_KEY, JSON.stringify(lastChoice)); } catch { /* tryb prywatny */ }
+  }
 
   function current() {
     return workspaces.get(active);
   }
+
+  const chatTabs = state => state.tabs.filter(tab => tab.kind === 'chat');
+  const activeChat = state => (state.view === 'chat' ? state.tabs.find(tab => tab.key === state.activeKey) : undefined);
 
   function syncWorkspace() {
     const id = library.active().id;
@@ -33,36 +55,238 @@
     for (const workspace of workspaces.keys()) {
       if (!ids.includes(workspace)) workspaces.delete(workspace);
     }
-    if (!workspaces.has(id)) workspaces.set(id, { id, draft: '', address: '', images: new Map() });
+    if (!workspaces.has(id)) {
+      workspaces.set(id, { id, address: '', images: new Map(), tabs: [], view: 'terminal', activeKey: null });
+    }
     api.select(id, ids).catch(console.error);
     lastBounds = undefined;
-    $('Prompt').value = current().draft;
     $('Address').value = current().address;
     render();
   }
 
   function render() {
     const state = current();
-    $('ChatTab').hidden = !state.chatOpened;
-    $('AddChat').textContent = state.chatOpened ? 'Otwórz czat · Codex' : 'Nowy czat · Codex';
-    $('AddBrowser').textContent = state.browserOpened ? 'Pokaż przeglądarkę' : 'Nowa przeglądarka';
-    $('ChatTab').setAttribute('aria-pressed', String(Boolean(state.showChat)));
-    $('ChatTab').classList.toggle('is-active', Boolean(state.showChat));
-    const waiting = state.chat?.approvals.length || 0;
-    $('ChatTab').textContent = waiting ? `Codex (${waiting})` : 'Codex';
-    $('Chat').hidden = !state.showChat;
-    terminals.hidden = Boolean(state.showChat);
+    const tab = activeChat(state);
+    $('Chat').hidden = !tab;
+    terminals.hidden = Boolean(tab);
     $('Browser').hidden = !state.browserOpened;
-    surface.classList.toggle('has-workspace-tool', Boolean(state.showChat || state.browserOpened));
+    surface.classList.toggle('has-workspace-tool', Boolean(tab || state.browserOpened));
     surface.classList.toggle('has-workspace-browser', Boolean(state.browserOpened));
-    renderChat(state);
+    $('AddChat').textContent = !multi && chatTabs(state).length ? 'Otwórz czat' : 'Nowy czat';
+    $('AddBrowser').textContent = state.browserOpened ? 'Pokaż przeglądarkę' : 'Nowa przeglądarka';
+    renderTabs(state);
+    renderChat(state, tab);
     renderBrowser(state);
     scheduleLayout();
   }
 
-  function element(tag, value) {
+  function element(tag, value, className) {
     const node = document.createElement(tag);
     if (value) node.textContent = value;
+    if (className) node.className = className;
+    return node;
+  }
+
+  // ---- karty -------------------------------------------------------------
+
+  function tabLabel(tab) {
+    if (tab.kind === 'browser') return 'Przeglądarka';
+    const waiting = tab.chat?.approvals?.length || 0;
+    return waiting ? `${tab.title} (${waiting})` : tab.title;
+  }
+
+  function renderTabs(state) {
+    const key = JSON.stringify([state.id, state.view, state.activeKey, state.tabs.map(tab => [
+      tab.key, tabLabel(tab), Boolean(tab.chat?.busy)
+    ])]);
+    if (key === tabsKey) return;
+    tabsKey = key;
+    const focused = document.activeElement?.closest?.('#workspaceTabs [data-key]')?.dataset.key;
+    const container = $('Tabs');
+    container.replaceChildren(...state.tabs.map(tab => {
+      const group = element('div', '', 'tty-tab-group workspace-tab-group');
+      group.dataset.key = tab.key;
+      const button = element('button', tabLabel(tab), 'tty-tab hud-label workspace-tab');
+      button.type = 'button';
+      button.dataset.key = tab.key;
+      button.dataset.kind = tab.kind;
+      button.title = tab.kind === 'chat' ? tab.title : 'Przeglądarka';
+      if (tab.kind === 'chat') {
+        const selected = state.view === 'chat' && state.activeKey === tab.key;
+        button.setAttribute('aria-pressed', String(selected));
+        button.classList.toggle('is-active', selected);
+        button.classList.toggle('is-busy', Boolean(tab.chat?.busy));
+        button.addEventListener('click', () => showChat(tab));
+      } else {
+        button.classList.add('is-pane');
+        button.addEventListener('click', () => { $('Address').focus(); $('Address').select(); });
+      }
+      const close = element('button', '×', 'workspace-tab-close');
+      close.type = 'button';
+      close.setAttribute('aria-label', tab.kind === 'chat' ? `Zamknij czat „${tab.title}”` : 'Zamknij przeglądarkę');
+      close.title = tab.kind === 'chat' ? 'Zamknij czat' : 'Zamknij przeglądarkę';
+      close.addEventListener('click', event => {
+        event.stopPropagation();
+        if (tab.kind === 'chat') closeChat(tab); else closeBrowser();
+      });
+      group.append(button, close);
+      return group;
+    }));
+    if (focused) container.querySelector(`.workspace-tab[data-key="${CSS.escape(focused)}"]`)?.focus();
+  }
+
+  function addChatTab(state) {
+    const tab = {
+      kind: 'chat', key: 'chat-' + crypto.randomUUID(), title: 'Nowy czat', draft: '', chat: null,
+      opened: false, opening: null, error: '', submitting: false,
+      chatId: multi ? 'c' + crypto.randomUUID().replaceAll('-', '').slice(0, 24) : null,
+      providerId: null, model: null
+    };
+    applyDefaultChoice(tab);
+    state.tabs.push(tab);
+    return tab;
+  }
+
+  function applyDefaultChoice(tab) {
+    if (!multi || tab.opened || tab.providerId || !providers.list) return;
+    const choice = format.defaultChoice(providers.list, lastChoice);
+    if (choice) { tab.providerId = choice.providerId; tab.model = choice.model; }
+  }
+
+  function showChat(tab) {
+    const state = current();
+    state.view = 'chat';
+    state.activeKey = tab.key;
+    render();
+    $('Prompt').focus();
+  }
+
+  async function newChat() {
+    const state = current();
+    let tab = !multi && chatTabs(state)[0];
+    if (!tab) tab = addChatTab(state);
+    showChat(tab);
+    if (multi) loadProviders(Boolean(providers.list) && !format.usableProviders(providers.list).length);
+    else ensureOpen(state, tab).catch(() => {});
+  }
+
+  function nextAfterClose(state, index) {
+    const chats = chatTabs(state);
+    return chats[Math.min(index, chats.length - 1)];
+  }
+
+  function closeChat(tab) {
+    const state = current();
+    const index = chatTabs(state).indexOf(tab);
+    if (index < 0) return;
+    const wasActive = state.view === 'chat' && state.activeKey === tab.key;
+    state.tabs.splice(state.tabs.indexOf(tab), 1);
+    for (const id of [...state.images.keys()]) if (id === tab.chat?.attachment?.id) state.images.delete(id);
+    if (api.closeChat && (tab.opened || tab.opening)) {
+      Promise.resolve(tab.opening).catch(() => {}).then(() => api.closeChat(state.id, tab.chatId)).catch(console.error);
+    }
+    if (wasActive) {
+      const next = nextAfterClose(state, index);
+      if (next) { state.activeKey = next.key; } else { state.view = 'terminal'; state.activeKey = null; }
+    }
+    render();
+    if (state.view === 'chat') $('Prompt').focus();
+    else focusTerminal();
+  }
+
+  // ---- dostawcy ----------------------------------------------------------
+
+  function setProviders(list) {
+    providers.list = Array.isArray(list) ? list : [];
+    providers.error = '';
+    for (const state of workspaces.values()) chatTabs(state).forEach(applyDefaultChoice);
+    window.dispatchEvent(new CustomEvent('chat-providers', { detail: providers.list }));
+  }
+
+  function loadProviders(refresh) {
+    if (!multi) return Promise.resolve();
+    if (providers.list && !refresh) return Promise.resolve(providers.list);
+    providers.loading ||= api.listProviders(active, Boolean(refresh)).then(setProviders).catch(error => {
+      providers.error = errorText(error);
+    }).finally(() => {
+      providers.loading = null;
+      if (workspaces.size) render();
+    });
+    return providers.loading;
+  }
+
+  window.addEventListener('chat-providers', event => {
+    if (event.detail === providers.list) return;
+    providers.list = event.detail;
+    providers.error = '';
+    for (const state of workspaces.values()) chatTabs(state).forEach(applyDefaultChoice);
+    if (workspaces.size) render();
+  });
+
+  const providerOf = tab => providers.list?.find(provider => provider.id === tab?.providerId);
+
+  // ---- czat --------------------------------------------------------------
+
+  const statusLabels = {
+    inProgress: 'w toku', completed: 'gotowe', failed: 'błąd',
+    declined: 'odmowa', interrupted: 'zatrzymano'
+  };
+
+  function openUrl(href, event) {
+    if (event?.altKey && window.terminalApi?.openLink) {
+      window.terminalApi.openLink(href).catch(console.error);
+    } else {
+      window.workbenchUi.openBrowser(href);
+    }
+  }
+
+  async function copyText(text, button) {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const field = element('textarea');
+      field.value = text;
+      document.body.append(field);
+      field.select();
+      document.execCommand('copy');
+      field.remove();
+    }
+    if (button) {
+      const label = button.textContent;
+      button.textContent = 'Skopiowano';
+      setTimeout(() => { button.textContent = label; }, 1200);
+    } else if (typeof showClipboardToast === 'function') {
+      showClipboardToast('SKOPIOWANO ADRES');
+    }
+  }
+
+  const hooks = { openUrl, copy: copyText };
+
+  function rowNode(row, preview) {
+    const role = format.rowRole(row);
+    const node = element('article', '', 'chat-row');
+    node.dataset.id = row.id;
+    node.dataset.role = role;
+    if (role === 'activity') {
+      const head = element('small', row.label + (row.status ? ' · ' + (statusLabels[row.status] || row.status) : ''));
+      node.append(head);
+      if (row.text) node.append(element('pre', row.text));
+    } else {
+      node.append(element('span', row.label, 'sr-only'));
+      if (role === 'assistant') {
+        node.append(format.renderMarkdown(document, row.text, hooks));
+      } else if (row.text) {
+        node.append(element('p', row.text, 'chat-plain'));
+      }
+    }
+    if (preview) {
+      const image = element('img');
+      image.alt = 'Zrzut strony';
+      image.src = preview;
+      node.append(image);
+    }
+    const source = row.url && format.renderSource(document, row.url, hooks);
+    if (source) node.append(source);
     return node;
   }
 
@@ -77,20 +301,9 @@
       if (old) previous.delete(row.id);
       let node = old;
       if (!old || old.rowState !== rowState || old.preview !== preview) {
-        node = element('article');
-        node.dataset.id = row.id;
+        node = rowNode(row, preview);
         node.rowState = rowState;
         node.preview = preview;
-        node.append(element('strong', row.label));
-        if (row.status) node.append(element('small', ' · ' + (statusLabels[row.status] || row.status)));
-        if (row.text) node.append(element('p', row.text));
-        if (preview) {
-          const image = element('img');
-          image.alt = 'Zrzut strony wysłany do Codexa';
-          image.src = preview;
-          node.append(image);
-        }
-        if (row.url) node.append(element('p', row.url));
         old?.replaceWith(node);
       }
       if (node !== transcript.children[index]) transcript.insertBefore(node, transcript.children[index] || null);
@@ -99,29 +312,27 @@
     if (stick) transcript.scrollTop = transcript.scrollHeight;
   }
 
-  function renderApprovals(state) {
+  function renderApprovals(state, tab) {
     const panel = $('Approvals');
-    const approvals = state.chat?.approvals || [];
-    const key = JSON.stringify([state.id, approvals, state.chat?.cancelling]);
+    const approvals = tab.chat?.approvals || [];
+    const key = JSON.stringify([state.id, tab.key, approvals, tab.chat?.cancelling]);
     if (panel.dataset.key === key) return;
     panel.dataset.key = key;
     panel.hidden = !approvals.length;
     panel.replaceChildren();
     for (const approval of approvals) {
       const card = element('article');
-      const heading = element('strong', 'Zgoda · ' + approval.label);
-      const detail = element('p', approval.detail);
-      card.append(heading, detail);
+      card.append(element('strong', 'Zgoda · ' + approval.label), element('p', approval.detail));
       for (const allow of [false, true]) {
         const confirm = approval.permission ? 'Zezwól w tej turze' : 'Zezwól raz';
         const button = element('button', allow ? confirm : 'Odmów');
         button.type = 'button';
-        button.disabled = Boolean(state.chat.cancelling || (allow && !approval.canAccept));
+        button.disabled = Boolean(tab.chat.cancelling || (allow && !approval.canAccept));
         button.addEventListener('click', () => {
           button.disabled = true;
-          api.decide(state.id, approval.key, allow).catch(error => {
+          api.decide(state.id, approval.key, allow, tab.chatId ?? undefined).catch(error => {
             button.disabled = false;
-            chatError(state, error);
+            chatError(tab, error);
           });
         });
         card.append(button);
@@ -130,36 +341,122 @@
     }
   }
 
-  function renderChat(state) {
-    if (!state.showChat) return;
-    const chat = state.chat;
+  function option(value, label) {
+    const node = element('option', label);
+    node.value = value;
+    return node;
+  }
+
+  function renderPicker(tab) {
+    const list = providers.list || [];
+    const usable = format.usableProviders(list);
+    const own = providerOf(tab);
+    const choices = own && !usable.includes(own) ? [own, ...usable] : usable;
+    const show = multi && choices.length > 0;
+    const key = JSON.stringify([show, tab.key, tab.opened, tab.providerId, tab.model, choices.map(provider => [
+      provider.id, provider.name, provider.defaultModel, format.modelList(provider)
+    ])]);
+    $('Provider').hidden = !show;
+    if (key === pickerKey) return;
+    pickerKey = key;
+    const provider = $('Provider');
+    const model = $('Model');
+    provider.replaceChildren(...choices.map(item => option(item.id, item.name || item.id)));
+    provider.value = tab.providerId || '';
+    provider.disabled = tab.opened;
+    const models = format.modelList(own);
+    const entries = models.map(item => [item.id, item.name || item.id]);
+    if (tab.model && !models.some(item => item.id === tab.model)) entries.unshift([tab.model, tab.model]);
+    if (entries.length && !own?.defaultModel && !tab.model) entries.unshift(['', 'Domyślny']);
+    model.replaceChildren(...entries.map(([id, label]) => option(id, label)));
+    model.value = tab.model || (entries.some(([id]) => id === '') ? '' : own?.defaultModel || '');
+    model.hidden = !show || !entries.length;
+    model.disabled = tab.opened;
+  }
+
+  function emptyHint(tab) {
+    if (!multi || tab.opened) return ['Nowy czat', 'Napisz wiadomość, aby zacząć.', false];
+    if (!providers.list) {
+      return ['Nowy czat', providers.error || 'Wykrywanie dostawców…', Boolean(providers.error)];
+    }
+    if (!format.usableProviders(providers.list).length) {
+      return ['Brak dostawcy', 'Włącz zainstalowanego dostawcę w Ustawieniach, aby zacząć rozmowę.', true];
+    }
+    return ['Nowy czat', 'Wybierz dostawcę i model, a potem napisz wiadomość.', false];
+  }
+
+  function canSend(state, tab) {
+    const attachment = tab.chat?.attachment;
+    const hasInput = Boolean(tab.draft.trim() || attachment);
+    if (tab.submitting || state.capturing || tab.opening || !hasInput) return false;
+    if (attachment && !state.images.get(attachment.id)) return false;
+    if (!tab.opened) return !multi || format.usable(providerOf(tab));
+    return !tab.chat?.busy && tab.chat?.state === 'ready';
+  }
+
+  function chatStatus(tab) {
+    const chat = tab.chat;
+    if (tab.error) return tab.error;
+    if (chat?.message) return chat.message;
+    if (chat?.cancelling) return 'Zatrzymywanie odpowiedzi…';
+    if (chat?.busy) return (providerOf(tab)?.name || 'Asystent') + ' pracuje…';
+    if (!tab.opened && !tab.opening) return '';
+    return chat?.state === 'ready' ? '' : 'Łączenie…';
+  }
+
+  function growPrompt() {
+    const prompt = $('Prompt');
+    prompt.style.height = 'auto';
+    prompt.style.height = Math.min(prompt.scrollHeight, 220) + 'px';
+  }
+
+  function renderChat(state, tab) {
+    if (!tab) return;
+    const chat = tab.chat;
     const name = library.active().name;
+    $('ChatTitle').textContent = tab.title;
     $('ChatCwd').textContent = chat?.cwd || name;
     $('ChatCwd').title = chat?.cwd || name;
-    $('ChatStatus').textContent = state.chatError || chat?.message
-      || (chat?.cancelling ? 'Zatrzymywanie odpowiedzi…' : chat?.busy ? 'Codex pracuje…'
-        : chat?.state === 'ready' ? '' : 'Łączenie z lokalnym Codex CLI…');
-    $('ChatConnect').hidden = Boolean(state.opening || (chat && chat.state !== 'disconnected'));
+    const owner = state.id + '/' + tab.key;
+    if ($('Prompt').dataset.owner !== owner) {
+      $('Prompt').dataset.owner = owner;
+      $('Prompt').value = tab.draft;
+      growPrompt();
+    }
+    $('ChatStatus').textContent = chatStatus(tab);
+    $('ChatConnect').hidden = Boolean(tab.opening || !tab.opened || chat?.state !== 'disconnected');
     $('ChatCancel').hidden = !chat?.busy;
     $('ChatCancel').disabled = Boolean(chat?.cancelling);
     const attachment = chat?.attachment;
     const preview = state.images.get(attachment?.id);
-    $('ChatSend').disabled = Boolean(state.submitting || state.capturing || chat?.busy || chat?.state !== 'ready'
-      || (attachment && !preview) || (!state.draft.trim() && !attachment));
-    $('Prompt').readOnly = Boolean(state.submitting);
+    $('ChatSend').disabled = !canSend(state, tab);
+    $('Prompt').readOnly = tab.submitting;
+    $('AttachPage').hidden = !state.browserOpened;
+    $('AttachPage').disabled = $('Capture').disabled;
     const image = $('AttachmentImage');
     $('Attachment').hidden = !preview;
     if (preview && image.dataset.id !== attachment.id) {
       image.dataset.id = attachment.id;
       image.src = preview;
-      $('AttachmentUrl').textContent = attachment.url;
+      const source = format.renderSource(document, attachment.url, hooks);
+      $('AttachmentUrl').replaceChildren(source || document.createTextNode(attachment.url || ''));
     } else if (!preview) {
       image.removeAttribute('src');
       delete image.dataset.id;
     }
-    $('AttachmentRemove').disabled = Boolean(state.submitting);
+    $('AttachmentRemove').disabled = tab.submitting;
     renderRows(chat?.rows || [], state.images);
-    renderApprovals(state);
+    const empty = !(chat?.rows?.length) && !chat?.busy;
+    $('Empty').hidden = !empty;
+    $('Chat').querySelector('.workspace-chat-body').classList.toggle('is-empty', empty);
+    if (empty) {
+      const [title, hint, settings] = emptyHint(tab);
+      $('EmptyTitle').textContent = title;
+      $('EmptyHint').textContent = hint;
+      $('EmptySettings').hidden = !settings;
+    }
+    renderPicker(tab);
+    renderApprovals(state, tab);
   }
 
   function renderBrowser(state) {
@@ -170,9 +467,9 @@
     $('BrowserReload').disabled = !browser?.url;
     const visiblePage = Boolean(browser?.url && !browser.loading && !browser.error);
     $('PageFocus').disabled = !visiblePage;
-    $('Capture').disabled = !visiblePage || Boolean(state.capturing || state.submitting || state.opening);
+    $('Capture').disabled = !visiblePage || Boolean(state.capturing || chatTabs(state).some(tab => tab.submitting || tab.opening));
     const status = state.browserError || browser?.error || (browser?.loading
-      ? 'Ładowanie strony…' : browser?.url ? '' : 'Wpisz adres HTTP lub HTTPS.');
+      ? 'Ładowanie strony…' : browser?.url ? '' : 'Wpisz adres, np. localhost:3000 lub example.com.');
     $('BrowserStatus').textContent = status;
     $('BrowserStatus').hidden = !status;
   }
@@ -208,39 +505,54 @@
   }
 
   function errorText(error) {
-    return error.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+    return String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
   }
 
-  function chatError(state, error) {
-    state.chatError = errorText(error);
-    if (state === current()) renderChat(state);
+  function chatError(tab, error) {
+    tab.error = errorText(error);
+    if (current().tabs.includes(tab) && activeChat(current()) === tab) renderChat(current(), tab);
   }
 
-  async function openChat() {
-    const state = current();
-    state.chatOpened = state.showChat = true;
-    state.chatError = '';
-    if (!state.opening && (!state.chat || state.chat.state === 'disconnected')) {
-      state.opening = api.openChat(state.id, window.tabsApi.activeSessionId).then(chat => {
-        state.chat = chat;
+  // Adoptuje migawkę backendu: tożsamość czatu, dostawca i model mogą się
+  // doprecyzować (model bywa null do czasu rozwiązania domyślnego).
+  function adopt(tab, chat) {
+    tab.chat = chat;
+    if (chat?.chatId) tab.chatId = chat.chatId;
+    if (chat?.providerId) tab.providerId = chat.providerId;
+    if (chat && 'model' in chat && (chat.model || !tab.model)) tab.model = chat.model || null;
+  }
+
+  // Zakłada rozmowę w backendzie z wybranym dostawcą/modelem (idempotentnie).
+  async function ensureOpen(state, tab) {
+    if (tab.opened) return tab;
+    if (!tab.opening) {
+      const options = multi && tab.providerId
+        ? { chatId: tab.chatId, providerId: tab.providerId, ...(tab.model ? { model: tab.model } : {}) }
+        : undefined;
+      tab.error = '';
+      tab.opening = (options
+        ? api.openChat(state.id, window.tabsApi.activeSessionId, options)
+        : api.openChat(state.id, window.tabsApi.activeSessionId)).then(chat => {
+        adopt(tab, chat);
+        tab.opened = true;
+        if (multi) saveChoice(tab);
       }).catch(error => {
-        chatError(state, error);
+        chatError(tab, error);
         throw error;
       }).finally(() => {
-        state.opening = null;
+        tab.opening = null;
         if (state === current()) render();
       });
+      if (state === current()) render();
     }
-    render();
-    $('Prompt').focus();
-    await state.opening;
-    return state;
+    await tab.opening;
+    return tab;
   }
 
   function showTerminal() {
     const state = current();
-    if (!state?.showChat) return;
-    state.showChat = false;
+    if (state?.view !== 'chat') return;
+    state.view = 'terminal';
     render();
     focusTerminal();
   }
@@ -258,6 +570,7 @@
 
   async function openBrowser(url) {
     const state = current();
+    if (!state.browserOpened) state.tabs.push({ kind: 'browser', key: 'browser', title: 'Przeglądarka' });
     state.browserOpened = true;
     state.browserError = '';
     const opening = api.openBrowser(state.id);
@@ -275,28 +588,50 @@
     }
   }
 
+  function closeBrowser() {
+    const state = current();
+    state.browserOpened = false;
+    state.browser = null;
+    state.tabs = state.tabs.filter(tab => tab.kind !== 'browser');
+    state.address = $('Address').value = '';
+    lastBounds = undefined;
+    api.closeBrowser(state.id).catch(console.error);
+    render();
+    if (state.view === 'chat') $('Prompt').focus();
+    else focusTerminal();
+  }
+
+  // Zrzut trafia do aktywnego czatu; bez czatu powstaje nowy z domyślnym wyborem.
   async function capture() {
     const state = current();
-    if (state.capturing || state.submitting) return;
+    if (state.capturing) return;
+    let tab = state.tabs.find(item => item.key === state.activeKey && item.kind === 'chat') || chatTabs(state)[0];
+    const created = !tab;
+    if (created) {
+      if (multi) await loadProviders(false);
+      tab = addChatTab(state);
+    }
     state.capturing = true;
     render();
     try {
-      const captured = await api.capture(state.id, window.tabsApi.activeSessionId);
+      if (multi && !tab.opened && !format.usable(providerOf(tab))) {
+        throw Error('Włącz dostawcę czatu w Ustawieniach, aby dołączyć zrzut.');
+      }
+      await ensureOpen(state, tab);
+      const captured = await api.capture(state.id, window.tabsApi.activeSessionId, tab.chatId ?? undefined);
       const { id, preview, url } = captured.attachment;
-      // The PNG travels to the HUD only at capture. Streamed state carries
-      // its ID; retain the latest previews across workspace switches.
+      // PNG trafia do HUD tylko przy zrzucie; strumień niesie samo ID.
       state.images.set(id, preview);
       if (state.images.size > 12) state.images.delete(state.images.keys().next().value);
-      state.chat = { ...captured, attachment: { id, url } };
+      adopt(tab, { ...captured, attachment: { id, url } });
+      tab.error = '';
       if (state !== current()) return;
-      state.chatOpened = state.showChat = true;
-      state.chatError = '';
-      render();
-      $('Prompt').focus();
+      showChat(tab);
     } catch (error) {
       state.browserError = errorText(error);
-    }
-    finally {
+      // Karta założona tylko na potrzeby nieudanego zrzutu nie zostaje w pasku.
+      if (created && !tab.opened) state.tabs.splice(state.tabs.indexOf(tab), 1);
+    } finally {
       state.capturing = false;
       if (state === current()) render();
     }
@@ -316,10 +651,10 @@
     const rect = $('Add').getBoundingClientRect();
     const menu = $('AddMenu');
     menu.style.top = `${rect.bottom + 5}px`;
-    menu.style.left = `${Math.min(rect.left, innerWidth - 210)}px`;
+    menu.style.left = `${Math.max(4, Math.min(rect.left, innerWidth - 210))}px`;
     menu.hidden = false;
     $('Add').setAttribute('aria-expanded', 'true');
-    $('AddTerminal').focus();
+    $('AddChat').focus();
     scheduleLayout();
   });
   document.addEventListener('pointerdown', event => {
@@ -337,48 +672,92 @@
     showTerminal();
     createTerminalSession().catch(console.error);
   });
-  $('AddChat').addEventListener('click', () => { closeMenu(false); openChat().catch(() => {}); });
+  $('AddChat').addEventListener('click', () => { closeMenu(false); newChat(); });
   $('AddBrowser').addEventListener('click', () => { closeMenu(false); openBrowser(); });
-  $('ChatTab').addEventListener('click', () => openChat().catch(() => {}));
   $('ChatHide').addEventListener('click', showTerminal);
-  $('ChatConnect').addEventListener('click', () => openChat().catch(() => {}));
+  $('ChatConnect').addEventListener('click', () => {
+    const state = current();
+    const tab = activeChat(state);
+    if (!tab) return;
+    tab.opened = false;
+    ensureOpen(state, tab).catch(() => {});
+  });
+  $('EmptySettings').addEventListener('click', () => document.getElementById('settingsToggle')?.click());
   $('ChatCancel').addEventListener('click', () => {
     const state = current();
-    api.cancel(state.id).catch(error => chatError(state, error));
+    const tab = activeChat(state);
+    if (tab) api.cancel(state.id, tab.chatId ?? undefined).catch(error => chatError(tab, error));
   });
   $('AttachmentRemove').addEventListener('click', () => {
     const state = current();
-    const id = state.chat?.attachment?.id;
-    api.removeAttachment(state.id, id).then(() => {
+    const tab = activeChat(state);
+    const id = tab?.chat?.attachment?.id;
+    if (!tab || !id) return;
+    api.removeAttachment(state.id, id, tab.chatId ?? undefined).then(() => {
       state.images.delete(id);
-      if (state === current()) renderChat(state);
-    }).catch(error => chatError(state, error));
+      if (state === current()) renderChat(state, tab);
+    }).catch(error => chatError(tab, error));
     $('Prompt').focus();
+  });
+  $('AttachPage').addEventListener('click', capture);
+  $('Provider').addEventListener('change', () => {
+    const tab = activeChat(current());
+    if (!tab || tab.opened) return;
+    const provider = providerOf({ providerId: $('Provider').value });
+    tab.providerId = $('Provider').value;
+    tab.model = format.modelList(provider).some(item => item.id === provider?.defaultModel) ? provider.defaultModel : null;
+    saveChoice(tab);
+    renderChat(current(), tab);
+  });
+  $('Model').addEventListener('change', () => {
+    const tab = activeChat(current());
+    if (!tab || tab.opened) return;
+    tab.model = $('Model').value || null;
+    saveChoice(tab);
+    renderChat(current(), tab);
   });
   $('Prompt').addEventListener('input', () => {
     const state = current();
-    state.draft = $('Prompt').value;
-    state.chatError = '';
-    renderChat(state);
+    const tab = activeChat(state);
+    if (!tab) return;
+    tab.draft = $('Prompt').value;
+    tab.error = '';
+    growPrompt();
+    renderChat(state, tab);
+  });
+  // Enter wstawia nowy wiersz (dyktowanie VoiceInk potrafi wysłać Enter);
+  // wysyłanie to przycisk albo ⌘/Ctrl+Enter.
+  $('Prompt').addEventListener('keydown', event => {
+    if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.isComposing) {
+      event.preventDefault();
+      $('Composer').requestSubmit();
+    }
   });
   $('Composer').addEventListener('submit', async event => {
     event.preventDefault();
     const state = current();
-    if (state.capturing || !$('ChatSend').matches(':enabled')) return;
-    state.submitting = true;
-    state.chatError = '';
-    renderChat(state);
+    const tab = activeChat(state);
+    if (!tab || state.capturing || !$('ChatSend').matches(':enabled')) return;
+    const text = tab.draft;
+    tab.submitting = true;
+    tab.error = '';
+    renderChat(state, tab);
     try {
-      await api.submit(state.id, state.draft, state.chat?.attachment?.id || null);
-      state.draft = '';
-      if (state === current()) {
-        $('Prompt').value = '';
-        if (document.activeElement === document.body) $('Prompt').focus();
+      await ensureOpen(state, tab);
+      await api.submit(state.id, text, tab.chat?.attachment?.id || null, tab.chatId ?? undefined);
+      if (tab.title === 'Nowy czat' && text.trim()) tab.title = format.titleFromText(text).slice(0, MAX_TAB_TITLE);
+      if (tab.draft === text) {
+        tab.draft = '';
+        if (state === current() && activeChat(state) === tab) {
+          $('Prompt').value = '';
+          growPrompt();
+          if (document.activeElement === document.body) $('Prompt').focus();
+        }
       }
-    } catch (error) { chatError(state, error); }
+    } catch (error) { chatError(tab, error); }
     finally {
-      state.submitting = false;
-      if (state === current()) renderChat(state);
+      tab.submitting = false;
+      if (state === current()) render();
     }
   });
 
@@ -394,22 +773,26 @@
     ['BrowserBack', 'back'], ['BrowserForward', 'forward'], ['BrowserReload', 'reload'], ['PageFocus', 'focus']
   ]) $(id).addEventListener('click', () => browserAction(action));
   $('Capture').addEventListener('click', capture);
-  $('BrowserClose').addEventListener('click', () => {
-    const state = current();
-    state.browserOpened = false;
-    state.browser = null;
-    state.address = $('Address').value = '';
-    lastBounds = undefined;
-    api.closeBrowser(state.id).catch(console.error);
-    render();
-    if (state.showChat) $('Prompt').focus();
-    else focusTerminal();
-  });
+  $('BrowserClose').addEventListener('click', closeBrowser);
+
+  function tabForEvent(state, value) {
+    const chats = chatTabs(state);
+    if (value?.chatId) {
+      // Backend mógł nadać własne ID, zanim odpowiedź openChat dotarła do HUD.
+      return chats.find(tab => tab.chatId === value.chatId) || chats.find(tab => tab.opening);
+    }
+    return chats.find(tab => tab.opened || tab.opening);
+  }
 
   api.onEvent(({ workspace, type, value }) => {
     const state = workspaces.get(workspace);
     if (!state) return;
-    if (type === 'chat') state.chat = value;
+    if (type === 'chat') {
+      const tab = tabForEvent(state, value);
+      if (!tab) return;
+      adopt(tab, value);
+      tab.opened = tab.opened || value?.state !== 'disconnected' || Boolean(value?.rows?.length);
+    }
     if (type === 'browser' && state.browserOpened) {
       if (value.url && value.url !== state.browser?.url) {
         state.browserError = '';

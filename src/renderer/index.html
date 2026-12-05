@@ -216,10 +216,12 @@
         <section class="terminal-panel panel hud-frame boot-frame" aria-labelledby="terminalPanelTitle">
           <div class="terminal-heading boot-content boot-content--terminal">
             <h1 class="hud-title" id="terminalPanelTitle">COMMAND GRID</h1>
-            <div class="tty-tabs" id="ttyTabs" role="tablist" aria-label="Sesje terminala"></div>
+            <div class="tty-strip">
+              <div class="tty-tabs" id="ttyTabs" role="tablist" aria-label="Sesje terminala"></div>
+              <div class="workspace-tabs" id="workspaceTabs" aria-label="Czaty i przeglądarka"></div>
+              <button id="workspaceAdd" class="tty-tab hud-label workspace-add" type="button" aria-label="Nowy widok" aria-expanded="false" aria-controls="workspaceAddMenu" title="Nowy czat, terminal lub przeglądarka" hidden>+</button>
+            </div>
             <div class="workspace-tools-heading">
-              <button id="workspaceChatTab" class="tty-tab hud-label" type="button" aria-controls="workspaceChat" aria-pressed="false" hidden>Codex</button>
-              <button id="workspaceAdd" class="tty-tab hud-label" type="button" aria-label="Nowy widok" aria-expanded="false" aria-controls="workspaceAddMenu" title="Nowy widok" hidden>+</button>
               <span class="hud-label" id="terminalShellLabel">INTERACTIVE ZSH</span>
             </div>
             <span class="hud-label clipboard-toast" id="clipboardToast" role="status"
@@ -227,13 +229,20 @@
           </div>
           <div class="terminal-surface boot-content boot-content--terminal">
             <div class="terminal-sessions" id="terminalSessions"></div>
-            <section class="workspace-chat" id="workspaceChat" aria-label="Czat Codexa" hidden>
-              <header class="workspace-tools-bar">
-                <strong>Codex</strong>
+            <section class="workspace-chat" id="workspaceChat" aria-label="Czat" hidden>
+              <header class="workspace-chat-header">
+                <strong id="workspaceChatTitle">Nowy czat</strong>
                 <span id="workspaceChatCwd" class="workspace-chat-cwd"></span>
                 <button id="workspaceChatHide" type="button" aria-label="Wróć do terminala" title="Wróć do terminala">×</button>
               </header>
-              <div id="workspaceTranscript" class="workspace-transcript" role="log" aria-label="Rozmowa i czynności Codexa" tabindex="0"></div>
+              <div class="workspace-chat-body">
+                <div id="workspaceEmpty" class="workspace-empty" hidden>
+                  <h2 id="workspaceEmptyTitle">Nowy czat</h2>
+                  <p id="workspaceEmptyHint"></p>
+                  <button id="workspaceEmptySettings" type="button" hidden>Otwórz ustawienia dostawców</button>
+                </div>
+                <div id="workspaceTranscript" class="workspace-transcript" role="log" aria-label="Rozmowa" tabindex="0"></div>
+              </div>
               <div id="workspaceApprovals" class="workspace-approvals" aria-label="Prośby o zgodę" hidden></div>
               <div class="workspace-chat-status" role="status" id="workspaceChatStatus"></div>
               <form id="workspaceComposer" class="workspace-composer">
@@ -244,12 +253,18 @@
                     <button id="workspaceAttachmentRemove" type="button">Usuń zrzut</button>
                   </div>
                 </div>
-                <label class="sr-only" for="workspacePrompt">Wiadomość do Codexa</label>
-                <textarea id="workspacePrompt" maxlength="12000" rows="3" placeholder="Wpisz lub wklej wiadomość"></textarea>
-                <div class="workspace-tools-bar workspace-composer-actions">
+                <label class="sr-only" for="workspacePrompt">Wiadomość</label>
+                <textarea id="workspacePrompt" maxlength="12000" rows="2" placeholder="Wiadomość"></textarea>
+                <div class="workspace-composer-row">
+                  <button id="workspaceAttachPage" class="workspace-icon-button" type="button" aria-label="Dołącz zrzut strony" title="Dołącz zrzut strony z przeglądarki" hidden>⎘</button>
+                  <label class="sr-only" for="workspaceProvider">Dostawca</label>
+                  <select id="workspaceProvider" class="workspace-select" title="Dostawca" hidden></select>
+                  <label class="sr-only" for="workspaceModel">Model</label>
+                  <select id="workspaceModel" class="workspace-select" title="Model" hidden></select>
+                  <span class="workspace-composer-spacer"></span>
                   <button id="workspaceChatConnect" type="button" hidden>Połącz ponownie</button>
                   <button id="workspaceChatCancel" type="button" hidden>Zatrzymaj</button>
-                  <button id="workspaceChatSend" type="submit" disabled>Wyślij</button>
+                  <button id="workspaceChatSend" class="workspace-send" type="submit" aria-label="Wyślij" title="Wyślij (Enter)" disabled>↑</button>
                 </div>
               </form>
             </section>
@@ -259,13 +274,13 @@
                 <button id="workspaceBrowserForward" type="button" aria-label="Dalej" title="Dalej">→</button>
                 <button id="workspaceBrowserReload" type="button" aria-label="Odśwież" title="Odśwież">↻</button>
                 <input id="workspaceAddress" type="text" inputmode="url" autocomplete="off" spellcheck="false"
-                  aria-label="Adres strony" placeholder="http://localhost:3000">
+                  aria-label="Adres strony" placeholder="Adres lub host, np. localhost:3000">
                 <button type="submit">Idź</button>
                 <button id="workspaceBrowserClose" type="button" aria-label="Zamknij przeglądarkę" title="Zamknij przeglądarkę">×</button>
               </form>
               <div class="workspace-tools-bar workspace-browser-actions">
                 <button id="workspacePageFocus" type="button" title="F6 wraca do paska adresu">Fokus strony</button>
-                <button id="workspaceCapture" type="button">Dołącz zrzut do czatu</button>
+                <button id="workspaceCapture" type="button">Zrzut do czatu</button>
               </div>
               <div id="workspaceBrowserStatus" class="workspace-browser-status" role="status" hidden></div>
               <div class="workspace-browser-viewport" id="workspaceViewport"></div>
@@ -329,7 +344,7 @@
 
       <div class="tty-context-menu hud-frame workspace-add-menu" id="workspaceAddMenu" role="group" aria-label="Nowy widok" hidden>
         <button class="tty-context-menu__item hud-label" id="workspaceAddTerminal" type="button">Nowy terminal</button>
-        <button class="tty-context-menu__item hud-label" id="workspaceAddChat" type="button">Nowy czat · Codex</button>
+        <button class="tty-context-menu__item hud-label" id="workspaceAddChat" type="button">Nowy czat</button>
         <button class="tty-context-menu__item hud-label" id="workspaceAddBrowser" type="button">Nowa przeglądarka</button>
       </div>
 
@@ -586,6 +601,18 @@
               <button class="text-action hud-label" id="themeReset" type="button">PRZYWRÓĆ DOMYŚLNE</button>
             </div>
           </section>
+          <section class="settings-section provider-section" id="providerSection" aria-labelledby="providerTitle" hidden>
+            <div class="provider-heading">
+              <h3 class="hud-label" id="providerTitle">DOSTAWCY CZATU <span id="providerCount"></span></h3>
+              <div class="provider-actions">
+                <button class="text-action hud-label" id="providerRefresh" type="button" aria-label="Odśwież dostawców" title="Wykryj ponownie">ODŚWIEŻ</button>
+                <button class="text-action hud-label" id="providerAdd" type="button" aria-expanded="false" aria-controls="providerCandidates">+ DODAJ</button>
+              </div>
+            </div>
+            <ul class="provider-list" id="providerList" aria-label="Dostawcy czatu"></ul>
+            <div class="provider-candidates" id="providerCandidates" role="group" aria-label="Wykryci dostawcy" hidden></div>
+            <p class="theme-note settings-hint hud-label" id="providerStatus" role="status"></p>
+          </section>
           <section class="settings-section">
             <h3 class="hud-label">SCROLLBACK</h3>
             <div class="theme-grid">
@@ -719,7 +746,9 @@
     <script src="terminal-panes.js"></script>
     <script src="file-browser.js"></script>
     <script src="renderer.js"></script>
+    <script src="chat-format.js"></script>
     <script src="workspace-tools.js"></script>
+    <script src="provider-settings.js"></script>
     <script src="source-control.js"></script>
     <script src="project-search.js"></script>
     <script src="panel-resizer.js"></script>

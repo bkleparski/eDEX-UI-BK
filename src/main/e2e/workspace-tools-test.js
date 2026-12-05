@@ -62,8 +62,10 @@ async function run(window, ownerFor, cwd) {
   const wait = async (condition, label) => {
     assert(await waitForRendererCondition(hud, condition, { timeoutMs: 9_000 }), 'Brak: ' + label);
   };
-  const chat = () => ownerFor(window).entries.get('default').chats.get('default')?.chat;
-  const browser = () => ownerFor(window).entries.get('default').browser;
+  const entry = () => ownerFor(window).entries.get('default');
+  const chat = () => entry().chats.values().next().value?.chat;
+  const browser = () => entry().browser;
+  const tabs = kind => js(`[...document.querySelectorAll('#workspaceTabs .workspace-tab${kind ? `[data-kind="${kind}"]` : ''}')].map(tab => tab.textContent)`);
 
   async function waitBrowserVisibility(visible) {
     const deadline = Date.now() + 5_000;
@@ -103,21 +105,33 @@ async function run(window, ownerFor, cwd) {
     await wait("document.body.classList.contains('boot-complete') && window.tabsApi.activeSession()?.online", 'terminal gotowy');
     await js(`window.terminalApi.write(window.tabsApi.activeSessionId, ${JSON.stringify('cd ' + cwd + '\n')})`);
     await wait(`window.tabsApi.activeSession()?.lastCwd === ${JSON.stringify(cwd)}`, 'katalog terminala');
+    const multi = await js("typeof window.workspaceToolsApi.listProviders === 'function'");
     await choose('Chat');
     await wait(el('Prompt') + ' === document.activeElement', 'fokus pola czatu');
+    assert.equal(await js(`${el('Add')}.previousElementSibling === ${el('Tabs')} && ${el('Tabs')}.lastElementChild.querySelector('.workspace-tab') !== null`), true, '+ tuż za ostatnią kartą');
+    assert.deepEqual(await tabs('chat'), ['Nowy czat']);
+    if (multi) {
+      await wait(`!${el('Provider')}.hidden && ${el('Provider')}.options.length > 0`, 'lista dostawców w pickerze');
+      assert.equal(chat(), undefined, 'rozmowa nie może powstać przed pierwszym wysłaniem');
+      assert.equal(await js(`${el('Provider')}.selectedOptions[0].textContent.length > 0`), true);
+    }
     await paste('SYNTETYCZNE DYKTOWANIE\ndruga linia');
-    await wait('!' + el('ChatSend') + '.disabled', 'połączenie z Codexem');
-    assert.equal(chat().cwd, cwd);
-    assert.equal(chat().threadId, undefined);
-    assert.equal(chat().turn, null);
+    await wait('!' + el('ChatSend') + '.disabled', 'gotowe do wysłania');
+    if (!multi) {
+      assert.equal(chat().cwd, cwd);
+      assert.equal(chat().threadId, undefined);
+      assert.equal(chat().turn, null);
+    }
     await click('ChatSend');
     await wait(el('Approvals') + ".textContent.includes('printf fixture')", 'zgoda na polecenie');
+    assert.equal(chat().cwd, cwd);
     assert.equal(chat().approvals.size, 1);
 
     await choose('Terminal');
     await wait('window.tabsApi.tabs.size === 2 && ' + el('Chat') + '.hidden', 'nowy terminal z menu');
-    assert.equal(await js(el('ChatTab') + '.textContent'), 'Codex (1)');
-    await click('ChatTab');
+    assert.match((await tabs('chat'))[0], /^SYNTETYCZNE.*\(1\)$/);
+    await js(`document.querySelector('#workspaceTabs .workspace-tab[data-kind="chat"]').click()`);
+    await wait('!' + el('Chat') + '.hidden', 'powrót do czatu z karty');
     await js(el('Approvals') + '.querySelectorAll("button")[1].click()');
     await wait(el('Approvals') + ".textContent.includes('+syntetyczny wpis')", 'zgoda na zmianę pliku z diffem');
     await js(el('Approvals') + '.querySelector("button").click()');
@@ -126,6 +140,9 @@ async function run(window, ownerFor, cwd) {
 
     await choose('Browser');
     await wait(el('Address') + ' === document.activeElement', 'fokus adresu');
+    assert.equal(await js(el('Address') + '.type'), 'text');
+    assert.equal(await js(`${el('Add')}.previousElementSibling === ${el('Tabs')} && ${el('Tabs')}.lastElementChild.querySelector('[data-kind="browser"]') !== null`), true, '+ za kartą przeglądarki');
+    assert.equal(await js(`!${el('Chat')}.hidden && !${el('Browser')}.hidden`), true, 'przeglądarka obok czatu');
     await address(root + '/one');
     await wait('!' + el('Capture') + '.disabled', 'strona gotowa');
     const page = browser().contents;
@@ -170,6 +187,11 @@ async function run(window, ownerFor, cwd) {
     assert.deepEqual(browser().view.getBounds(), expectedBounds);
     await js("document.getElementById('settingsToggle').click()");
     await wait("!document.getElementById('settingsDialog').hidden", 'modal');
+    assert.equal(await js("document.getElementById('providerSection').hidden"), !multi);
+    if (multi) {
+      await wait("document.querySelectorAll('#providerList .provider-row').length > 0", 'lista dostawców w Ustawieniach');
+      assert.equal(await js("document.querySelector('#providerList .provider-row [role=switch]') !== null"), true);
+    }
     await waitBrowserVisibility(false);
     await js("document.getElementById('settingsClose').click()");
     await wait("document.getElementById('settingsDialog').hidden", 'zamknięcie modalu');
@@ -214,6 +236,8 @@ async function run(window, ownerFor, cwd) {
     await click('Capture');
     await wait('!' + el('Attachment') + '.hidden', 'ponowny podgląd zrzutu');
 
+    assert.match(await js(el('AttachmentUrl') + '.querySelector(".chat-source .chat-link").textContent'), /^127\.0\.0\.1:\d+\/one$/);
+    assert.equal(await js(el('AttachmentUrl') + '.querySelector(".chat-source-copy") !== null'), true);
     const displayed = await js(el('AttachmentImage') + '.src');
     await paste('SYNTETYCZNY ZRZUT');
     await click('ChatSend');
@@ -247,11 +271,24 @@ async function run(window, ownerFor, cwd) {
 
     await js("window.themeApi.set({ style:'signal', mode:'light' })");
     await wait("document.documentElement.dataset.themeStyle === 'signal' && document.documentElement.dataset.themeMode === 'light'", 'Signal Light');
+    const markdown = await js(`(() => {
+      const node = chatFormat.renderMarkdown(document, '**ok** <img src=x onerror=alert(1)> [x](javascript:alert(1)) https://example.com/a?utm_source=t&id=2', {});
+      const link = node.querySelector('a');
+      return { images: node.querySelectorAll('img, script').length, strong: node.querySelectorAll('strong').length,
+        href: link.href, label: link.textContent, links: node.querySelectorAll('a').length, text: node.textContent };
+    })()`);
+    assert.deepEqual(markdown, { images: 0, strong: 1, href: 'https://example.com/a?id=2', label: 'example.com/a', links: 1,
+      text: markdown.text });
+    assert(markdown.text.includes('<img src=x'));
     const destroyed = once(page, 'destroyed');
     await click('BrowserClose');
     await destroyed;
     assert.equal(page.isDestroyed(), true);
     assert.equal(await js(el('Prompt') + ' === document.activeElement'), true);
+    assert.deepEqual(await tabs('browser'), []);
+    await js(`document.querySelector('#workspaceTabs .workspace-tab-close').click()`);
+    await wait(el('Chat') + '.hidden', 'zamknięcie karty czatu');
+    assert.deepEqual(await tabs(), []);
     console.log(`Workspace tools: PASS (Codex stdio, approval/deny, cancel, fixture browser, focus, exact PNG and cleanup, workspace isolation, Signal Light; packaged=${app.isPackaged})`);
   } finally {
     server.closeAllConnections();
