@@ -210,8 +210,6 @@ function ensureTerminalMetadataSession(webContents, activeSessionId) {
     };
     terminalMetadataSessions.set(webContents.id, metadataSession);
     metadataSession.timer = setInterval(() => publishTerminalMetadata(webContents.id), TERMINAL_METADATA_INTERVAL_MS);
-  } else {
-    metadataSession.activeSessionId = activeSessionId;
   }
   setTimeout(() => publishTerminalMetadata(webContents.id), 80);
   return metadataSession;
@@ -346,7 +344,7 @@ function registerTerminalIpc() {
 
     clientTerminals.set(sessionId, terminal);
     ensureTerminalMetadataSession(event.sender, sessionId).states.set(sessionId, {
-      cwd: startupCwd, cwdSource: null, cwdCheckedAt: 0, commandStartedAt: null, commandName: null, shellPath: shell
+      cwd: startupCwd, startupCwd, cwdSource: null, cwdCheckedAt: 0, commandStartedAt: null, commandName: null, shellPath: shell
     });
 
     terminal.onData((data) => {
@@ -532,6 +530,7 @@ function ensureFileWatcher(event, directoryPath) {
 
 const gitStatus = require('./main/git-status');
 const { createProjectSearch } = require('./main/project-search');
+const { trustedProjectCwd } = require('./main/project-file-preview');
 const projectSearches = new Map();
 
 // Jedno wyszukiwanie na okno: nowe zapytanie zabija proces poprzedniego.
@@ -556,11 +555,23 @@ function sessionCwd(event, sessionId) {
   return state?.processCwd || state?.cwd;
 }
 
+function activeProjectCwd(event, sessionId) {
+  const metadata = terminalMetadataSessions.get(event.sender.id);
+  const terminal = terminals.get(event.sender.id)?.get(validSessionId(sessionId));
+  if (!terminal || metadata?.activeSessionId !== sessionId) throw Error('Brak aktywnej sesji terminala.');
+  return trustedProjectCwd(terminal, metadata.states.get(sessionId)?.startupCwd);
+}
+
 function registerFilesIpc() {
   ipcMain.handle('search:project', (event, payload = {}) => {
     requireTrustedSender(event);
-    const cwd = sessionCwd(event, payload.sessionId);
-    return projectSearchFor(event.sender).search(cwd, payload.query, payload);
+    const cwd = activeProjectCwd(event, payload.sessionId);
+    return projectSearchFor(event.sender).search(cwd, payload.query, payload, payload.sessionId);
+  });
+  ipcMain.handle('search:preview', (event, payload = {}) => {
+    requireTrustedSender(event);
+    const cwd = activeProjectCwd(event, payload.sessionId);
+    return projectSearchFor(event.sender).preview(cwd, payload.sessionId, payload.id, payload.file);
   });
   ipcMain.handle('search:cancel', (event) => {
     requireTrustedSender(event);

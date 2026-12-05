@@ -313,7 +313,7 @@ const rendererRules = {
 
 module.exports = [
   {
-    ignores: ['node_modules/**', 'dist/**', 'coverage/**']
+    ignores: ['node_modules/**', 'dist/**', 'coverage/**', 'src/renderer/editor.bundle.js']
   },
   js.configs.recommended,
   {

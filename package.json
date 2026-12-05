@@ -52,7 +52,8 @@
     "test:files": "EDEX_FILES_TEST=1 electron .",
     "test:panes": "EDEX_PANES_TEST=1 electron .",
     "test:shortcuts": "EDEX_SHORTCUTS_TEST=1 electron .",
-    "test:storage": "EDEX_STORAGE_TEST=1 electron ."
+    "test:storage": "EDEX_STORAGE_TEST=1 electron .",
+    "build:editor": "esbuild src/renderer/editor/preview.mjs --bundle --format=iife --global-name=filePreviewEditor --minify --legal-comments=inline --outfile=src/renderer/editor.bundle.js"
   },
   "dependencies": {
     "@xterm/addon-fit": "^0.11.0",
@@ -65,9 +66,13 @@
     "ws": "^8.21.3"
   },
   "devDependencies": {
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.2",
     "@eslint/js": "^10.0.1",
     "electron": "^43.8.6",
     "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
     "eslint": "^10.14.0",
     "globals": "^17.11.0"
   },

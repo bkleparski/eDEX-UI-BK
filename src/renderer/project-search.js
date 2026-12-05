@@ -1,9 +1,6 @@
 'use strict';
 
-// Panel "Szukaj w projekcie" (tylko odczyt). Wyniki z window.searchApi
-// (src/main/project-search.js) pogrupowane po pliku. Enter/klik na trafieniu
-// kopiuje 'ścieżka:linia' do schowka - jak ⌥⌘C w FILES; nic nie trafia do
-// terminala. Panel istnieje w DOM tylko, gdy jest otwarty.
+// Wyniki prowadzą do podglądu pliku w obszarze terminala.
 
 (() => {
   const DEBOUNCE_MS = 250;
@@ -57,6 +54,10 @@
   let active = -1;
   let lastQuery = '';
   let previousFocus = null;
+  let copyButton;
+  let session;
+  let preview;
+  let editorLoad;
 
   function element(parent, tag, className, text) {
     const node = document.createElement(tag);
@@ -75,6 +76,7 @@
     if (items[active]) items[active].row.classList.remove('is-active');
     if (items[active]) items[active].row.setAttribute('aria-selected', 'false');
     active = index;
+    copyButton.disabled = !items[active];
     const item = items[active];
     if (!item) { input.removeAttribute('aria-activedescendant'); return; }
     item.row.classList.add('is-active');
@@ -83,25 +85,111 @@
     item.row.scrollIntoView({ block: 'nearest' });
   }
 
-  async function activate(index) {
-    const item = items[index];
-    if (!item) return;
-    select(index);
+  function loadEditor() {
+    if (editorLoad) return editorLoad;
+    editorLoad = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = 'editor.bundle.js';
+      script.onload = () => resolve(window.filePreviewEditor);
+      script.onerror = () => {
+        script.remove();
+        editorLoad = null;
+        reject(new Error('Nie udało się załadować podglądu.'));
+      };
+      document.head.append(script);
+    });
+    return editorLoad;
+  }
+
+  async function copyMatch(item, report) {
     const label = `${item.file.path}:${item.match.line}`;
     try {
-      const result = await window.clipboardApi?.write(`${item.file.absolutePath}:${item.match.line}`);
+      const result = await window.clipboardApi.write(`${item.file.absolutePath}:${item.match.line}`);
       if (result?.status !== 'ok') throw new Error('clipboard');
-      setStatus(`Skopiowano ${label}`, 'copied');
+      report(`Skopiowano ${label}`, 'copied');
     } catch {
-      setStatus(`Nie udało się skopiować ${label}`, 'error');
+      report(`Nie udało się skopiować ${label}`, 'error');
     }
   }
 
-  function render(result) {
+  function closePreview({ restoreSearch = true } = {}) {
+    if (!preview) return;
+    preview.editor?.destroy();
+    preview.node.remove();
+    preview = null;
+    if (restoreSearch && panel) {
+      panel.hidden = false;
+      input.focus();
+    }
+  }
+
+  async function activate(index) {
+    const item = items[index];
+    if (!item || preview || session !== window.tabsApi.activeSession()) return;
+    select(index);
+    panel.hidden = true;
+    const node = element(document.querySelector('.terminal-surface'), 'aside', 'file-preview');
+    node.setAttribute('aria-label', 'Podgląd pliku tylko do odczytu');
+    node.tabIndex = -1;
+    const opened = { node, editor: null };
+    preview = opened;
+    const header = element(node, 'header', 'file-preview__header');
+    const label = `${item.file.path}:${item.match.line}`;
+    element(header, 'strong', 'file-preview__path', label).title = label;
+    const copy = element(header, 'button', '', 'Kopiuj ścieżkę');
+    const back = element(header, 'button', '', 'Wróć do wyników');
+    copy.type = back.type = 'button';
+    back.addEventListener('click', () => closePreview());
+    const notice = element(node, 'div', 'file-preview__status', 'Wczytuję…');
+    notice.setAttribute('role', 'status');
+    const body = element(node, 'div', 'file-preview__body');
+    copy.addEventListener('click', () => copyMatch(item, (message, state) => {
+      notice.textContent = message;
+      notice.dataset.state = state;
+    }));
+    node.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      closePreview();
+    });
+    node.focus();
+
+    try {
+      const result = await window.searchApi.preview(session.id, item.resultId, item.file.path);
+      if (preview !== opened) return;
+      if (result.status !== 'ok') {
+        notice.dataset.state = 'error';
+        notice.textContent = result.message;
+        back.focus();
+        return;
+      }
+      const editor = await loadEditor();
+      if (preview !== opened) return;
+      const mounted = editor.mount(body, result.text, item.match);
+      opened.editor = mounted.view;
+      notice.textContent = mounted.beyondEnd
+        ? `Linia ${item.match.line} już nie istnieje. Pokazano linię ${mounted.line}.`
+        : (mounted.unchanged || item.match.text.length >= 300 ? 'Tylko do odczytu' : 'Treść trafienia zmieniła się od wyszukiwania.');
+      if (document.activeElement === node) mounted.view.focus();
+    } catch (error) {
+      if (preview !== opened) return;
+      notice.dataset.state = 'error';
+      notice.textContent = cleanError(error);
+      if (document.activeElement === node) back.focus();
+    }
+  }
+
+  function resetResults() {
     list.replaceChildren();
     items = [];
     active = -1;
+    copyButton.disabled = true;
     input.removeAttribute('aria-activedescendant');
+  }
+
+  function render(result) {
+    resetResults();
     rootLabel.textContent = result.root || '';
     rootLabel.title = result.root || '';
     if (result.status !== 'ok') { setStatus(result.message || 'Błąd wyszukiwania', 'error'); return; }
@@ -127,7 +215,7 @@
         }
         row.addEventListener('mousedown', event => event.preventDefault());
         row.addEventListener('click', () => activate(index));
-        items.push({ row, file, match });
+        items.push({ row, file, match, resultId: result.id });
       }
     }
   }
@@ -139,19 +227,16 @@
     const query = input.value;
     lastQuery = query;
     const version = ++revision;
+    resetResults();
     if (!query) {
       window.searchApi.cancel().catch(() => {});
-      list.replaceChildren();
-      items = [];
-      active = -1;
       setStatus('');
       return;
     }
-    const sessionId = window.tabsApi?.activeSessionId;
-    if (!sessionId) { setStatus('Brak aktywnej sesji terminala.', 'error'); return; }
+    if (!session?.online) { setStatus('Brak aktywnej sesji terminala.', 'error'); return; }
     setStatus('Szukam…', 'busy');
     try {
-      const result = await window.searchApi.project(sessionId, query, { ...options });
+      const result = await window.searchApi.project(session.id, query, { ...options });
       if (version !== revision || !panel || result?.status === 'cancelled') return;
       render(result);
     } catch (error) {
@@ -161,6 +246,8 @@
 
   function schedule() {
     clearTimeout(timer);
+    revision++;
+    resetResults();
     timer = setTimeout(runSearch, DEBOUNCE_MS);
   }
 
@@ -179,18 +266,33 @@
       select(active < 0 ? (step > 0 ? 0 : items.length - 1) : (active + step + items.length) % items.length);
     } else if (event.key === 'Enter') {
       event.preventDefault();
-      if (active >= 0) activate(active);
+      if (items.length) activate(Math.max(0, active));
       else runSearch();
     }
   }
 
   function open() {
-    if (panel) { input.focus(); input.select(); return; }
+    if (panel) {
+      if (preview) closePreview();
+      else { input.focus(); input.select(); }
+      return;
+    }
+    session = window.tabsApi.activeSession();
     previousFocus = document.activeElement;
     panel = element(document.body, 'aside', 'search-panel');
     panel.setAttribute('aria-label', 'Szukaj w projekcie');
     const header = element(panel, 'header', 'search-panel__header');
     element(header, 'strong', 'search-panel__title', 'SZUKAJ W PROJEKCIE');
+    copyButton = element(header, 'button', '', 'Kopiuj ścieżkę');
+    copyButton.type = 'button';
+    copyButton.disabled = true;
+    copyButton.addEventListener('click', () => {
+      const item = items[active];
+      const currentStatus = status;
+      if (item) copyMatch(item, (message, state) => {
+        if (currentStatus.isConnected) setStatus(message, state);
+      });
+    });
     const closeButton = element(header, 'button', 'search-panel__close', 'Zamknij');
     closeButton.type = 'button';
     closeButton.addEventListener('click', close);
@@ -239,20 +341,29 @@
     if (lastQuery) runSearch();
   }
 
-  function close() {
+  function close({ restoreFocus = true } = {}) {
     if (!panel) return;
+    closePreview({ restoreSearch: false });
     clearTimeout(timer);
     timer = null;
     revision++;
     window.searchApi.cancel().catch(() => {});
     panel.remove();
     panel = null;
+    session = null;
     items = [];
     active = -1;
     const target = previousFocus;
     previousFocus = null;
-    if (target?.isConnected && typeof target.focus === 'function') target.focus();
+    if (restoreFocus && target?.isConnected && typeof target.focus === 'function') target.focus();
   }
+
+  new MutationObserver(() => {
+    if (panel && session !== window.tabsApi.activeSession()) close({ restoreFocus: false });
+  }).observe(document.body, { attributes: true, attributeFilter: ['data-active-pane-id'] });
+  window.tabsApi.onDisposeSession((disposed) => {
+    if (panel && session === disposed) close({ restoreFocus: false });
+  });
 
   // ⇧⌘F - wolny w rejestrze i legendzie (⌘F to FILES/terminal).
   window.actionsApi.register({ id: 'search.project', title: 'Szukaj w projekcie', defaultKeys: ['Mod+Shift+KeyF'], run: open });

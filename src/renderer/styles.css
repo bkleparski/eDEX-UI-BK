@@ -3816,3 +3816,69 @@ body.files-resizing {
   color: var(--accent-bright); background: rgb(var(--cyan-rgb) / .2);
   box-shadow: 0 0 0 1px rgb(var(--cyan-rgb) / .45); text-shadow: var(--glow-title);
 }
+
+.search-panel[hidden] { display: none; }
+.search-panel button:disabled { opacity: .5; cursor: default; }
+
+.terminal-surface:has(> .file-preview) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--space-sm);
+}
+
+.file-preview {
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  color: var(--text-bright);
+  background: var(--surface-popover);
+  border: var(--panel-border);
+  border-radius: var(--radius-panel);
+  font: 12px var(--font-ui);
+  overflow: hidden;
+}
+.file-preview__header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  align-items: center;
+  padding: var(--space-sm);
+}
+.file-preview__path {
+  flex: 1 1 12ch;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+}
+.file-preview button {
+  color: var(--text-primary);
+  background: var(--surface-field);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-control);
+  padding: 4px 8px;
+  font: inherit;
+  cursor: pointer;
+}
+.file-preview button:hover { background: var(--surface-hover); }
+.file-preview button:focus-visible { outline: 1px solid var(--focus-ring); outline-offset: 1px; }
+.file-preview__status {
+  color: var(--text-secondary);
+  padding: 0 var(--space-sm) var(--space-xs);
+  overflow-wrap: anywhere;
+}
+.file-preview__status[data-state="error"] { color: var(--text-warning); }
+.file-preview__body { min-width: 0; min-height: 0; }
+.file-preview .cm-editor { height: 100%; }
+.file-preview .cm-editor.cm-focused { outline: 1px solid var(--focus-ring); outline-offset: -1px; }
+.file-preview .cm-scroller { font: 12px/1.5 var(--font-mono); }
+.file-preview .cm-gutters {
+  color: var(--text-secondary);
+  background: var(--surface-field);
+  border-color: var(--border-subtle);
+}
+.file-preview .cm-activeLine,
+.file-preview .cm-activeLineGutter { background: var(--surface-active); }
+.file-preview .cm-activeLineGutter { color: var(--accent-bright); }

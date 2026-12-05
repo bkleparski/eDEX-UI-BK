@@ -7,6 +7,8 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { randomUUID } = require('node:crypto');
+const { readProjectFile, STALE_RESULT } = require('./project-file-preview');
 const { execFile } = require('node:child_process');
 const { repository } = require('./git-status');
 
@@ -255,13 +257,21 @@ function defaultRgCommand({ env = process.env, platform = process.platform, exis
 
 function createProjectSearch({ rgCommand = defaultRgCommand(), gitCommand = 'git' } = {}) {
   let current = null;
+  let latest = null;
 
   function cancel() {
     current?.abort();
     current = null;
+    latest = null;
   }
 
-  async function search(cwd, query, options = {}) {
+  function remember(result, sessionId) {
+    if (result.status !== 'ok' || !sessionId) return result;
+    latest = { id: randomUUID(), root: result.root, sessionId, files: new Set(result.files.map(file => file.path)) };
+    return { ...result, id: latest.id };
+  }
+
+  async function search(cwd, query, options = {}, sessionId) {
     cancel();
     const problem = validateQuery(query);
     if (problem) return { status: 'invalid', message: problem };
@@ -269,25 +279,35 @@ function createProjectSearch({ rgCommand = defaultRgCommand(), gitCommand = 'git
     current = controller;
     const { signal } = controller;
     try {
-      const target = await resolveRoot(cwd);
+      const target = await resolveRoot(await cwd);
       if (signal.aborted) return { status: 'cancelled' };
       if (!target) return { status: 'error', message: 'Brak katalogu roboczego aktywnej sesji.' };
       const { root } = target;
       const viaRg = await run(rgCommand, rgArgs(query, options), root, signal);
-      if (viaRg.error?.code !== 'ENOENT') return interpret(viaRg, 'rg', root, parseRgJson);
       if (signal.aborted) return { status: 'cancelled' };
+      if (viaRg.error?.code !== 'ENOENT') return remember(interpret(viaRg, 'rg', root, parseRgJson), sessionId);
       if (!target.repo) {
         return { status: 'unavailable', root, message: 'Brak rg (ripgrep) w PATH - poza repozytorium Git wyszukiwanie wymaga rg.' };
       }
       const matcher = createMatcher(query, options);
       const viaGit = await run(gitCommand, gitGrepArgs(query, options), root, signal);
-      return interpret(viaGit, 'git grep', root, output => parseGitGrep(output, matcher));
+      if (signal.aborted) return { status: 'cancelled' };
+      return remember(interpret(viaGit, 'git grep', root, output => parseGitGrep(output, matcher)), sessionId);
     } finally {
       if (current === controller) current = null;
     }
   }
 
-  return Object.freeze({ search, cancel });
+  async function preview(cwd, sessionId, id, file) {
+    const result = latest;
+    if (!result || result.id !== id || result.sessionId !== sessionId || !result.files.has(file)) return STALE_RESULT;
+    const target = await resolveRoot(await cwd);
+    if (result !== latest || target?.root !== result.root) return STALE_RESULT;
+    const preview = await readProjectFile(target.root, file);
+    return result === latest ? preview : STALE_RESULT;
+  }
+
+  return Object.freeze({ search, cancel, preview });
 }
 
 module.exports = {

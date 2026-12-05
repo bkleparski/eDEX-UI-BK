@@ -63,6 +63,7 @@ contextBridge.exposeInMainWorld('searchApi', Object.freeze({
     wholeWord: options.wholeWord === true,
     regex: options.regex === true
   }),
+  preview: (sessionId, id, file) => ipcRenderer.invoke('search:preview', { sessionId, id, file }),
   cancel: () => ipcRenderer.invoke('search:cancel')
 }));
 

@@ -33,6 +33,8 @@ const {
 const { createMonitoringSession, collectMonitoringSample, MONITOR_INTERVAL_MS } = require('../main/monitoring');
 const { listSshHosts } = require('../main/ssh-hosts');
 const { collectTerminalMetadata, defaultShell, defaultStartupCwd, shellDisplayName, shellSpawnArgs, reportTerminalCwd } = require('../main/terminal-metadata');
+const { createProjectSearch } = require('../main/project-search');
+const { trustedProjectCwd } = require('../main/project-file-preview');
 const { ensureThemesDirectory, readCustomThemes } = require('../main/themes');
 
 const PROJECT_ROOT = path.join(__dirname, '..', '..');
@@ -220,6 +222,7 @@ function createConnectionState(ws) {
     terminals: new Map(),
     metadataStates: new Map(),
     activeSessionId: null,
+    projectSearch: createProjectSearch(),
     metadataTick: 0,
     metadataTimer: null,
     metadataInFlight: false,
@@ -296,7 +299,7 @@ function disposeConnection(state) {
   clearInterval(state.monitoringTimer);
   for (const sessionId of [...state.terminals.keys()]) disposeTerminal(state, sessionId);
   disposeFileWatcher(state);
-  state.projectSearch?.cancel();
+  state.projectSearch.cancel();
 }
 
 async function publishTerminalMetadata(state) {
@@ -434,7 +437,8 @@ async function handleTerminalStart(state, args) {
   });
 
   state.terminals.set(id, terminal);
-  state.metadataStates.set(id, { cwd: null, cwdSource: null, cwdCheckedAt: 0, commandStartedAt: null, commandName: null, shellPath: SHELL });
+  state.activeSessionId ??= id;
+  state.metadataStates.set(id, { cwd: null, startupCwd, cwdSource: null, cwdCheckedAt: 0, commandStartedAt: null, commandName: null, shellPath: SHELL });
 
   terminal.onData((data) => pushEvent(state.ws, 'terminal:data', { sessionId: id, data }));
   terminal.onExit(({ exitCode, signal }) => {
@@ -443,6 +447,12 @@ async function handleTerminalStart(state, args) {
   });
 
   return { started: true, sessionId: id, pid: terminal.pid, shell: SHELL, shellName: shellDisplayName(SHELL) };
+}
+
+function activeProjectCwd(state, sessionId) {
+  const terminal = state.terminals.get(validSessionId(sessionId));
+  if (!terminal || state.activeSessionId !== sessionId) throw Error('Brak aktywnej sesji terminala.');
+  return trustedProjectCwd(terminal, state.metadataStates.get(sessionId)?.startupCwd);
 }
 
 // api:method -> handler(state, args). Handlers that don't need a reply
@@ -494,15 +504,14 @@ const HANDLERS = {
     const meta = state.metadataStates.get(id);
     return require('../main/git-status')[method](meta?.processCwd || meta?.cwd, file, cached);
   }])),
-  'searchApi:project': (state, [sessionId, query, options]) => {
-    const id = validSessionId(sessionId);
-    if (!id || !state.terminals.has(id)) throw Error('Invalid terminal session ID.');
-    const meta = state.metadataStates.get(id);
-    state.projectSearch ??= require('../main/project-search').createProjectSearch();
-    return state.projectSearch.search(meta?.processCwd || meta?.cwd, query, options);
-  },
+  'searchApi:project': (state, [sessionId, query, options]) => (
+    state.projectSearch.search(activeProjectCwd(state, sessionId), query, options, sessionId)
+  ),
+  'searchApi:preview': (state, [sessionId, id, file]) => (
+    state.projectSearch.preview(activeProjectCwd(state, sessionId), sessionId, id, file)
+  ),
   'searchApi:cancel': (state) => {
-    state.projectSearch?.cancel();
+    state.projectSearch.cancel();
     return { status: 'ok' };
   },
   'filesApi:list': (state, args) => handleFilesList(state, args),

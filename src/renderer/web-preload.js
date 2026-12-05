@@ -177,7 +177,8 @@
       wholeWord: options.wholeWord === true,
       regex: options.regex === true
     }]),
-    cancel: () => invoke('searchApi', 'cancel', [])
+    preview: (sessionId, id, file) => invoke('searchApi', 'preview', [sessionId, id, file]),
+  cancel: () => invoke('searchApi', 'cancel', [])
   }));
 
   contextBridgeShim('filesApi', Object.freeze({
