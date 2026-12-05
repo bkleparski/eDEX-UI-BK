@@ -1,6 +1,6 @@
 {
   "name": "ebartnet-ui",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "private": true,
   "author": "Bartłomiej Kleparski",
   "description": "EBARTNET-UI — a multi-platform (macOS, Linux, Windows) terminal with a Tron-inspired HUD, live telemetry, file browser and local AI terminal commands.",

@@ -2,7 +2,7 @@
 
 Źródło: konsultacja (2026-12-03), inspiracja `~/Projekty/4-app/lomi` (Tauri/React, Apache-2.0). Decyzja bazowa: zostajemy przy Electron + vanilla JS, bez przepisywania na Tauri/React. Brany jest wzorzec, nie kod. Tron/GRID ma wyglądać 1:1 jak dotąd; nowy motyw to "Signal" (dark/light).
 
-Status na 2026-12-05: Fala 0, 1 i 2.1-2.4 zrobione. Zostają 2.5 oraz Fala 3 (każda po osobnej akceptacji Bartka).
+Status na 2026-12-05: Fala 0, 1 i 2.1-2.4 zrobione. Etap 2.5 zaimplementowany. Fala 3 czeka na decyzję Bartka.
 
 ## Fala 0 - Bezpiecznik (ZROBIONA)
 - Golden Trona: snapshot `getComputedStyle` 55 selektorów x 21 właściwości + opcje xterm (`src/main/e2e/tron-golden.js`, `test/fixtures/tron-computed-style.golden.json`, `docs/tron-golden.md`).
@@ -38,12 +38,19 @@ Status na 2026-12-05: Fala 0, 1 i 2.1-2.4 zrobione. Zostają 2.5 oraz Fala 3 (ka
 ## Fala 3 - Opcjonalna (~24-34 h, osobna akceptacja)
 - MCP server w `main` na bazie `LocalCliBridge` (AF_UNIX `0600`, na Windows loopback + losowy Bearer + `timingSafeEqual`), domyślnie read-only, modal zatwierdzania mutacji per sesja. MCP z zapisem do PTY to zdalne RCE, stąd rygor. (14-20 h)
 - Panel przeglądarki na `WebContentsView` (Electron 43 nie ma `BrowserView`, `<webview>` zablokowany w `main.js`), izolowana partycja, detekcja lokalnych portów, tylko Electron (`edexCapabilities.browserPane`). (10-14 h)
+- Pierwszy zakres przeglądarki dla Bartka: ręczny podgląd obok terminala, otwarcie adresu z terminala, pole adresu, wstecz/dalej i odświeżanie. Sprawdzić fokus terminala i paletę poleceń nad widokiem strony. Strona ma osobną sesję i nie ma dostępu do IPC aplikacji. Sterowanie przeglądarką przez agenta to osobna decyzja.
 - Ocena: wartość jest w Falach 1-2; Fala 3 ma sens tylko jeśli realnie chcesz sterować UI agentami.
+
+### Kierunek do decyzji — czat agentowy i przeglądarka
+W menu dodawania karty workspace’u osobne akcje „Nowy czat” i „Nowa przeglądarka”. Proponowany pierwszy scenariusz: rozpocząć rozmowę z lokalnym Codexem w katalogu projektu, zobaczyć jego czynności i prośby o zgodę, otworzyć podgląd aplikacji obok czatu, wrócić do tej samej rozmowy po zmianie karty. Kolejny krok: akcja użytkownika „Udostępnij widok agentowi” dla konkretnej karty. Zakres dostępu i sterowanie stroną wymagają decyzji.
 
 ## Dodatkowe pozycje (poza falami)
 - [ ] Usunąć dział AI (asystent) z interfejsu EBARTNET-UI (dopisane 2026-12-05, jeszcze nie rozpoczęte; uwaga: `src/main/assistant/*` jest też bazą `LocalCliBridge` dla przyszłego MCP, więc usuwać UI, nie mostek).
+  - Usunąć panel, przycisk AI, skrót Mod+3 i akcję z palety. Wydzielić obsługę SETTINGS współdzieloną dziś z panelem. Zachować konfigurację modeli dla terminalowych poleceń `ai` i `search --lms`.
+  - Odbiór: sprawdzić w Electronie i trybie web otwieranie FILES, SETTINGS oraz linku HTTPS z terminala; sprawdzić nazwy i statusy agentów PTY. Dostosować testy skrótów i akcji. Golden Trona obejmuje sześć selektorów panelu; uzgodnić ich usunięcie ze wzorca i porównać pozostałe selektory z dotychczasową bazą.
 - [ ] Pominięte z Lomi z dobrym zwrotem, do rozważenia później: Notification Inbox/toasty agentów, przenoszenie paneli między kartami + Terminal Overview (`Ctrl+Tab`).
-- Pomijamy: ThemeEditor, Welcome/Onboarding, i18n, Android, Remote, STT, updater Lomi.
+- [ ] Próba lokalnego dyktowania na MacBooku: osobny proces transkrypcji (kandydat do implementacji w Rust), próbki polskich wypowiedzi z terminologią IT, pomiar czasu do wyniku i liczby poprawek. Po ocenie jakości: skrót nagrywania i wstawienie jednoliniowego tekstu do sesji, z której rozpoczęto dyktowanie. Polecenie zatwierdza użytkownik.
+- Pomijamy: ThemeEditor, Welcome/Onboarding, i18n, Android, Remote, updater Lomi.
 
 ## Ryzyka (z konsultacji)
 1. P0 regresja Trona: bramka `test:tron-golden`; nigdy `:update` bez decyzji Bartka.
