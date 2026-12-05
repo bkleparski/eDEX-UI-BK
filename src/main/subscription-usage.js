@@ -1,0 +1,150 @@
+'use strict';
+
+const { execFile } = require('node:child_process');
+const { homedir } = require('node:os');
+const path = require('node:path');
+const { promisify } = require('node:util');
+const { CodexTransport, launchCodex } = require('./codex-transport');
+
+const runFile = promisify(execFile);
+const AGY_TIMEOUT_MS = 15_000;
+const READ_INTERVAL_MS = 5 * 60_000;
+const STALE_AFTER_MS = 2 * READ_INTERVAL_MS;
+const CODEX_WINDOWS = new Map([[10_080, 'weekly'], [300, 'fiveHour']]);
+const AGY_WINDOWS = new Map([['weekly', 'weekly'], ['5h', 'fiveHour']]);
+const AGY_TSV_WINDOWS = new Map([
+  ['Weekly Limit Remaining', 'weekly'],
+  ['Five Hour Limit Remaining', 'fiveHour']
+]);
+
+function validPercent(value) {
+  return Number.isFinite(value) && value >= 0 && value <= 100;
+}
+
+function resetTimestamp(value) {
+  return Number.isFinite(value) && value > 0 && value <= 8.64e15 ? value : null;
+}
+
+function parseCodexUsage(result) {
+  const limits = result?.rateLimitsByLimitId?.codex ?? result?.rateLimits;
+  const group = { name: 'Codex' };
+  for (const window of [limits?.primary, limits?.secondary]) {
+    const key = CODEX_WINDOWS.get(window?.windowDurationMins);
+    if (key && validPercent(window.usedPercent)) {
+      group[key] = { remaining: 100 - window.usedPercent, resetsAt: resetTimestamp(window.resetsAt * 1000) };
+    }
+  }
+  return group.weekly || group.fiveHour ? [group] : [];
+}
+
+function agyGroup(name, buckets) {
+  const label = typeof name === 'string' ? name.trim().replace(/\s+/g, ' ').slice(0, 100) : '';
+  if (!label || !Object.keys(buckets).length) return null;
+  return { name: label, gemini: /^gemini\b/i.test(label), ...buckets };
+}
+
+function readAgyBucket(value, reset, disabled) {
+  const resetsAt = resetTimestamp(Date.parse(typeof reset === 'string' ? reset : ''));
+  if (disabled) return { disabled: true, resetsAt };
+  return validPercent(value) ? { remaining: value, resetsAt } : null;
+}
+
+function parseAgyTsv(response) {
+  if (typeof response !== 'string') return [];
+  const groups = new Map();
+  for (const line of response.split(/\r?\n/)) {
+    const [name, bucket, value, reset] = line.split('\t').map(field => field.trim());
+    const key = AGY_TSV_WINDOWS.get(bucket);
+    if (!name || !key) continue;
+    const percent = /^(\d+(?:\.\d+)?)%$/.exec(value);
+    const limit = readAgyBucket(percent ? Number(percent[1]) : null, reset, value === 'disabled');
+    if (!limit) continue;
+    if (!groups.has(name)) groups.set(name, {});
+    groups.get(name)[key] = limit;
+  }
+  return [...groups].map(([name, buckets]) => agyGroup(name, buckets)).filter(Boolean);
+}
+
+function parseAgyUsage(result) {
+  if (typeof result?.status === 'string' && result.status.toUpperCase() !== 'SUCCESS') return [];
+  const groups = result?.command?.data?.groups;
+  if (Array.isArray(groups)) {
+    const parsed = groups.flatMap(group => {
+      if (!Array.isArray(group?.buckets)) return [];
+      const buckets = {};
+      for (const bucket of group.buckets) {
+        const key = AGY_WINDOWS.get(bucket?.window);
+        if (!key) continue;
+        const percent = Number.isFinite(bucket.remaining_fraction) ? bucket.remaining_fraction * 100 : null;
+        const limit = readAgyBucket(percent, bucket.reset_time, bucket.disabled === true);
+        if (limit) buckets[key] = limit;
+      }
+      return agyGroup(group.name, buckets) ?? [];
+    });
+    if (parsed.length) return parsed;
+  }
+  return parseAgyTsv(result?.response);
+}
+
+async function readCodexUsage(version) {
+  const transport = new CodexTransport(launchCodex(homedir()), () => {}, () => {});
+  try {
+    await transport.request('initialize', {
+      clientInfo: { name: 'ebartnet_usage', title: 'EBARTNET-UI', version },
+      capabilities: { experimentalApi: true }
+    });
+    transport.write({ method: 'initialized' });
+    return parseCodexUsage(await transport.request('account/rateLimits/read'));
+  } finally {
+    transport.close();
+  }
+}
+
+async function readAgyUsage() {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+    /^(?:HOME|USER|USERPROFILE|LOGNAME|TMPDIR|TEMP|TMP|SYSTEMROOT|APPDATA|LOCALAPPDATA|LANG|LC_\w+|XDG_CONFIG_HOME|SSL_CERT_FILE|SSL_CERT_DIR)$/i.test(key)));
+  const directories = [
+    ...(process.env.PATH || '').split(path.delimiter),
+    path.join(homedir(), '.local', 'bin'), path.join(homedir(), 'bin'),
+    '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin'
+  ].filter(directory => path.isAbsolute(directory));
+  env.PATH = [...new Set(directories)].join(path.delimiter);
+  const { stdout } = await runFile(process.platform === 'win32' ? 'agy.exe' : 'agy', ['usage', '--json'], {
+    cwd: homedir(), env, timeout: AGY_TIMEOUT_MS, killSignal: 'SIGKILL', maxBuffer: 512 * 1024, windowsHide: true
+  });
+  return parseAgyUsage(JSON.parse(stdout));
+}
+
+function createUsageReader(read, now = Date.now) {
+  let lastAttempt = -Infinity;
+  let cache = null;
+  let failed = false;
+  let inFlight;
+
+  function snapshot() {
+    if (!cache) return null;
+    const expired = cache.groups.some(group => [group.weekly, group.fiveHour].some(
+      limit => limit?.resetsAt && limit.resetsAt <= now()
+    ));
+    return { ...cache, stale: failed || expired || now() - cache.readAt >= STALE_AFTER_MS };
+  }
+
+  return async (visible) => {
+    if (!visible) return snapshot();
+    if (!inFlight && now() - lastAttempt >= READ_INTERVAL_MS) {
+      lastAttempt = now();
+      inFlight = Promise.resolve().then(read).then(groups => {
+        if (!groups.length) throw Error('Brak limitów w odpowiedzi CLI.');
+        cache = { groups, readAt: now() };
+        failed = false;
+      }).catch(() => {
+        // CLI output/errors may contain private account information.
+        failed = true;
+      }).finally(() => { inFlight = null; });
+    }
+    await inFlight;
+    return snapshot();
+  };
+}
+
+module.exports = { createUsageReader, parseAgyUsage, parseCodexUsage, readAgyUsage, readCodexUsage };

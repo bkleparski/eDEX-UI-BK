@@ -38,6 +38,7 @@ const { BACKGROUND_CONCURRENCY, mapWithConcurrency, selectBackgroundSessions } =
 const { ensureThemesDirectory, readCustomThemes } = require('./main/themes');
 const { registerWorkspaceTools } = require('./main/workspace-tools');
 const { installMicrophoneMenu } = require('./main/microphone-access');
+const { createUsageReader, readAgyUsage, readCodexUsage } = require('./main/subscription-usage');
 
 const isSmokeTest = process.env.EDEX_SMOKE_TEST === '1';
 // EDEX_VISUAL_TEST: '1' = pełny test wizualny; 'compare' / 'update-golden' =
@@ -924,6 +925,16 @@ app.whenReady().then(async () => {
   ipcMain.handle('app:get-version', (event) => {
     requireTrustedSender(event);
     return app.getVersion();
+  });
+  const usageReaders = new Map([
+    ['codex', createUsageReader(() => readCodexUsage(app.getVersion()))],
+    ['agy', createUsageReader(readAgyUsage)]
+  ]);
+  ipcMain.handle('subscription-usage:read', (event, provider) => {
+    requireTrustedSender(event);
+    const window = BrowserWindow.fromWebContents(event.sender);
+    const visible = !isAutomatedTest && window?.isVisible() && !window.isMinimized();
+    return usageReaders.get(provider)?.(visible) ?? null;
   });
   registerFilesIpc();
   registerMonitoringIpc();

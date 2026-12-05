@@ -6,6 +6,10 @@ contextBridge.exposeInMainWorld('appApi', Object.freeze({
   getVersion: () => ipcRenderer.invoke('app:get-version')
 }));
 
+contextBridge.exposeInMainWorld('subscriptionUsageApi', Object.freeze({
+  read: provider => ipcRenderer.invoke('subscription-usage:read', provider)
+}));
+
 function subscribe(channel, callback) {
   if (typeof callback !== 'function') {
     throw new TypeError('IPC event callback must be a function.');
