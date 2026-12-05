@@ -675,12 +675,6 @@ function registerShortcutActions() {
     run: () => document.getElementById('filesGroupToggle').click()
   });
   register({
-    id: 'view.toggle-assistant',
-    title: 'Widok: panel AI',
-    defaultKeys: ['Mod+Digit3'],
-    run: () => document.getElementById('assistantToggle').click()
-  });
-  register({
     id: 'terminal.new-tab',
     title: 'Terminal: nowy tab',
     defaultKeys: ['Mod+KeyT'],
@@ -951,11 +945,8 @@ async function createTerminalSession({
   terminal.loadAddon(fitAddon);
   const searchAddon = new SearchAddon.SearchAddon();
   terminal.loadAddon(searchAddon);
-  // CSP locks connect-src down to 'none', so the renderer can't open anything
-  // itself — hand the URL to main over the same validated (http/https-only,
-  // trusted-sender) channel the assistant's source citations already use.
   terminal.loadAddon(new WebLinksAddon.WebLinksAddon((_event, uri) => {
-    window.assistantApi.openSource(uri).catch((error) => console.warn('Failed to open link:', error));
+    window.terminalApi.openLink(uri).catch((error) => console.warn('Failed to open link:', error));
   }));
   terminal.open(container);
   initializeTerminalClipboard(container, terminal);

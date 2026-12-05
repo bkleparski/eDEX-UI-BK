@@ -3,7 +3,7 @@
   "version": "0.4.1",
   "private": true,
   "author": "Bartłomiej Kleparski",
-  "description": "EBARTNET-UI — a multi-platform (macOS, Linux, Windows) terminal with a Tron-inspired HUD, live telemetry, file browser and a multi-provider AI assistant.",
+  "description": "EBARTNET-UI — a multi-platform (macOS, Linux, Windows) terminal with a Tron-inspired HUD, live telemetry, file browser and local AI terminal commands.",
   "keywords": [
     "terminal",
     "electron",
@@ -14,7 +14,7 @@
     "tron",
     "edex-ui",
     "hud",
-    "ai-assistant",
+    "local-ai",
     "ollama",
     "lm-studio",
     "openrouter"
@@ -49,7 +49,6 @@
     "test:visual": "EDEX_VISUAL_TEST=1 electron .",
     "test:tron-golden": "EDEX_VISUAL_TEST=compare electron .",
     "test:tron-golden:update": "EDEX_VISUAL_TEST=update-golden electron .",
-    "test:assistant-ui": "EDEX_ASSISTANT_VISUAL_TEST=1 electron .",
     "test:files": "EDEX_FILES_TEST=1 electron .",
     "test:panes": "EDEX_PANES_TEST=1 electron .",
     "test:shortcuts": "EDEX_SHORTCUTS_TEST=1 electron .",

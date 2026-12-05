@@ -6,18 +6,14 @@
   <a href="#download"><img src="https://img.shields.io/badge/platform-macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-00e5ff?style=flat-square&labelColor=02080a" alt="Platform: macOS, Linux, Windows"></a>
   <a href="package.json"><img src="https://img.shields.io/badge/electron-43.x-00e5ff?style=flat-square&labelColor=02080a" alt="Electron 43"></a>
   <a href="package.json"><img src="https://img.shields.io/badge/node-%E2%89%A522-00e5ff?style=flat-square&labelColor=02080a" alt="Node 22+"></a>
-  <a href="#ai-assistant"><img src="https://img.shields.io/badge/AI-Ollama%20%7C%20LM%20Studio%20%7C%20OpenRouter-ff9f1c?style=flat-square&labelColor=02080a" alt="AI providers"></a>
+  <a href="#terminal-ai-commands"><img src="https://img.shields.io/badge/AI-Ollama%20%7C%20LM%20Studio-ff9f1c?style=flat-square&labelColor=02080a" alt="AI providers"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-8ff8ff?style=flat-square&labelColor=02080a" alt="MIT license"></a>
 </p>
 
 <p align="center">
   <b>A real terminal that looks like it fell out of the Grid.</b><br>
   Native on macOS (Apple Silicon), Linux and Windows, a genuine PTY with iTerm2-style split panes,<br>
-  live system telemetry, a file manager and an AI assistant that runs on your own machine.
-</p>
-
-<p align="center">
-  <img src="docs/assets/features.svg" alt="Real zsh PTY, live telemetry, file browser, AI assistant" width="100%">
+  live system telemetry, a file manager and local AI commands in the desktop shell.
 </p>
 
 ---
@@ -113,12 +109,10 @@ example there the first time that folder is created:
 palette. A malformed file is skipped with a console warning, never a crash, and deleting the
 file behind your selected theme falls back to the default cyan the next time it's read.
 
-**AI assistant, local-first**
-- Chat panel docked next to the terminal, resizable and persistent
-- Four providers: **Ollama**, **LM Studio** (local) · **OpenRouter**, **OpenCode Go** (cloud)
-- Models are discovered dynamically from each provider's catalogue
-- Optional web search through the Brave Search API
-- `ai` and `search` commands available directly inside the shell
+**Terminal AI commands**
+- `ai` runs prompts with Ollama or LM Studio inside a desktop terminal.
+- `search` combines Brave Search with the selected local model.
+- `SETTINGS` manages model selections and provider credentials.
 
 <p align="center">
   <img src="docs/assets/screenshot-panes.png" alt="One tab split into three panes, each running its own zsh" width="100%">
@@ -135,10 +129,6 @@ file — the interface labels are in Polish; the shell is yours.</i></p>
   <img src="docs/assets/screenshot-keyboard.png" alt="On-screen keyboard with the A key lit up" width="100%">
 </p>
 <p align="center"><i>The on-screen keyboard (<code>⇧⌘K</code>) — display-only, it never reads or injects input.</i></p>
-
-<p align="center">
-  <img src="docs/assets/screenshot-assistant.png" alt="AI assistant panel docked next to the terminal" width="100%">
-</p>
 
 ## Keyboard shortcuts
 
@@ -206,7 +196,6 @@ pastes are a common way to run something you didn't mean to.
 | --- | --- |
 | `⌘1` | Toggle the SYSTEM telemetry column |
 | `⌘2` | Toggle the FILE SYSTEM panel |
-| `⌘3` | Toggle the AI ASSISTANT panel |
 | `⇧⌘L` | Toggle the scanline overlay |
 | `⇧⌘S` | Toggle keystroke sounds |
 | `⇧⌘K` | Toggle the on-screen keyboard |
@@ -225,20 +214,13 @@ pastes are a common way to run something you didn't mean to.
 | `⌫` | Move the selection to the Trash |
 | `⇧⌘.` | Show/hide dotfiles |
 
-The FILE SYSTEM and AI panels share the right-hand slot: opening one closes the other.
-Drag the separator (or focus it and use the arrow keys) to rebalance the split; your width
-is remembered.
+Drag the FILE SYSTEM separator or focus it and use the arrow keys to resize the panel.
+The app remembers your preferred width.
 
-## AI assistant
+## Terminal AI commands
 
-| Provider | Endpoint | Available in |
-| --- | --- | --- |
-| Ollama | `http://127.0.0.1:11434` | HUD + terminal |
-| LM Studio | `http://127.0.0.1:1234/v1` | HUD + terminal |
-| OpenRouter | cloud | HUD only |
-| OpenCode Go | cloud | HUD only |
-
-Inside the shell:
+Inside the desktop shell, Ollama uses `http://127.0.0.1:11434` and LM Studio uses
+`http://127.0.0.1:1234/v1`. Select the model for each provider in `SETTINGS`.
 
 ```text
 ai <prompt>             # Ollama
@@ -253,10 +235,6 @@ on Windows, since ConPTY's environment has no Unix socket to hand it — and res
 stripped of ANSI and control sequences before they reach your terminal. Cloud providers are
 deliberately **not** reachable from the shell.
 
-<p align="center">
-  <img src="docs/assets/screenshot-settings.png" alt="Assistant settings: providers, models and API keys" width="100%">
-</p>
-
 ### Configuration and keys
 
 API keys are entered in `SETTINGS`. The desktop app encrypts them with Electron `safeStorage`
@@ -266,8 +244,7 @@ decryption failures stop loading/saving rather than discarding keys or writing p
 Keep access to the OS key store; encrypted settings are not portable to a different account.
 Ad hoc macOS builds may request Keychain access again after an update; Developer ID signing
 is recommended for distribution. The renderer receives configured flags, never key values.
-Conversation history stays in memory. The separate Node/web deployment has no Electron
-Keychain: its settings remain owner-only plaintext in its own data directory.
+The separate Node/web deployment stores settings as owner-only plaintext in its data directory.
 
 ### Update and reinstall on macOS
 
@@ -286,9 +263,8 @@ required for a notarized distribution; local builds use an ad hoc signature by d
 
 ## Platform notes
 
-The terminal, HUD, file manager and AI assistant are the same app everywhere — a handful of
-things are wired to whatever the underlying OS actually exposes, and degrade cleanly where it
-doesn't.
+The terminal, HUD and file manager share a renderer across platforms. Some features depend on
+the operating system.
 
 **macOS**
 - GPU LOAD and per-process ENERGY read Apple-only APIs (`ioreg`, `top -o power`) and simply
@@ -333,9 +309,9 @@ src/
 │   ├── theme-file-validator.js  validates userData/themes/*.json (pure, unit-tested)
 │   ├── format-utils.js        shared sanitizers (safeLabel, finiteNumber, clampPercent, isIpv4)
 │   ├── assistant/             provider registry, agent loop, Brave tool, CLI bridge (Unix socket on macOS/Linux, loopback TCP on Windows)
-│   └── e2e/                   drivers behind npm run test:smoke/visual/files/panes/assistant-ui
+│   └── e2e/                   drivers behind npm run test:smoke/visual/files/panes/shortcuts
 ├── server/
-│   └── index.js               web-mode server — the same terminal/telemetry/files/assistant contract as Electron's IPC, over a WebSocket plus a small static file server; see Web mode & Docker below
+│   └── index.js               web-mode server — the same terminal/telemetry/files/settings contract as Electron's IPC, over a WebSocket plus a small static file server; see Web mode & Docker below
 └── renderer/
     ├── renderer.js             terminal sessions, HUD controls, boot sequence, shortcuts
     ├── terminal-panes.js       split/stack/zoom layout, search, TTY rename, context menu
@@ -343,7 +319,7 @@ src/
     ├── file-browser.js         LIST/DETAILS/TILES, drag-drop, rename, trash
     ├── filesystem-ui.js        file panel toggle, resize, view modes
     ├── panel-resizer.js        the draggable split between the terminal and a side panel
-    ├── assistant-ui.js         AI panel + settings dialog
+    ├── settings-ui.js          settings dialog and provider configuration
     ├── theme.js                built-in + custom accent/colour/typeface presets, persistence
     ├── theme-ui.js             the WYGLĄD controls in SETTINGS
     ├── platform-utils.js       ⌘-vs-Ctrl shortcut mapping and per-platform glyphs — the one place "which OS is this" lives
@@ -368,12 +344,9 @@ network at all. Every outbound request goes through the main process.
 
 ## Web mode & Docker
 
-The renderer has no Electron API calls baked into it — `src/preload.js`'s five globals
-(`terminalApi`, `monitoringApi`, `filesApi`, `settingsApi`, `assistantApi`) are the only surface
-it touches, and every renderer file talks to those, never to Electron directly. `src/server/index.js`
-implements that same contract over a WebSocket instead of `contextBridge`, so the identical UI —
-terminal, telemetry, file manager, assistant — runs in a plain browser tab, on macOS or Linux,
-with no Electron in the loop.
+Web mode uses the same renderer for the terminal, telemetry, file manager and settings.
+`src/server/index.js` serves the renderer and handles requests over a WebSocket on macOS and Linux.
+The desktop app supplies the local bridge for the bundled `ai` and `search` commands.
 
 **Run it directly:**
 
@@ -464,7 +437,7 @@ npm run test:smoke            # boots Electron, verifies the PTY round-trip
 npm run test:files            # file manager + theme behaviour on a temp directory
 npm run test:panes            # split, stack, navigate, resize and close panes
 npm run test:visual           # full UI walkthrough + screenshot diagnostics
-npm run test:assistant-ui     # live assistant run (needs Ollama + LM Studio up)
+npm run test:shortcuts        # keyboard shortcuts, SETTINGS and FILES
 npm run test:providers:local  # Ollama / LM Studio reachability
 npm run test:cli:local        # ai / search shell commands
 npm run test:providers:cloud  # needs OPENROUTER_API_KEY + OPENCODE_GO_API_KEY in env

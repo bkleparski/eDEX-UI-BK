@@ -2,7 +2,7 @@
 
 /* exported createPanelResizer */
 
-// Shared width-drag controller for the side panels (ASSISTANT and FILES).
+// Width-drag controller for the FILES panel.
 // Both panels resize identically — same bounds math, pointer capture,
 // keyboard nudge and localStorage persistence — so the behavior lives here
 // once and each panel supplies only what actually differs: its storage key,

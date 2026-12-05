@@ -2,15 +2,18 @@
 
 // E2E skrótów klawiszowych (EDEX_SHORTCUTS_TEST=1). Panes/visual pokrywają
 // ⌘D ⇧⌘D ⇧⌘↵ ⌥⌘strzałki ⇧⌘W ⌘T ⌘1 ⌘2 ⇧⌘L ⇧⌘S ⇧⌘.; ten test dokłada resztę:
-// ⌘K ⇧⌘K ⌘F (terminal) ⌘3 ⇧⌘H ⇧⌘F (szukaj w projekcie) oraz skróty panelu FILES (⌘F ⇧⌘N ⌘A ⌘C ⌘↑)
+// ⌘K ⇧⌘K ⌘F (terminal) ⇧⌘H ⇧⌘F (szukaj w projekcie) oraz skróty panelu FILES (⌘F ⇧⌘N ⌘A ⌘C ⌘↑)
 // i wspólne klawisze ⌘F (pierwszeństwo FILES, gdy fokus jest w panelu).
 // Zdarzenia idą na `document` jak w pozostałych testach e2e - bez ruchu myszą.
 
-const { app } = require('electron');
+const { app, shell } = require('electron');
 
 function runShortcutsTest(window) {
   window.webContents.once('did-finish-load', () => {
     setTimeout(async () => {
+      const openExternal = shell.openExternal;
+      const openedLinks = [];
+      shell.openExternal = async (url) => { openedLinks.push(url); };
       try {
         const report = await window.webContents.executeJavaScript(`new Promise((resolve, reject) => {
           const started = Date.now();
@@ -74,14 +77,34 @@ function runShortcutsTest(window) {
             evidence.cmdFIgnoredInForeignInput = !visible('terminalSearchBar');
             foreignF.remove();
 
-            // --- ⌘3 panel AI, ⇧⌘H launcher SSH (przełączniki, dwa naciśnięcia = stan wyjściowy)
-            const assistantWas = visible('assistantPanel');
-            press('Digit3');
-            await wait(150);
-            evidence.cmd3TogglesAssistant = visible('assistantPanel') !== assistantWas;
-            press('Digit3');
-            await wait(150);
-            evidence.cmd3Restores = visible('assistantPanel') === assistantWas;
+            evidence.assistantUiAbsent = !document.querySelector('#assistantToggle, #assistantPanel')
+              && !window.actionsApi.list().some((action) => action.id === 'view.toggle-assistant');
+            evidence.cmd3IsUnbound = press('Digit3');
+
+            // SETTINGS still opens, persists local provider selection and returns focus.
+            await waitUntil(() => document.getElementById('settingsStatus').textContent === 'CONFIG LOADED',
+              'konfiguracja SETTINGS');
+            const settingsToggle = document.getElementById('settingsToggle');
+            settingsToggle.focus();
+            settingsToggle.click();
+            const localProvider = document.getElementById('localProvider');
+            evidence.settingsOpens = visible('settingsDialog') && document.activeElement === localProvider;
+            localProvider.value = localProvider.value === 'ollama' ? 'lmstudio' : 'ollama';
+            const expectedProvider = localProvider.value;
+            localProvider.dispatchEvent(new Event('change'));
+            await waitUntil(() => !document.getElementById('settingsStatus').textContent.startsWith('SCANNING'),
+              'odświeżenie modeli SETTINGS');
+            document.getElementById('settingsSave').click();
+            await waitUntil(() => !document.getElementById('settingsSave').disabled, 'zapis SETTINGS');
+            evidence.settingsPersistsLocalProvider = (await window.settingsApi.get()).selection.localProvider === expectedProvider;
+            pressKey(localProvider, 'Escape');
+            evidence.settingsCloses = !visible('settingsDialog') && document.activeElement === settingsToggle;
+            evidence.terminalOpensHttps = (await window.terminalApi.openLink('https://example.test/terminal')).opened === true;
+            evidence.terminalRejectsUnsupportedLink = await window.terminalApi.openLink('file:///tmp/test').then(
+              () => false, (error) => error.message.includes('Unsupported terminal link URL.')
+            );
+
+            // --- ⇧⌘H launcher SSH
             press('KeyH', { shiftKey: true });
             evidence.shiftCmdHOpensSsh = visible('sshDialog');
             press('KeyH', { shiftKey: true });
@@ -176,6 +199,7 @@ function runShortcutsTest(window) {
           };
           step().catch(reject);
         })`);
+        report.httpsLinkReachesSystemBrowser = openedLinks.length === 1 && openedLinks[0] === 'https://example.test/terminal';
         console.log(`Shortcuts diagnostics: ${JSON.stringify(report)}`);
         const failures = Object.entries(report).filter(([, value]) => value !== true).map(([key]) => key);
         if (failures.length) throw new Error(`failed checks: ${failures.join(', ')}`);
@@ -184,6 +208,8 @@ function runShortcutsTest(window) {
       } catch (error) {
         console.error(`Shortcuts test failed: ${error.message}`);
         process.exitCode = 1;
+      } finally {
+        shell.openExternal = openExternal;
       }
       app.quit();
     }, 3_500);

@@ -2,9 +2,8 @@
 
 // Small glue between ConfigStore and ProviderRegistry: register the
 // cloud providers with whatever API key the store currently holds, and
-// normalize/gate errors the same way for every caller. No Electron
-// dependency — shared by src/main.js's registerAssistantIpc and
-// src/server/index.js's HANDLERS.
+// check required credentials before the settings UI queries a provider.
+// Shared by Electron and web mode.
 
 const { PROVIDER_IDS } = require('./contracts');
 const { OpenCodeGoProvider } = require('./opencode-go-provider');
@@ -31,15 +30,4 @@ function requireConfiguredCloudProvider(provider, config) {
   }
 }
 
-function assistantErrorPayload(error) {
-  return {
-    type: 'error',
-    code: error?.code || 'ASSISTANT_ERROR',
-    message: typeof error?.message === 'string' ? error.message : 'Assistant request failed.',
-    provider: error?.provider || null,
-    status: error?.status || null,
-    retryAfter: error?.retryAfter || null
-  };
-}
-
-module.exports = { configureCloudProviders, requireConfiguredCloudProvider, assistantErrorPayload };
+module.exports = { configureCloudProviders, requireConfiguredCloudProvider };

@@ -22,7 +22,7 @@
 
   const elements = Object.fromEntries([
     'filesGroupToggle', 'filesGroupState', 'filesPanel', 'filesClose', 'filesResizer',
-    'assistantPanel', 'fileList', 'fileListColumns', 'fileViewSwitch'
+    'fileList', 'fileListColumns', 'fileViewSwitch'
   ].map((id) => [id, document.getElementById(id)]));
 
   if (!elements.filesPanel || !elements.filesResizer) return;
@@ -38,15 +38,10 @@
     panel: elements.filesPanel,
     resizer: elements.filesResizer,
     workspace: document.querySelector('.workspace'),
-    // Unlike the assistant panel, a hidden FILES panel must not reclaim
-    // width on a window resize while it's closed.
     skipResizeWhenHidden: true
   });
 
   function openFilesPanel() {
-    if (elements.assistantPanel && !elements.assistantPanel.hidden) {
-      document.getElementById('assistantClose')?.click();
-    }
     filesResizer.applyPreferredWidth();
     elements.filesPanel.hidden = false;
     elements.filesGroupToggle.setAttribute('aria-expanded', 'true');
@@ -79,12 +74,6 @@
 
   elements.filesGroupToggle.addEventListener('click', toggleFilesPanel);
   elements.filesClose?.addEventListener('click', closeFilesPanel);
-
-  if (elements.assistantPanel) {
-    new MutationObserver(() => {
-      if (!elements.assistantPanel.hidden && !elements.filesPanel.hidden) closeFilesPanel();
-    }).observe(elements.assistantPanel, { attributes: true, attributeFilter: ['hidden'] });
-  }
 
   function readViewMode() {
     try {

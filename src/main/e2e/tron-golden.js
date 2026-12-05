@@ -62,7 +62,6 @@ const TRON_SELECTORS = Object.freeze([
   '.top-hud .brand-lockup .hud-title',
   '#hudHostname',
   '#sshToggle',
-  '#assistantToggle',
   '#shellStatus',
   '#shellStatusText',
   // Lewy panel: telemetria
@@ -97,12 +96,6 @@ const TRON_SELECTORS = Object.freeze([
   '#fileViewSwitch .view-mode-btn.is-on',
   '#fileBrowserCwd',
   '#fileStatusBar',
-  // Prawy panel: asystent AI
-  '#assistantPanel',
-  '#assistantPanelTitle',
-  '#hudProvider',
-  '#assistantPrompt',
-  '#assistantSubmit',
   // Dolny HUD
   '.bottom-hud',
   '.input-route',
@@ -286,7 +279,7 @@ async function takeStableSnapshot(webContents, { tokenNames, includeInlineTokens
 async function runTronGolden(window, mode) {
   const ready = await waitForRendererCondition(window.webContents, READY_EXPRESSION, { timeoutMs: 30_000 });
   if (!ready) throw new Error('HUD nie osiągnął stanu gotowości (boot-complete + LINK ONLINE) w 30 s');
-  // Asynchroniczne dociągnięcia po starcie (ustawienia asystenta, katalog
+  // Asynchroniczne dociągnięcia po starcie (ustawienia modeli, katalog
   // motywów, pierwsza próbka telemetrii) - niech zdążą się rozstrzygnąć.
   await delay(1_500);
   const file = goldenPath();

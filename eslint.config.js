@@ -7,7 +7,7 @@ const globals = require('globals');
 // modules) — see src/renderer/index.html. Six of them (theme.js,
 // telemetry-ui.js, terminal-panes.js, file-browser.js, panel-resizer.js,
 // renderer.js) declare top-level functions/consts that other renderer
-// scripts call as bare globals; the others (assistant-ui.js, filesystem-ui.js,
+// scripts call as bare globals; the others (settings-ui.js, filesystem-ui.js,
 // theme-ui.js, ssh-launcher.js, actions.js, tabs.js) wrap everything in an
 // IIFE and only ever *consume* those globals.
 //
@@ -507,14 +507,14 @@ module.exports = [
     rules: rendererRules
   },
   {
-    // assistant-ui.js, filesystem-ui.js, theme-ui.js, ssh-launcher.js,
+    // settings-ui.js, filesystem-ui.js, theme-ui.js, ssh-launcher.js,
     // actions.js and tabs.js each wrap their whole body in an IIFE — they only
     // ever *consume* the shared renderer globals, never declare any of them, so
     // no filtering needed here. actions.js / tabs.js expose window.actionsApi /
     // window.tabsApi instead (like window.themeApi), so their former bare
     // globals (terminalSessions, activeSessionId, ...) are no longer declared.
     files: [
-      'src/renderer/assistant-ui.js', 'src/renderer/filesystem-ui.js', 'src/renderer/theme-ui.js',
+      'src/renderer/settings-ui.js', 'src/renderer/filesystem-ui.js', 'src/renderer/theme-ui.js',
       'src/renderer/source-control.js', 'src/renderer/project-search.js', 'src/renderer/command-palette.js', 'src/renderer/ssh-launcher.js', 'src/renderer/actions.js', 'src/renderer/tabs.js'
     ],
     languageOptions: {

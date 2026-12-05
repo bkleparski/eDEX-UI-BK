@@ -5,7 +5,7 @@
 // and opens `ssh -- <alias>` in a new tab (Enter / click) or side-by-side
 // split (Shift+Enter / SPLIT button).
 //
-// Self-contained IIFE — mirrors assistant-ui.js and theme-ui.js.
+// Self-contained IIFE — mirrors settings-ui.js and theme-ui.js.
 
 (() => {
   const SAFE_SSH_ALIAS = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;

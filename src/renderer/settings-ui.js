@@ -1,24 +1,9 @@
 'use strict';
 
 (() => {
-  if (!window.assistantApi || !window.settingsApi) return;
+  if (!window.settingsApi) return;
 
-  const assistantTestMode = new URLSearchParams(window.location.search).get('test') === 'assistant';
   const CLOUD_PROVIDERS = new Set(['openrouter', 'opencode-go', 'hermes']);
-  const ASSISTANT_WIDTH_KEY = 'edex.assistant.width.v1';
-  const ASSISTANT_DEFAULT_WIDTH = 390;
-  const ASSISTANT_MIN_WIDTH = 300;
-  const TERMINAL_MIN_WIDTH = 430;
-  if (assistantTestMode) {
-    try {
-      if (window.sessionStorage.getItem('edex.assistant.width-test-reset') !== '1') {
-        window.localStorage.removeItem(ASSISTANT_WIDTH_KEY);
-        window.sessionStorage.setItem('edex.assistant.width-test-reset', '1');
-      }
-    } catch {
-      // The visual test will report unavailable storage through its assertions.
-    }
-  }
   const providerLabels = {
     ollama: 'OLLAMA',
     lmstudio: 'LM STUDIO',
@@ -27,41 +12,16 @@
     hermes: 'HERMES / AGENT'
   };
   const elements = Object.fromEntries([
-    'assistantToggle', 'settingsToggle', 'assistantPanel', 'assistantClose', 'hudProvider', 'hudModel',
-    'newConversation', 'assistantStatus', 'assistantMessages', 'assistantEmpty', 'assistantForm',
-    'assistantPrompt', 'assistantSearchMode', 'assistantCancel', 'assistantSubmit', 'settingsDialog',
-    'settingsClose', 'settingsSave', 'settingsStatus', 'localProvider', 'localModel', 'braveApiKey',
+    'settingsToggle', 'settingsDialog', 'settingsClose', 'settingsSave', 'settingsStatus',
+    'localProvider', 'localModel', 'braveApiKey',
     'openRouterApiKey', 'openCodeGoApiKey', 'openRouterModel', 'openCodeGoModel', 'braveState',
-    'openRouterState', 'openCodeGoState', 'hermesUrl', 'hermesApiKey', 'hermesModel', 'hermesState', 'assistantResizer'
+    'openRouterState', 'openCodeGoState', 'hermesUrl', 'hermesApiKey', 'hermesModel', 'hermesState'
   ].map((id) => [id, document.getElementById(id)]));
 
   const state = {
     config: null,
-    models: new Map(),
-    conversationId: newId('thread'),
-    activeRequestId: null,
-    assistantMessage: null,
-    sourceList: null,
     settingsReturnFocus: null
   };
-
-  const assistantResizer = createPanelResizer({
-    storageKey: ASSISTANT_WIDTH_KEY,
-    defaultWidth: ASSISTANT_DEFAULT_WIDTH,
-    minWidth: ASSISTANT_MIN_WIDTH,
-    terminalMinWidth: TERMINAL_MIN_WIDTH,
-    cssVariable: '--assistant-panel-width',
-    resizingBodyClass: 'assistant-resizing',
-    datasetWidthKey: 'assistantPanelWidth',
-    panel: elements.assistantPanel,
-    resizer: elements.assistantResizer,
-    workspace: document.querySelector('.workspace')
-  });
-
-  function newId(prefix) {
-    const suffix = window.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`;
-    return `${prefix}-${suffix}`;
-  }
 
   function setStatus(element, text, status = 'ready') {
     element.textContent = text;
@@ -95,7 +55,7 @@
       option.selected = true;
       select.add(option);
       select.disabled = true;
-      return '';
+      return;
     }
     select.disabled = false;
     for (const model of models) {
@@ -108,27 +68,23 @@
       ? selectedId
       : available[0].id;
     select.value = wanted;
-    return wanted;
   }
 
-  async function loadModels(provider, { select, selectedId, status = elements.settingsStatus } = {}) {
+  async function loadModels(provider, { select, selectedId }) {
+    const status = elements.settingsStatus;
     if (!credentialAvailable(provider)) {
       fillSelect(select, [], '', provider === 'hermes' ? 'URL + API KEY REQUIRED' : 'API KEY REQUIRED');
-      return [];
+      return;
     }
     select.disabled = true;
     setStatus(status, `SCANNING ${providerLabels[provider]}`);
     try {
-      const models = await window.assistantApi.listModels(provider);
-      state.models.set(provider, models);
+      const models = await window.settingsApi.listModels(provider);
       fillSelect(select, models, selectedId);
       setStatus(status, `${models.filter((model) => model.available !== false).length} MODELS READY`);
-      return models;
     } catch (error) {
-      state.models.delete(provider);
       fillSelect(select, [], '', 'PROVIDER OFFLINE');
       setStatus(status, errorText(error), 'error');
-      return [];
     }
   }
 
@@ -139,54 +95,6 @@
   async function refreshLocalModels() {
     const provider = elements.localProvider.value;
     return loadModels(provider, { select: elements.localModel, selectedId: activeLocalModelSelect() });
-  }
-
-  async function refreshHudModels({ persistFallback = true } = {}) {
-    const provider = elements.hudProvider.value;
-    const selected = state.config?.selection.models[provider] || '';
-    const models = await loadModels(provider, {
-      select: elements.hudModel,
-      selectedId: selected,
-      status: elements.assistantStatus
-    });
-    if (models.length && persistFallback && elements.hudModel.value !== selected) {
-      state.config = await window.settingsApi.update({ selection: { models: { [provider]: elements.hudModel.value } } });
-    }
-  }
-
-  function resetConversation({ clear = true } = {}) {
-    if (state.activeRequestId) window.assistantApi.cancel(state.activeRequestId);
-    window.assistantApi.reset(state.conversationId);
-    state.conversationId = newId('thread');
-    state.activeRequestId = null;
-    state.assistantMessage = null;
-    state.sourceList = null;
-    if (clear) {
-      elements.assistantMessages.replaceChildren(elements.assistantEmpty);
-      elements.assistantEmpty.hidden = false;
-    }
-    setBusy(false);
-    setStatus(elements.assistantStatus, 'NEW THREAD READY');
-  }
-
-  function openAssistant() {
-    assistantResizer.applyPreferredWidth();
-    elements.assistantPanel.hidden = false;
-    elements.assistantToggle.setAttribute('aria-expanded', 'true');
-    document.body.dataset.assistantPanelOpen = 'true';
-    document.body.dataset.assistantToggleCount = String((Number(document.body.dataset.assistantToggleCount) || 0) + 1);
-    requestAnimationFrame(() => {
-      window.dispatchEvent(new Event('resize'));
-      elements.assistantPrompt.focus();
-    });
-  }
-
-  function closeAssistant() {
-    elements.assistantPanel.hidden = true;
-    elements.assistantToggle.setAttribute('aria-expanded', 'false');
-    document.body.dataset.assistantPanelOpen = 'false';
-    document.body.dataset.assistantToggleCount = String((Number(document.body.dataset.assistantToggleCount) || 0) + 1);
-    window.dispatchEvent(new Event('resize'));
   }
 
   function openSettings() {
@@ -208,7 +116,6 @@
     try {
       state.config = await window.settingsApi.get();
       elements.localProvider.value = state.config.selection.localProvider;
-      elements.hudProvider.value = state.config.selection.hudProvider;
       elements.hermesUrl.value = state.config.endpoints.hermesUrl;
       setCredentialState(elements.braveState, state.config.credentials.braveConfigured);
       setCredentialState(elements.openRouterState, state.config.credentials.openRouterConfigured);
@@ -222,13 +129,11 @@
         state.config.credentials.openCodeGoConfigured
           ? loadModels('opencode-go', { select: elements.openCodeGoModel, selectedId: state.config.selection.models['opencode-go'] })
           : Promise.resolve(fillSelect(elements.openCodeGoModel, [], '', 'API KEY REQUIRED')),
-        loadModels('hermes', { select: elements.hermesModel, selectedId: state.config.selection.models.hermes }),
-        refreshHudModels({ persistFallback: false })
+        loadModels('hermes', { select: elements.hermesModel, selectedId: state.config.selection.models.hermes })
       ]);
       setStatus(elements.settingsStatus, 'CONFIG LOADED');
     } catch (error) {
       setStatus(elements.settingsStatus, errorText(error), 'error');
-      setStatus(elements.assistantStatus, 'CONFIG UNAVAILABLE', 'error');
     }
   }
 
@@ -267,7 +172,6 @@
       setCredentialState(elements.hermesState, credentialAvailable('hermes'));
       setStatus(elements.settingsStatus, 'CONFIG SAVED');
       await loadModels('hermes', { select: elements.hermesModel, selectedId: state.config.selection.models.hermes });
-      await refreshHudModels();
     } catch (error) {
       setStatus(elements.settingsStatus, errorText(error), 'error');
     } finally {
@@ -311,7 +215,7 @@
     setStatus(elements.settingsStatus, `TESTING ${providerLabels[provider]}`);
     try {
       await persistTypedCredential(provider);
-      const result = await window.assistantApi.testProvider(provider);
+      const result = await window.settingsApi.testProvider(provider);
       const message = result.catalogOnly
         ? `CATALOG READY / ${result.modelCount} MODELS / KEY NOT BILLING VALIDATED`
         : `LINK VERIFIED / ${result.modelCount ?? 'KEY'} READY`;
@@ -321,112 +225,6 @@
     }
   }
 
-  function addMessage(role, content = '') {
-    elements.assistantEmpty.hidden = true;
-    if (elements.assistantEmpty.parentElement) elements.assistantEmpty.remove();
-    const item = document.createElement('li');
-    item.className = 'chat-message';
-    item.dataset.role = role;
-    const meta = document.createElement('div');
-    meta.className = 'chat-message__meta';
-    const label = document.createElement('span');
-    label.textContent = role === 'user' ? 'OPERATOR' : providerLabels[elements.hudProvider.value];
-    const time = document.createElement('time');
-    time.textContent = new Date().toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' });
-    meta.append(label, time);
-    const body = document.createElement('p');
-    body.className = 'chat-message__body';
-    body.textContent = content;
-    item.append(meta, body);
-    elements.assistantMessages.append(item);
-    elements.assistantMessages.scrollTop = elements.assistantMessages.scrollHeight;
-    return { item, body };
-  }
-
-  function renderSources(sources) {
-    if (!state.assistantMessage || !Array.isArray(sources)) return;
-    if (!state.sourceList) {
-      state.sourceList = document.createElement('div');
-      state.sourceList.className = 'chat-sources';
-      state.assistantMessage.item.append(state.sourceList);
-    }
-    const known = new Set([...state.sourceList.children].map((button) => button.dataset.url));
-    for (const source of sources) {
-      if (!source?.url || known.has(source.url)) continue;
-      known.add(source.url);
-      const button = document.createElement('button');
-      button.className = 'chat-source';
-      button.type = 'button';
-      button.dataset.url = source.url;
-      button.textContent = `SOURCE / ${source.title || source.url}`;
-      button.title = source.url;
-      button.addEventListener('click', () => window.assistantApi.openSource(source.url).catch(() => {}));
-      state.sourceList.append(button);
-    }
-  }
-
-  function setBusy(busy) {
-    elements.assistantSubmit.disabled = busy;
-    elements.assistantPrompt.disabled = busy;
-    elements.hudProvider.disabled = busy;
-    elements.hudModel.disabled = busy;
-    elements.assistantCancel.hidden = !busy;
-  }
-
-  async function submitPrompt(event) {
-    event.preventDefault();
-    const prompt = elements.assistantPrompt.value.trim();
-    if (!prompt || state.activeRequestId || !elements.hudModel.value) return;
-    const requestId = newId('hud');
-    state.activeRequestId = requestId;
-    state.sourceList = null;
-    addMessage('user', prompt);
-    state.assistantMessage = addMessage('assistant', '');
-    elements.assistantPrompt.value = '';
-    setBusy(true);
-    setStatus(elements.assistantStatus, 'INFERENCE ACTIVE');
-    try {
-      await window.assistantApi.start({
-        requestId,
-        conversationId: state.conversationId,
-        prompt,
-        mode: elements.assistantSearchMode.checked ? 'search' : 'chat'
-      });
-    } catch (error) {
-      if (state.activeRequestId === requestId && !state.assistantMessage.body.textContent) {
-        state.assistantMessage.body.textContent = errorText(error);
-      }
-    } finally {
-      if (state.activeRequestId === requestId) {
-        state.activeRequestId = null;
-        setBusy(false);
-      }
-    }
-  }
-
-  function handleAssistantEvent(event) {
-    if (!event || event.requestId !== state.activeRequestId || !state.assistantMessage) return;
-    if (event.type === 'text-delta') {
-      state.assistantMessage.body.textContent += event.text || '';
-      elements.assistantMessages.scrollTop = elements.assistantMessages.scrollHeight;
-    } else if (event.type === 'tool-start') {
-      setStatus(elements.assistantStatus, `SEARCH / ${event.query || 'WEB'}`);
-    } else if (event.type === 'sources') {
-      renderSources(event.sources);
-    } else if (event.type === 'done') {
-      if (!state.assistantMessage.body.textContent && event.content) state.assistantMessage.body.textContent = event.content;
-      renderSources(event.sources);
-      setStatus(elements.assistantStatus, 'RESPONSE COMPLETE');
-    } else if (event.type === 'error') {
-      if (!state.assistantMessage.body.textContent) state.assistantMessage.body.textContent = event.message || 'REQUEST FAILED';
-      setStatus(elements.assistantStatus, event.code || 'REQUEST FAILED', 'error');
-    }
-  }
-
-  elements.assistantToggle.addEventListener('click', () => {
-    if (elements.assistantPanel.hidden) openAssistant(); else closeAssistant();
-  });
-  elements.assistantClose.addEventListener('click', closeAssistant);
   elements.settingsToggle.addEventListener('click', openSettings);
   elements.settingsClose.addEventListener('click', closeSettings);
   elements.settingsDialog.addEventListener('click', (event) => {
@@ -434,22 +232,6 @@
   });
   elements.localProvider.addEventListener('change', refreshLocalModels);
   elements.settingsSave.addEventListener('click', saveSettings);
-  elements.newConversation.addEventListener('click', () => resetConversation());
-  elements.assistantForm.addEventListener('submit', submitPrompt);
-  elements.assistantCancel.addEventListener('click', () => {
-    if (state.activeRequestId) window.assistantApi.cancel(state.activeRequestId);
-    setStatus(elements.assistantStatus, 'CANCELLING');
-  });
-  elements.hudProvider.addEventListener('change', async () => {
-    resetConversation();
-    state.config = await window.settingsApi.update({ selection: { hudProvider: elements.hudProvider.value } });
-    await refreshHudModels();
-  });
-  elements.hudModel.addEventListener('change', async () => {
-    resetConversation();
-    const provider = elements.hudProvider.value;
-    state.config = await window.settingsApi.update({ selection: { models: { [provider]: elements.hudModel.value } } });
-  });
   for (const button of document.querySelectorAll('[data-refresh-provider]')) {
     button.addEventListener('click', () => refreshSettingsProvider(button.dataset.refreshProvider));
   }
@@ -463,7 +245,5 @@
     }
   });
 
-  window.assistantApi.onEvent(handleAssistantEvent);
-  assistantResizer.initialize();
   loadSettings();
 })();

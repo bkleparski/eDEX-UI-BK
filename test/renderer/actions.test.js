@@ -410,7 +410,6 @@ test('inwentarz skrótów w createActionRegistry = klawisze sprzed refaktoru, be
     'files.toggle-dotfiles': ['Mod+Shift+Period'],
     'view.toggle-system': ['Mod+Digit1'],
     'view.toggle-files': ['Mod+Digit2'],
-    'view.toggle-assistant': ['Mod+Digit3'],
     'terminal.new-tab': ['Mod+KeyT']
   });
 

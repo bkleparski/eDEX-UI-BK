@@ -17,6 +17,7 @@ function subscribe(channel, callback) {
 }
 
 contextBridge.exposeInMainWorld('terminalApi', Object.freeze({
+  openLink: (url) => ipcRenderer.invoke('terminal:open-link', { url }),
   start: (sessionId, dimensions) => ipcRenderer.invoke('terminal:start', { sessionId, ...dimensions }),
   write: (sessionId, data) => ipcRenderer.send('terminal:write', { sessionId, data }),
   resize: (sessionId, cols, rows) => ipcRenderer.send('terminal:resize', { sessionId, cols, rows }),
@@ -90,17 +91,9 @@ contextBridge.exposeInMainWorld('themesApi', Object.freeze({
 
 contextBridge.exposeInMainWorld('settingsApi', Object.freeze({
   get: () => ipcRenderer.invoke('settings:get'),
-  update: (patch) => ipcRenderer.invoke('settings:update', patch)
-}));
-
-contextBridge.exposeInMainWorld('assistantApi', Object.freeze({
-  listModels: (provider) => ipcRenderer.invoke('assistant:list-models', { provider }),
-  testProvider: (provider) => ipcRenderer.invoke('assistant:test-provider', { provider }),
-  start: (request) => ipcRenderer.invoke('assistant:start', request),
-  cancel: (requestId) => ipcRenderer.send('assistant:cancel', { requestId }),
-  reset: (conversationId) => ipcRenderer.send('assistant:reset', { conversationId }),
-  openSource: (url) => ipcRenderer.invoke('assistant:open-source', { url }),
-  onEvent: (callback) => subscribe('assistant:event', callback)
+  update: (patch) => ipcRenderer.invoke('settings:update', patch),
+  listModels: (provider) => ipcRenderer.invoke('settings:list-models', { provider }),
+  testProvider: (provider) => ipcRenderer.invoke('settings:test-provider', { provider })
 }));
 
 // Electron has every OS-level feature — see src/renderer/web-preload.js's

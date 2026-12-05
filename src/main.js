@@ -2,7 +2,6 @@
 
 const { sanitizePtyEnv } = require('./main/pty-env');
 const { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, safeStorage, shell } = require('electron');
-const { randomUUID } = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -12,7 +11,7 @@ const { AssistantService } = require('./main/assistant/assistant-service');
 const { LMStudioProvider } = require('./main/assistant/lmstudio-provider');
 const { LocalCliBridge } = require('./main/assistant/local-cli-bridge');
 const { OllamaProvider } = require('./main/assistant/ollama-provider');
-const { configureCloudProviders, requireConfiguredCloudProvider, assistantErrorPayload } = require('./main/assistant/orchestration');
+const { configureCloudProviders, requireConfiguredCloudProvider } = require('./main/assistant/orchestration');
 const { ProviderRegistry } = require('./main/assistant/provider-registry');
 const { saveClipboardImage } = require('./main/clipboard-image');
 const { ConfigStore } = require('./main/config-store');
@@ -37,13 +36,12 @@ const isSmokeTest = process.env.EDEX_SMOKE_TEST === '1';
 const visualTestMode = process.env.EDEX_VISUAL_TEST;
 const isTronGoldenTest = ['compare', 'update-golden'].includes(visualTestMode);
 const isVisualTest = visualTestMode === '1' || isTronGoldenTest;
-const isAssistantVisualTest = process.env.EDEX_ASSISTANT_VISUAL_TEST === '1';
 const forceOfflineTest = process.env.EDEX_FORCE_OFFLINE_TEST === '1';
 const isFilesTest = process.env.EDEX_FILES_TEST === '1';
 const isPanesTest = process.env.EDEX_PANES_TEST === '1';
 const isShortcutsTest = process.env.EDEX_SHORTCUTS_TEST === '1';
 const isStorageTest = ['1', 'verify'].includes(process.env.EDEX_STORAGE_TEST);
-const isAutomatedTest = isSmokeTest || isVisualTest || isAssistantVisualTest || isFilesTest || isPanesTest || isShortcutsTest || isStorageTest;
+const isAutomatedTest = isSmokeTest || isVisualTest || isFilesTest || isPanesTest || isShortcutsTest || isStorageTest;
 const visualTestWidth = Math.max(960, Number.parseInt(process.env.EDEX_VISUAL_WIDTH, 10) || 1440);
 const visualTestHeight = Math.max(640, Number.parseInt(process.env.EDEX_VISUAL_HEIGHT, 10) || 900);
 const minimumVisualTerminalWidthWithFilesPanel = visualTestWidth < 1200 ? 260 : 350;
@@ -57,13 +55,11 @@ const visualBrowserLargeImage = path.join(visualBrowserChild, 'too-large.png');
 const terminals = new Map();
 const terminalMetadataSessions = new Map();
 const monitoringSessions = new Map();
-const assistantRequests = new Map();
 const fileWatchers = new Map();
 const fileWatcherCleanupRegistered = new WeakSet();
 const FILE_WATCH_DEBOUNCE_MS = 200;
 let configStore;
 let providerRegistry;
-let assistantService;
 let localCliBridge;
 let smokeTimeout;
 let gracefulShutdownStarted = false;
@@ -84,7 +80,7 @@ const IMAGE_PREVIEW_MAX_SOURCE_DIMENSION = 480;
 const imagePreviewCache = createImagePreviewCache();
 
 if (isAutomatedTest) {
-  const testKind = isStorageTest ? 'storage' : isSmokeTest ? 'smoke' : isAssistantVisualTest ? 'assistant' : isFilesTest ? 'files' : 'visual';
+  const testKind = isStorageTest ? 'storage' : isSmokeTest ? 'smoke' : isFilesTest ? 'files' : 'visual';
   app.setPath('userData', path.join(os.tmpdir(), `edex-ui-bk-${testKind}-${process.pid}`));
   if (isStorageTest && process.env.EDEX_STORAGE_TEST === 'verify') {
     const testDirectory = process.env.EDEX_STORAGE_TEST_DIR;
@@ -286,6 +282,19 @@ function registerMonitoringIpc() {
 }
 
 function registerTerminalIpc() {
+  ipcMain.handle('terminal:open-link', async (event, payload = {}) => {
+    requireTrustedSender(event);
+    let target;
+    try {
+      target = new URL(payload.url);
+    } catch {
+      throw new Error('Invalid terminal link URL.');
+    }
+    if (!['http:', 'https:'].includes(target.protocol)) throw new Error('Unsupported terminal link URL.');
+    await shell.openExternal(target.href);
+    return { opened: true };
+  });
+
   ipcMain.handle('terminal:start', (event, options = {}) => {
     requireTrustedSender(event);
     const sessionId = validSessionId(options.sessionId);
@@ -695,23 +704,6 @@ function registerFilesIpc() {
   });
 }
 
-function assistantRequestMap(webContents) {
-  let requests = assistantRequests.get(webContents.id);
-  if (!requests) {
-    requests = new Map();
-    assistantRequests.set(webContents.id, requests);
-    webContents.once('destroyed', () => disposeAssistantRequests(webContents.id));
-  }
-  return requests;
-}
-
-function disposeAssistantRequests(webContentsId) {
-  const requests = assistantRequests.get(webContentsId);
-  if (!requests) return;
-  for (const controller of requests.values()) controller.abort();
-  assistantRequests.delete(webContentsId);
-}
-
 function themesDirectory() {
   return path.join(app.getPath('userData'), THEMES_DIR_NAME);
 }
@@ -723,7 +715,7 @@ function registerThemesIpc() {
   });
 }
 
-function registerAssistantIpc() {
+function registerSettingsIpc() {
   ipcMain.handle('settings:get', (event) => {
     requireTrustedSender(event);
     return configStore.getPublic();
@@ -736,7 +728,7 @@ function registerAssistantIpc() {
     return updated;
   });
 
-  ipcMain.handle('assistant:list-models', async (event, payload = {}) => {
+  ipcMain.handle('settings:list-models', async (event, payload = {}) => {
     requireTrustedSender(event);
     const provider = payload.provider;
     const config = configureCloudProviders(configStore, providerRegistry);
@@ -744,7 +736,7 @@ function registerAssistantIpc() {
     return providerRegistry.listModels(provider);
   });
 
-  ipcMain.handle('assistant:test-provider', async (event, payload = {}) => {
+  ipcMain.handle('settings:test-provider', async (event, payload = {}) => {
     requireTrustedSender(event);
     const providerId = payload.provider;
     const config = configureCloudProviders(configStore, providerRegistry);
@@ -753,65 +745,6 @@ function registerAssistantIpc() {
     if (typeof provider.testConnection === 'function') return provider.testConnection();
     const models = await provider.listModels();
     return { ok: true, modelCount: models.length };
-  });
-
-  ipcMain.handle('assistant:start', async (event, payload = {}) => {
-    requireTrustedSender(event);
-    const config = configureCloudProviders(configStore, providerRegistry);
-    const provider = config.selection.hudProvider;
-    const model = config.selection.models[provider];
-    requireConfiguredCloudProvider(provider, config);
-    if (!model) throw new Error(`No active model selected for ${provider}.`);
-    const requestId = typeof payload.requestId === 'string' && /^[a-zA-Z0-9-]{1,80}$/.test(payload.requestId)
-      ? payload.requestId
-      : `hud-${randomUUID()}`;
-    const requests = assistantRequestMap(event.sender);
-    if (requests.has(requestId)) throw new Error('Assistant request ID is already active.');
-    const controller = new AbortController();
-    requests.set(requestId, controller);
-    const send = (assistantEvent) => {
-      if (!event.sender.isDestroyed()) event.sender.send('assistant:event', assistantEvent);
-    };
-    try {
-      return await assistantService.run({
-        requestId,
-        conversationId: payload.conversationId,
-        prompt: payload.prompt,
-        mode: payload.mode,
-        surface: 'hud',
-        provider,
-        model
-      }, { signal: controller.signal, onEvent: send });
-    } catch (error) {
-      const failure = assistantErrorPayload(error);
-      send({ requestId, ...failure });
-      return { ok: false, requestId, error: failure };
-    } finally {
-      requests.delete(requestId);
-    }
-  });
-
-  ipcMain.on('assistant:cancel', (event, payload = {}) => {
-    if (!isTrustedSender(event) || typeof payload.requestId !== 'string') return;
-    assistantRequests.get(event.sender.id)?.get(payload.requestId)?.abort();
-  });
-
-  ipcMain.on('assistant:reset', (event, payload = {}) => {
-    if (!isTrustedSender(event) || typeof payload.conversationId !== 'string') return;
-    assistantService.resetConversation(payload.conversationId);
-  });
-
-  ipcMain.handle('assistant:open-source', async (event, payload = {}) => {
-    requireTrustedSender(event);
-    let target;
-    try {
-      target = new URL(payload.url);
-    } catch {
-      throw new Error('Invalid source URL.');
-    }
-    if (!['http:', 'https:'].includes(target.protocol)) throw new Error('Unsupported source URL.');
-    await shell.openExternal(target.href);
-    return { opened: true };
   });
 }
 
@@ -836,8 +769,8 @@ function createWindow() {
     // The UI can still open when OS secret storage is unavailable.
   }
   const window = new BrowserWindow({
-    width: isVisualTest || isAssistantVisualTest ? visualTestWidth : 1440,
-    height: isVisualTest || isAssistantVisualTest ? visualTestHeight : 900,
+    width: isVisualTest ? visualTestWidth : 1440,
+    height: isVisualTest ? visualTestHeight : 900,
     minWidth: 960,
     minHeight: 640,
     center: true,
@@ -860,7 +793,7 @@ function createWindow() {
   });
   if (isSmokeTest) require('./main/e2e/smoke-test').verifyLightStartup(window);
 
-  // The HUD is local-only. Links use the validated assistant:open-source IPC.
+  // The HUD is local-only. Links use the validated terminal:open-link IPC.
   window.webContents.on('will-navigate', (event) => event.preventDefault());
   window.webContents.on('will-frame-navigate', (event) => event.preventDefault());
   window.webContents.on('will-attach-webview', (event) => event.preventDefault());
@@ -871,7 +804,7 @@ function createWindow() {
   window.loadFile(
     path.join(__dirname, 'renderer', 'index.html'),
     isAutomatedTest
-      ? { query: { test: isSmokeTest ? 'smoke' : isAssistantVisualTest ? 'assistant' : isFilesTest ? 'files' : isPanesTest ? 'panes' : isShortcutsTest ? 'shortcuts' : 'visual' } }
+      ? { query: { test: isSmokeTest ? 'smoke' : isFilesTest ? 'files' : isPanesTest ? 'panes' : isShortcutsTest ? 'shortcuts' : 'visual' } }
       : undefined
   );
 
@@ -888,10 +821,6 @@ function createWindow() {
       visualBrowserLargeImage, visualTestWidth, visualTestHeight,
       minimumVisualTerminalWidthWithFilesPanel, minimumVisualFileListHeight, forceOfflineTest
     });
-  }
-
-  if (isAssistantVisualTest) {
-    require('./main/e2e/assistant-test').runAssistantVisualTest(window);
   }
 
   if (isFilesTest) {
@@ -944,7 +873,7 @@ app.whenReady().then(async () => {
   configStore = new ConfigStore(app.getPath('userData'), { secretStorage: safeStorage });
   providerRegistry = new ProviderRegistry([new OllamaProvider(), new LMStudioProvider()]);
   configureCloudProviders(configStore, providerRegistry);
-  assistantService = new AssistantService({ registry: providerRegistry, configStore });
+  const assistantService = new AssistantService({ registry: providerRegistry, configStore });
   localCliBridge = new LocalCliBridge({ userDataPath: app.getPath('userData'), assistantService, configStore });
   try {
     await localCliBridge.start();
@@ -958,7 +887,7 @@ app.whenReady().then(async () => {
   });
   registerFilesIpc();
   registerMonitoringIpc();
-  registerAssistantIpc();
+  registerSettingsIpc();
   registerThemesIpc();
   createWindow();
 
@@ -987,9 +916,6 @@ app.on('before-quit', (event) => {
   }
   for (const webContentsId of monitoringSessions.keys()) {
     disposeMonitoring(webContentsId);
-  }
-  for (const webContentsId of assistantRequests.keys()) {
-    disposeAssistantRequests(webContentsId);
   }
   localCliBridge?.stop().catch((error) => console.error(`Cannot stop local assistant CLI bridge: ${error.message}`));
   setTimeout(() => app.exit(process.exitCode || 0), 250);

@@ -21,10 +21,9 @@ const pty = require('node-pty');
 const { WebSocketServer } = require('ws');
 const { version: appVersion } = require('../../package.json');
 const { configuredOrigins, createRequestAuth } = require('./request-auth');
-const { AssistantService } = require('../main/assistant/assistant-service');
 const { LMStudioProvider } = require('../main/assistant/lmstudio-provider');
 const { OllamaProvider } = require('../main/assistant/ollama-provider');
-const { configureCloudProviders, requireConfiguredCloudProvider, assistantErrorPayload } = require('../main/assistant/orchestration');
+const { configureCloudProviders, requireConfiguredCloudProvider } = require('../main/assistant/orchestration');
 const { ProviderRegistry } = require('../main/assistant/provider-registry');
 const { ConfigStore } = require('../main/config-store');
 const {
@@ -101,16 +100,8 @@ const MIME_TYPES = new Map([
 fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
 ensureThemesDirectory(THEMES_DIR);
 
-// One shared instance for the whole process — settings and assistant
-// conversations are server-wide, not per-browser-tab (there's exactly one
-// "web" user; each connection is just another tab open on the same session,
-// same as two Electron windows would share one app-wide config on disk).
-// LocalCliBridge (Electron's `search --lms` CLI shortcut, wired into the PTY
-// environment) has no web equivalent and is intentionally left out — see the
-// phase report.
 const configStore = new ConfigStore(DATA_DIR);
 const providerRegistry = new ProviderRegistry([new OllamaProvider(), new LMStudioProvider()]);
-const assistantService = new AssistantService({ registry: providerRegistry, configStore });
 
 function validSessionId(value) {
   return typeof value === 'string' && /^tty-[0-9]{2}$/.test(value) ? value : null;
@@ -236,8 +227,7 @@ function createConnectionState(ws) {
     monitoringTimer: null,
     monitoringInFlight: false,
     fileWatcher: null,
-    imagePreviewCache: createImagePreviewCache(),
-    assistantRequests: new Map()
+    imagePreviewCache: createImagePreviewCache()
   };
 }
 
@@ -306,8 +296,6 @@ function disposeConnection(state) {
   clearInterval(state.monitoringTimer);
   for (const sessionId of [...state.terminals.keys()]) disposeTerminal(state, sessionId);
   disposeFileWatcher(state);
-  for (const controller of state.assistantRequests.values()) controller.abort();
-  state.assistantRequests.clear();
   state.projectSearch?.cancel();
 }
 
@@ -416,44 +404,6 @@ async function handleFilesMkdir(state, [parentPath, name]) {
   if (await pathExists(destination)) throw new Error('That folder already exists.');
   await fs.promises.mkdir(destination);
   return { status: 'ok', target: destination };
-}
-
-// --- assistantApi -------------------------------------------------------
-// Reuses AssistantService/ProviderRegistry exactly as src/main.js does —
-// only the transport differs (WS push instead of webContents.send). Requests
-// are tracked per-connection in state.assistantRequests so a cancel or a
-// dropped socket only ever aborts that browser tab's own in-flight request.
-
-async function handleAssistantStart(state, [request = {}]) {
-  const config = configureCloudProviders(configStore, providerRegistry);
-  const provider = config.selection.hudProvider;
-  const model = config.selection.models[provider];
-  requireConfiguredCloudProvider(provider, config);
-  if (!model) throw new Error(`No active model selected for ${provider}.`);
-  const requestId = typeof request.requestId === 'string' && /^[a-zA-Z0-9-]{1,80}$/.test(request.requestId)
-    ? request.requestId
-    : `hud-${crypto.randomUUID()}`;
-  if (state.assistantRequests.has(requestId)) throw new Error('Assistant request ID is already active.');
-  const controller = new AbortController();
-  state.assistantRequests.set(requestId, controller);
-  const onEvent = (assistantEvent) => pushEvent(state.ws, 'assistant:event', assistantEvent);
-  try {
-    return await assistantService.run({
-      requestId,
-      conversationId: request.conversationId,
-      prompt: request.prompt,
-      mode: request.mode,
-      surface: 'hud',
-      provider,
-      model
-    }, { signal: controller.signal, onEvent });
-  } catch (error) {
-    const failure = assistantErrorPayload(error);
-    onEvent({ requestId, ...failure });
-    return { ok: false, requestId, error: failure };
-  } finally {
-    state.assistantRequests.delete(requestId);
-  }
 }
 
 async function handleTerminalStart(state, args) {
@@ -587,27 +537,19 @@ const HANDLERS = {
     return updated;
   },
 
-  'assistantApi:listModels': (state, [provider]) => {
+  'settingsApi:listModels': (state, [provider]) => {
     const config = configureCloudProviders(configStore, providerRegistry);
     requireConfiguredCloudProvider(provider, config);
     return providerRegistry.listModels(provider);
   },
-  'assistantApi:testProvider': async (state, [providerId]) => {
+  'settingsApi:testProvider': async (state, [providerId]) => {
     const config = configureCloudProviders(configStore, providerRegistry);
     requireConfiguredCloudProvider(providerId, config);
     const provider = providerRegistry.get(providerId);
     if (typeof provider.testConnection === 'function') return provider.testConnection();
     const models = await provider.listModels();
     return { ok: true, modelCount: models.length };
-  },
-  'assistantApi:start': (state, args) => handleAssistantStart(state, args),
-  'assistantApi:cancel': (state, [requestId]) => {
-    if (typeof requestId === 'string') state.assistantRequests.get(requestId)?.abort();
-  },
-  'assistantApi:reset': (state, [conversationId]) => {
-    if (typeof conversationId === 'string') assistantService.resetConversation(conversationId);
-  },
-  'assistantApi:openSource': () => ({ opened: false })
+  }
 };
 
 wss.on('connection', (ws) => {

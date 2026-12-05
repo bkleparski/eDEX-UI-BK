@@ -3,9 +3,7 @@
 // Web-mode replacement for src/preload.js's contextBridge APIs. Electron
 // never loads this file — only src/server/index.js injects it, into the
 // HTML it serves, ahead of every other renderer script. It defines the same
-// five globals (terminalApi, monitoringApi, filesApi, settingsApi,
-// assistantApi) plus themesApi, so renderer.js/telemetry-ui.js/etc run
-// unmodified whether they're inside Electron or a browser tab.
+// bridge APIs as Electron so the renderer can run unmodified in a browser tab.
 //
 // Wire protocol (JSON over one WebSocket at /ws):
 //   request:  { id?, api, method, args }
@@ -112,6 +110,11 @@
   connect();
 
   contextBridgeShim('terminalApi', Object.freeze({
+    openLink: async (url) => {
+      const target = new URL(url);
+      if (!['http:', 'https:'].includes(target.protocol)) throw new Error('Unsupported terminal link URL.');
+      window.open(target.href, '_blank', 'noopener');
+    },
     start: (sessionId, dimensions) => invoke('terminalApi', 'start', [sessionId, dimensions]),
     write: (sessionId, data) => send('terminalApi', 'write', [sessionId, data]),
     resize: (sessionId, cols, rows) => send('terminalApi', 'resize', [sessionId, cols, rows]),
@@ -208,27 +211,9 @@
 
   contextBridgeShim('settingsApi', Object.freeze({
     get: () => invoke('settingsApi', 'get', []),
-    update: (patch) => invoke('settingsApi', 'update', [patch])
-  }));
-
-  // Backed by the same AssistantService/ProviderRegistry Electron uses (see
-  // src/main/assistant/orchestration.js) — only the local CLI bridge
-  // (Electron's `search --lms` shortcut) has no web equivalent.
-  contextBridgeShim('assistantApi', Object.freeze({
-    listModels: (provider) => invoke('assistantApi', 'listModels', [provider]),
-    testProvider: (provider) => invoke('assistantApi', 'testProvider', [provider]),
-    start: (request) => invoke('assistantApi', 'start', [request]),
-    cancel: (requestId) => send('assistantApi', 'cancel', [requestId]),
-    reset: (conversationId) => send('assistantApi', 'reset', [conversationId]),
-    openSource: (url) => {
-      try {
-        window.open(url, '_blank', 'noopener');
-      } catch (error) {
-        console.warn('[web-preload] failed to open source link:', error);
-      }
-      return Promise.resolve({ opened: true });
-    },
-    onEvent: (callback) => subscribe('assistant:event', callback)
+    update: (patch) => invoke('settingsApi', 'update', [patch]),
+    listModels: (provider) => invoke('settingsApi', 'listModels', [provider]),
+    testProvider: (provider) => invoke('settingsApi', 'testProvider', [provider])
   }));
 
   // Tells file-browser.js (and anything else that cares) which OS-level
