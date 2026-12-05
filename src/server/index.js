@@ -286,6 +286,10 @@ function disposeTerminal(state, sessionId) {
   const terminal = state.terminals.get(sessionId);
   if (!terminal) return;
   state.terminals.delete(sessionId);
+  if (state.activeSessionId === sessionId) {
+    state.activeSessionId = null;
+    state.projectSearch.cancel();
+  }
   state.metadataStates.delete(sessionId);
   try {
     terminal.kill();
@@ -477,7 +481,9 @@ const HANDLERS = {
   },
   'terminalApi:setActive': (state, [sessionId]) => {
     const id = validSessionId(sessionId);
-    if (id && state.terminals.has(id)) state.activeSessionId = id;
+    if (!id || !state.terminals.has(id) || state.activeSessionId === id) return;
+    state.projectSearch.cancel();
+    state.activeSessionId = id;
   },
   'terminalApi:reportCwd': (state, [sessionId, cwd]) => {
     const id = validSessionId(sessionId);

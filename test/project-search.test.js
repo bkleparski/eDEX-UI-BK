@@ -220,3 +220,46 @@ test('defaultRgCommand: PATH, potem typowe lokalizacje (start z Findera)', () =>
   assert.equal(defaultRgCommand({ env: { PATH: '/usr/bin' }, platform: 'darwin', exists: () => false }), 'rg');
   assert.equal(defaultRgCommand({ env: {}, platform: 'win32', exists: () => true }), 'rg');
 });
+
+test('preview is scoped to the latest result set, session and physical project root', async t => {
+  const cwd = makeRepo(t);
+  const other = makeRepo(t);
+  const searcher = createProjectSearch({ rgCommand: 'edex-missing-rg-binary' });
+  const result = await searcher.search(cwd, 'needle', {}, 'tty-01');
+  const open = (file, id = result.id, session = 'tty-01', root = cwd) => searcher.preview(root, session, id, file);
+  const file = path.join('src', 'app.js');
+  assert.match((await open(file, result.id, 'tty-01', path.join(cwd, 'src'))).text, /needles\(\)/);
+  assert.equal((await open(file, result.id, 'tty-02')).status, 'stale');
+  assert.equal((await open(file, 'invalid')).status, 'stale');
+  assert.equal((await open('.gitignore')).status, 'stale');
+  assert.equal((await open(file, result.id, 'tty-01', other)).status, 'stale');
+
+  fs.unlinkSync(path.join(cwd, file));
+  assert.equal((await open(file)).status, 'stale');
+  const next = await searcher.search(cwd, 'needle', {}, 'tty-01');
+  assert.equal((await open('notes [x].md')).status, 'stale');
+  assert.equal((await open('notes [x].md', next.id)).status, 'ok');
+  searcher.cancel();
+  assert.equal((await open('notes [x].md', next.id)).status, 'stale');
+});
+
+test('preview rejects a replaced root at the same path', async t => {
+  const cwd = makeRepo(t);
+  const searcher = createProjectSearch({ rgCommand: 'edex-missing-rg-binary' });
+  const result = await searcher.search(cwd, 'needle', {}, 'tty-01');
+  const previous = cwd + '-previous';
+  fs.renameSync(cwd, previous);
+  t.after(() => fs.rmSync(previous, { recursive: true, force: true }));
+  fs.cpSync(previous, cwd, { recursive: true });
+  assert.equal((await searcher.preview(cwd, 'tty-01', result.id, 'notes [x].md')).status, 'stale');
+});
+
+test('search parsers drop non-UTF-8 paths rather than changing the file name', () => {
+  const name = Buffer.from([0x61, 0xff]);
+  const rg = JSON.stringify({ type: 'match', data: {
+    path: { bytes: name.toString('base64') }, lines: { text: 'needle\n' }, line_number: 1
+  } });
+  const git = Buffer.concat([name, Buffer.from('\u00001\u0000needle\n')]);
+  assert.deepEqual([...parseRgJson(rg)], []);
+  assert.deepEqual([...parseGitGrep(git, createMatcher('needle', {}))], []);
+});

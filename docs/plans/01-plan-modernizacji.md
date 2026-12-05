@@ -24,17 +24,13 @@ Status na 2026-12-05: Fala 0, 1 i 2.1-2.4 zrobione. Zostają 2.5 oraz Fala 3 (ka
 | 2.2 | Source Control read-only (status + diff, IPC `git:status`, `git:diff`) | zrobione | `2dfcf27` |
 | 2.3 | Scheduler metadanych (aktywna sesja co tik, tło round-robin, batch 4, współbieżność 4, >= 3 s) | zrobione | `52cc141` |
 | 2.4 | Szukanie w projekcie (rg `--json`, fallback `git grep`), panel `⇧⌘F`, Enter kopiuje `ścieżka:linia`; rg także poza PATH | zrobione | `15ca0e5` `dbe13c9` `95c5343` |
-| 2.5 | Edytor plików CodeMirror 6 przez esbuild (1 bundle), podgląd Markdown/obrazu, skok do `plik:linia` z wyszukiwania | CZEKA NA DECYZJĘ | - |
+| 2.5 | Podgląd tekstu tylko do odczytu w CodeMirror 6. Kliknięcie i Enter otwierają trafienie obok terminala. Osobny przycisk kopiuje ścieżkę z numerem linii. | zrobione | `npm run test:project-preview` |
 
-### Decyzja do 2.5 (build step)
-Aplikacja nie ma bundlera. CodeMirror 6 to ESM, więc potrzebny esbuild.
-1. Bundel w repo (rekomendacja): esbuild jako devDependency, gotowy `editor.bundle.js` commitowany; `npm start` bez zmian.
-2. Build w `prestart`: zawsze świeży bundel, ale każdy start i tryb web wymaga esbuilda.
-3. Bez edytora na razie.
-Dodatkowo do rozstrzygnięcia: zapis pliku czy tylko podgląd.
+### Build podglądu
+`npm run build:editor` generuje `src/renderer/editor.bundle.js`. Bundle jest w repo i ładuje się dopiero po otwarciu podglądu. Electron i web korzystają z tego samego pliku. Podgląd obsługuje zwykłe pliki UTF-8 do 1 MiB. Na Windows katalog wyszukiwania pochodzi z chwili uruchomienia sesji PTY.
 
 ### Nie zweryfikowane w Fali 2
-- interfejs web w przeglądarce (panele Source Control i wyszukiwania, handler działa po WebSocket),
+- panel Source Control w przeglądarce,
 - przerwanie wyszukiwania po 5 s,
 - Windows i Linux (wszystko testowane na macOS),
 - brak wpisu ⇧⌘F w legendzie skrótów (świadomie: zmieniłby golden Trona).

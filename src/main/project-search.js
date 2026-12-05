@@ -8,7 +8,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
-const { readProjectFile, STALE_RESULT } = require('./project-file-preview');
+const { readProjectFile, sameFile, STALE_RESULT } = require('./project-file-preview');
 const { execFile } = require('node:child_process');
 const { repository } = require('./git-status');
 
@@ -83,7 +83,7 @@ function trimEol(text) {
 
 // rg podaje zakresy w bajtach UTF-8 linii; renderer potrzebuje indeksów znaków JS.
 function* parseRgJson(output) {
-  for (const line of output.split('\n')) {
+  for (const line of output.toString().split('\n')) {
     if (!line.startsWith('{')) continue;
     let message;
     try { message = JSON.parse(line); } catch { continue; }
@@ -91,14 +91,17 @@ function* parseRgJson(output) {
     const data = message.data;
     const file = decodeRgText(data?.path);
     const raw = decodeRgText(data?.lines);
-    if (!file || !raw || !Number.isInteger(data.line_number)) continue;
+    if (!file || !raw || !Number.isInteger(data.line_number) || data.line_number < 1) continue;
+    // A non-UTF-8 path must not resolve to a different file via U+FFFD.
+    let name;
+    try { name = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(file); } catch { continue; }
     const toChars = offset => raw.subarray(0, offset).toString('utf8').length;
     const text = trimEol(raw.toString('utf8'));
     const ranges = (Array.isArray(data.submatches) ? data.submatches : [])
       .filter(sub => Number.isInteger(sub?.start) && Number.isInteger(sub?.end) && sub.end >= sub.start)
       .map(sub => [toChars(sub.start), Math.min(toChars(sub.end), text.length)])
       .filter(([start, end]) => end > start);
-    yield { file: file.toString('utf8'), line: data.line_number, text, ranges };
+    yield { file: name, line: data.line_number, text, ranges };
   }
 }
 
@@ -136,18 +139,22 @@ function findRanges(matcher, text) {
 // Format `git grep -n -z`: ścieżka\0numer\0treść\n. Ostatni niepełny rekord
 // (obcięty bufor/timeout) jest pomijany.
 function* parseGitGrep(output, matcher) {
+  const bytes = Buffer.isBuffer(output) ? output : Buffer.from(output);
+  const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
   let position = 0;
-  while (position < output.length) {
-    const pathEnd = output.indexOf('\0', position);
+  while (position < bytes.length) {
+    const pathEnd = bytes.indexOf('\0', position);
     if (pathEnd < 0) return;
-    const numberEnd = output.indexOf('\0', pathEnd + 1);
+    const numberEnd = bytes.indexOf('\0', pathEnd + 1);
     if (numberEnd < 0) return;
-    const lineEnd = output.indexOf('\n', numberEnd + 1);
+    const lineEnd = bytes.indexOf('\n', numberEnd + 1);
     if (lineEnd < 0) return;
-    const file = output.slice(position, pathEnd);
-    const line = Number(output.slice(pathEnd + 1, numberEnd));
-    const text = output.slice(numberEnd + 1, lineEnd).replace(/\r$/, '');
+    const fileBytes = bytes.subarray(position, pathEnd);
     position = lineEnd + 1;
+    let file;
+    try { file = decoder.decode(fileBytes); } catch { continue; }
+    const line = Number(bytes.toString('utf8', pathEnd + 1, numberEnd));
+    const text = bytes.toString('utf8', numberEnd + 1, lineEnd).replace(/\r$/, '');
     if (!Number.isInteger(line) || line < 1) continue;
     yield { file, line, text, ranges: findRanges(matcher, text) };
   }
@@ -184,7 +191,8 @@ function collect(records, root) {
     }
     if (entry.matches.length >= LIMITS.perFile) { entry.limited = true; continue; }
     if (total >= LIMITS.matches) { truncated = true; break; }
-    entry.matches.push({ line: record.line, ...clipLine(record.text, record.ranges) });
+    const clipped = clipLine(record.text, record.ranges);
+    entry.matches.push({ line: record.line, ...clipped, ...(clipped.text !== record.text ? { clipped: true } : {}) });
     total += 1;
   }
   for (const entry of files.values()) {
@@ -225,7 +233,7 @@ function interpret(execution, engine, root, parse) {
   let reason = null;
   if (error?.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') reason = 'buffer';
   else if (error?.killed) reason = 'timeout';
-  const result = collect(parse(execution.stdout.toString('utf8')), root);
+  const result = collect(parse(execution.stdout), root);
   if (error && !reason && error.code !== 1 && result.total === 0) {
     return { status: 'error', engine, root, message: errorSummary(execution.stderr) || `${engine} zakończył się błędem (${error.code}).` };
   }
@@ -236,12 +244,14 @@ function interpret(execution, engine, root, parse) {
 async function resolveRoot(cwd) {
   if (typeof cwd !== 'string' || !path.isAbsolute(cwd)) return null;
   try {
-    if (!(await fs.promises.stat(cwd)).isDirectory()) return null;
+    const physicalCwd = await fs.promises.realpath(cwd);
+    if (!(await fs.promises.stat(physicalCwd)).isDirectory()) return null;
+    const repo = await repository(physicalCwd).catch(() => null);
+    const root = repo ? await fs.promises.realpath(repo) : physicalCwd;
+    return { root, repo: Boolean(repo), info: await fs.promises.stat(root, { bigint: true }) };
   } catch {
     return null;
   }
-  const repo = await repository(cwd).catch(() => null);
-  return { root: repo || cwd, repo: Boolean(repo) };
 }
 
 // Aplikacja uruchomiona z Findera/Docka dostaje okrojony PATH (bez Homebrew),
@@ -265,9 +275,9 @@ function createProjectSearch({ rgCommand = defaultRgCommand(), gitCommand = 'git
     latest = null;
   }
 
-  function remember(result, sessionId) {
+  function remember(result, sessionId, rootInfo) {
     if (result.status !== 'ok' || !sessionId) return result;
-    latest = { id: randomUUID(), root: result.root, sessionId, files: new Set(result.files.map(file => file.path)) };
+    latest = { id: randomUUID(), root: result.root, rootInfo, sessionId, files: new Set(result.files.map(file => file.path)) };
     return { ...result, id: latest.id };
   }
 
@@ -282,17 +292,17 @@ function createProjectSearch({ rgCommand = defaultRgCommand(), gitCommand = 'git
       const target = await resolveRoot(await cwd);
       if (signal.aborted) return { status: 'cancelled' };
       if (!target) return { status: 'error', message: 'Brak katalogu roboczego aktywnej sesji.' };
-      const { root } = target;
+      const { root, info } = target;
       const viaRg = await run(rgCommand, rgArgs(query, options), root, signal);
       if (signal.aborted) return { status: 'cancelled' };
-      if (viaRg.error?.code !== 'ENOENT') return remember(interpret(viaRg, 'rg', root, parseRgJson), sessionId);
+      if (viaRg.error?.code !== 'ENOENT') return remember(interpret(viaRg, 'rg', root, parseRgJson), sessionId, info);
       if (!target.repo) {
         return { status: 'unavailable', root, message: 'Brak rg (ripgrep) w PATH - poza repozytorium Git wyszukiwanie wymaga rg.' };
       }
       const matcher = createMatcher(query, options);
       const viaGit = await run(gitCommand, gitGrepArgs(query, options), root, signal);
       if (signal.aborted) return { status: 'cancelled' };
-      return remember(interpret(viaGit, 'git grep', root, output => parseGitGrep(output, matcher)), sessionId);
+      return remember(interpret(viaGit, 'git grep', root, output => parseGitGrep(output, matcher)), sessionId, info);
     } finally {
       if (current === controller) current = null;
     }
@@ -302,8 +312,8 @@ function createProjectSearch({ rgCommand = defaultRgCommand(), gitCommand = 'git
     const result = latest;
     if (!result || result.id !== id || result.sessionId !== sessionId || !result.files.has(file)) return STALE_RESULT;
     const target = await resolveRoot(await cwd);
-    if (result !== latest || target?.root !== result.root) return STALE_RESULT;
-    const preview = await readProjectFile(target.root, file);
+    if (result !== latest || target?.root !== result.root || !sameFile(result.rootInfo, target.info)) return STALE_RESULT;
+    const preview = await readProjectFile(target.root, file, result.rootInfo);
     return result === latest ? preview : STALE_RESULT;
   }
 

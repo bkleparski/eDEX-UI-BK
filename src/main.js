@@ -357,6 +357,7 @@ function registerTerminalIpc() {
       clientTerminals.delete(sessionId);
       const metadataSession = terminalMetadataSessions.get(event.sender.id);
       metadataSession?.states.delete(sessionId);
+      if (metadataSession?.activeSessionId === sessionId) projectSearches.get(event.sender.id)?.cancel();
       if (clientTerminals.size === 0) {
         terminals.delete(event.sender.id);
         disposeTerminalMetadata(event.sender.id);
@@ -400,6 +401,7 @@ function registerTerminalIpc() {
     const sessionId = validSessionId(payload?.sessionId);
     if (!isTrustedSender(event) || !sessionId || !terminals.get(event.sender.id)?.has(sessionId)) return;
     const metadataSession = ensureTerminalMetadataSession(event.sender, sessionId);
+    if (metadataSession.activeSessionId !== sessionId) projectSearches.get(event.sender.id)?.cancel();
     metadataSession.activeSessionId = sessionId;
   });
 

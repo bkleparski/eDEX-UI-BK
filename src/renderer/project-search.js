@@ -161,7 +161,7 @@
       if (result.status !== 'ok') {
         notice.dataset.state = 'error';
         notice.textContent = result.message;
-        back.focus();
+        if (document.activeElement === node) back.focus();
         return;
       }
       const editor = await loadEditor();
@@ -170,7 +170,7 @@
       opened.editor = mounted.view;
       notice.textContent = mounted.beyondEnd
         ? `Linia ${item.match.line} już nie istnieje. Pokazano linię ${mounted.line}.`
-        : (mounted.unchanged || item.match.text.length >= 300 ? 'Tylko do odczytu' : 'Treść trafienia zmieniła się od wyszukiwania.');
+        : (mounted.unchanged || item.match.clipped ? 'Tylko do odczytu' : 'Treść trafienia zmieniła się od wyszukiwania.');
       if (document.activeElement === node) mounted.view.focus();
     } catch (error) {
       if (preview !== opened) return;

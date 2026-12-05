@@ -40,8 +40,9 @@ FROM node:22-slim
 # is silently empty forever, not just missing the macOS-only bits (GPU,
 # energy impact) Phase E3 is actually about. Found by testing in this same
 # container, not called out in the original brief.
+# Git identifies the repository root. Ripgrep also searches outside repositories.
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends procps \
+  && apt-get install -y --no-install-recommends procps git ripgrep \
   && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app

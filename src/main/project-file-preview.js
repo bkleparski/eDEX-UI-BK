@@ -39,14 +39,15 @@ async function checkedPath(root, parts) {
   return { target, info };
 }
 
-async function readProjectFile(root, file) {
+async function readProjectFile(root, file, expectedRoot) {
   const parts = typeof file === 'string' ? file.split(path.sep) : [];
   if (!parts.length || parts.some(part => !part || part === '.' || part === '..' || part.includes('\0'))
     || path.isAbsolute(file) || (process.platform === 'win32' && /[:/]/.test(file))) return STALE_RESULT;
 
   try {
     const canonicalRoot = await fs.realpath(root);
-    const rootInfo = await fs.stat(canonicalRoot);
+    const rootInfo = await fs.stat(canonicalRoot, { bigint: true });
+    if (expectedRoot && !sameFile(expectedRoot, rootInfo)) return STALE_RESULT;
     const { target, info } = await checkedPath(canonicalRoot, parts);
     if (info.size > MAX_PREVIEW_BYTES) throw previewError('too-large', 'Plik przekracza limit podglądu (1 MiB).');
 
@@ -70,12 +71,12 @@ async function readProjectFile(root, file) {
       const latest = await checkedPath(canonicalRoot, parts);
       if (length !== opened.size || after.size !== opened.size || after.mtimeMs !== opened.mtimeMs
         || after.ctimeMs !== opened.ctimeMs || !sameFile(latest.info, opened)
-        || !sameFile(rootInfo, await fs.stat(canonicalRoot))) return STALE_RESULT;
+        || !sameFile(rootInfo, await fs.stat(canonicalRoot, { bigint: true }))) return STALE_RESULT;
 
       const bytes = buffer.subarray(0, length);
       if (!bytes.includes(0)) {
         try {
-          return { status: 'ok', text: new TextDecoder('utf-8', { fatal: true }).decode(bytes) };
+          return { status: 'ok', text: new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes) };
         } catch {
           // Invalid UTF-8 is handled like binary content.
         }
@@ -91,4 +92,4 @@ async function readProjectFile(root, file) {
   }
 }
 
-module.exports = { MAX_PREVIEW_BYTES, STALE_RESULT, trustedProjectCwd, readProjectFile };
+module.exports = { MAX_PREVIEW_BYTES, STALE_RESULT, trustedProjectCwd, readProjectFile, sameFile };

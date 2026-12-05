@@ -178,7 +178,7 @@
       regex: options.regex === true
     }]),
     preview: (sessionId, id, file) => invoke('searchApi', 'preview', [sessionId, id, file]),
-  cancel: () => invoke('searchApi', 'cancel', [])
+    cancel: () => invoke('searchApi', 'cancel', [])
   }));
 
   contextBridgeShim('filesApi', Object.freeze({
