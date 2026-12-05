@@ -17,6 +17,7 @@
   const workspaces = new Map();
   // Starszy backend nie zna dostawców: wtedy działa jeden czat bez pickera.
   const multi = typeof api.listProviders === 'function';
+  const canSwitch = typeof api.switchChat === 'function';
   const providers = { list: null, loading: null, error: '', dirty: false };
   const CHOICE_KEY = 'edex-ui-bk.chatChoice.v1';
   const MAX_TAB_TITLE = 28;
@@ -91,8 +92,8 @@
     $('AddChat').textContent = !multi && chatTabs(state).length ? 'Otwórz czat' : 'Nowy czat';
     $('AddBrowser').textContent = state.browserOpened ? 'Pokaż przeglądarkę' : 'Nowa przeglądarka';
     renderTabs(state);
-    renderChat(state, tab);
     renderBrowser(state);
+    renderChat(state, tab);
     applySplit();
     scheduleLayout();
   }
@@ -245,6 +246,12 @@
   });
 
   const providerOf = tab => providers.list?.find(provider => provider.id === tab?.providerId);
+  const detectedProviders = list => list.filter(provider => format.usable({ ...provider, enabled: true }));
+
+  function pickerLocked(state, tab) {
+    return Boolean(tab.opening || tab.switching || tab.submitting || state.capturing
+      || tab.chat?.state === 'connecting' || tab.chat?.busy || tab.chat?.approvals?.length || (tab.opened && !canSwitch));
+  }
 
   // ---- czat --------------------------------------------------------------
 
@@ -368,31 +375,38 @@
     return node;
   }
 
-  function renderPicker(tab) {
+  function renderPicker(state, tab) {
     const list = providers.list || [];
-    const usable = format.usableProviders(list);
+    const usable = canSwitch ? detectedProviders(list) : format.usableProviders(list);
     const own = providerOf(tab);
     const choices = own && !usable.includes(own) ? [own, ...usable] : usable;
     const show = multi && choices.length > 0;
-    const key = JSON.stringify([show, tab.key, tab.opened, tab.providerId, tab.model, choices.map(provider => [
-      provider.id, provider.name, provider.defaultModel, format.modelList(provider)
+    const locked = pickerLocked(state, tab);
+    const key = JSON.stringify([show, locked, tab.key, tab.providerId, tab.model, choices.map(provider => [
+      provider.id, provider.name, provider.enabled, usable.includes(provider), provider.defaultModel, format.modelList(provider)
     ])]);
     $('Provider').hidden = !show;
     if (key === pickerKey) return;
     pickerKey = key;
     const provider = $('Provider');
     const model = $('Model');
-    provider.replaceChildren(...choices.map(item => option(item.id, item.name || item.id)));
+    const options = choices.map(item => {
+      const node = option(item.id, (item.name || item.id) + (item.enabled ? '' : ' · włącz'));
+      node.disabled = !usable.includes(item);
+      return node;
+    });
+    if (!tab.providerId) options.unshift(option('', 'Wybierz dostawcę'));
+    provider.replaceChildren(...options);
     provider.value = tab.providerId || '';
-    provider.disabled = tab.opened;
+    provider.disabled = locked;
     const models = format.modelList(own);
     const entries = models.map(item => [item.id, item.name || item.id]);
     if (tab.model && !models.some(item => item.id === tab.model)) entries.unshift([tab.model, tab.model]);
-    if (entries.length && !own?.defaultModel && !tab.model) entries.unshift(['', 'Domyślny']);
+    if (entries.length && !own?.defaultModel) entries.unshift(['', 'Domyślny']);
     model.replaceChildren(...entries.map(([id, label]) => option(id, label)));
     model.value = tab.model || (entries.some(([id]) => id === '') ? '' : own?.defaultModel || '');
     model.hidden = !show || !entries.length;
-    model.disabled = tab.opened;
+    model.disabled = locked || !usable.includes(own);
   }
 
   function emptyHint(tab) {
@@ -400,8 +414,9 @@
     if (!providers.list) {
       return ['Nowy czat', providers.error || 'Wykrywanie dostawców…', Boolean(providers.error)];
     }
-    if (!format.usableProviders(providers.list).length) {
-      return ['Brak dostawcy', 'Włącz zainstalowanego dostawcę w Ustawieniach, aby zacząć rozmowę.', true];
+    const available = canSwitch ? detectedProviders(providers.list) : format.usableProviders(providers.list);
+    if (!available.length) {
+      return ['Brak dostawcy', 'Sprawdź instalację i logowanie do lokalnego CLI dostawcy.', true];
     }
     return ['Nowy czat', 'Wybierz dostawcę i model, a potem napisz wiadomość.', false];
   }
@@ -409,7 +424,7 @@
   function canSend(state, tab) {
     const attachment = tab.chat?.attachment;
     const hasInput = Boolean(tab.draft.trim() || attachment);
-    if (tab.submitting || state.capturing || tab.opening || !hasInput) return false;
+    if (tab.submitting || tab.switching || state.capturing || tab.opening || !hasInput) return false;
     if (attachment && !state.images.get(attachment.id)) return false;
     if (!tab.opened) return !multi || format.usable(providerOf(tab));
     return !tab.chat?.busy && tab.chat?.state === 'ready';
@@ -417,6 +432,7 @@
 
   function chatStatus(tab) {
     const chat = tab.chat;
+    if (tab.switching) return 'Zmienianie dostawcy lub modelu…';
     if (tab.error) return tab.error;
     if (chat?.message) return chat.message;
     if (chat?.cancelling) return 'Zatrzymywanie odpowiedzi…';
@@ -445,7 +461,7 @@
       growPrompt();
     }
     $('ChatStatus').textContent = chatStatus(tab);
-    $('ChatConnect').hidden = Boolean(tab.opening || !tab.opened || chat?.state !== 'disconnected');
+    $('ChatConnect').hidden = Boolean(tab.switching || tab.opening || !tab.opened || chat?.state !== 'disconnected');
     $('ChatCancel').hidden = !chat?.busy;
     $('ChatCancel').disabled = Boolean(chat?.cancelling);
     const attachment = chat?.attachment;
@@ -465,7 +481,7 @@
       image.removeAttribute('src');
       delete image.dataset.id;
     }
-    $('AttachmentRemove').disabled = tab.submitting;
+    $('AttachmentRemove').disabled = tab.submitting || Boolean(tab.switching);
     renderRows(chat?.rows || [], state.images);
     const empty = !(chat?.rows?.length) && !chat?.busy;
     $('Empty').hidden = !empty;
@@ -476,7 +492,7 @@
       $('EmptyHint').textContent = hint;
       $('EmptySettings').hidden = !settings;
     }
-    renderPicker(tab);
+    renderPicker(state, tab);
     renderApprovals(state, tab);
   }
 
@@ -488,7 +504,7 @@
     $('BrowserReload').disabled = !browser?.url;
     const visiblePage = Boolean(browser?.url && !browser.loading && !browser.error);
     $('PageFocus').disabled = !visiblePage;
-    $('Capture').disabled = !visiblePage || Boolean(state.capturing || chatTabs(state).some(tab => tab.submitting || tab.opening));
+    $('Capture').disabled = !visiblePage || Boolean(state.capturing || chatTabs(state).some(tab => tab.submitting || tab.switching || tab.opening));
     const status = state.browserError || browser?.error || (browser?.loading ? 'Ładowanie strony…' : '');
     $('BrowserStatus').textContent = status;
     $('BrowserStatus').hidden = !status;
@@ -638,13 +654,10 @@
     if (current().tabs.includes(tab) && activeChat(current()) === tab) renderChat(current(), tab);
   }
 
-  // Adoptuje migawkę backendu: tożsamość czatu, dostawca i model mogą się
-  // doprecyzować (model bywa null do czasu rozwiązania domyślnego).
+  // Zachowaj wybór z katalogu, nawet gdy CLI rozwiąże alias do innej nazwy modelu.
   function adopt(tab, chat) {
     tab.chat = chat;
     if (chat?.chatId) tab.chatId = chat.chatId;
-    if (chat?.providerId) tab.providerId = chat.providerId;
-    if (chat && 'model' in chat && (chat.model || !tab.model)) tab.model = chat.model || null;
   }
 
   // Zakłada rozmowę w backendzie z wybranym dostawcą/modelem (idempotentnie).
@@ -817,7 +830,7 @@
     const state = current();
     const tab = activeChat(state);
     const id = tab?.chat?.attachment?.id;
-    if (!tab || !id) return;
+    if (!tab || !id || tab.switching) return;
     api.removeAttachment(state.id, id, tab.chatId ?? undefined).then(() => {
       state.images.delete(id);
       if (state === current()) renderChat(state, tab);
@@ -825,21 +838,44 @@
     $('Prompt').focus();
   });
   $('AttachPage').addEventListener('click', capture);
+  async function changeChoice(provider, model) {
+    const state = current();
+    const tab = activeChat(state);
+    if (!tab || !provider || pickerLocked(state, tab)) return;
+    if (tab.providerId === provider.id && tab.model === model) return;
+    tab.switching = true;
+    tab.error = '';
+    render();
+    try {
+      if (!provider.enabled) {
+        const updated = await api.enableProvider(state.id, provider.id, true);
+        window.dispatchEvent(new CustomEvent('chat-provider-toggled', { detail: updated }));
+      }
+      if (canSwitch) {
+        if (!state.tabs.includes(tab)) return;
+        const chat = await api.switchChat(state.id, { chatId: tab.chatId, providerId: provider.id, model });
+        if (chat) {
+          adopt(tab, chat);
+          tab.opened = true;
+        }
+      }
+      tab.providerId = provider.id;
+      tab.model = model;
+      saveChoice(tab);
+    } catch (error) { chatError(tab, error); }
+    finally {
+      tab.switching = false;
+      if (state === current()) render();
+    }
+  }
+
   $('Provider').addEventListener('change', () => {
-    const tab = activeChat(current());
-    if (!tab || tab.opened) return;
     const provider = providerOf({ providerId: $('Provider').value });
-    tab.providerId = $('Provider').value;
-    tab.model = format.modelList(provider).some(item => item.id === provider?.defaultModel) ? provider.defaultModel : null;
-    saveChoice(tab);
-    renderChat(current(), tab);
+    const model = format.modelList(provider).find(item => item.id === provider?.defaultModel);
+    changeChoice(provider, model?.id ?? null);
   });
   $('Model').addEventListener('change', () => {
-    const tab = activeChat(current());
-    if (!tab || tab.opened) return;
-    tab.model = $('Model').value || null;
-    saveChoice(tab);
-    renderChat(current(), tab);
+    changeChoice(providerOf(activeChat(current())), $('Model').value || null);
   });
   $('Prompt').addEventListener('input', () => {
     const state = current();

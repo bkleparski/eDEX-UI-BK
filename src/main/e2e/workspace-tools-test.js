@@ -17,12 +17,61 @@ function launchFakeCodex(cwd) {
   });
 }
 
+function fakeAgent(provider, model) {
+  const lines = require('node:readline').createInterface({ input: process.stdin });
+  const reply = message => process.stdout.write(JSON.stringify(message) + '\n');
+  lines.on('line', line => {
+    const { id, method, params, type, request_id: requestId, message } = JSON.parse(line);
+    if (provider === 'agy') {
+      let result = {};
+      if (method === 'initialize') {
+        result = { protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: true } } };
+      } else if (method === 'session/new') {
+        result = { sessionId: 'fixture-agy', models: { currentModelId: 'agy-default' } };
+      } else if (method === 'session/set_model') {
+        if (params.modelId === 'agy-failure') {
+          reply({ id, error: { code: -32602, message: 'Fixture odmówiła zmiany modelu' } });
+          return;
+        }
+        model = params.modelId;
+      } else if (method === 'session/prompt') {
+        const [text, image] = params.prompt;
+        require('node:assert/strict').match(text.text, /^Szkic pustego czatu/);
+        require('node:assert/strict').equal(Buffer.from(image.data, 'base64').subarray(1, 4).toString(), 'PNG');
+        reply({ method: 'session/update', params: {
+          sessionId: params.sessionId,
+          update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Antigravity: ' + model } }
+        } });
+        result = { stopReason: 'end_turn' };
+      }
+      reply({ id, result });
+    } else if (type === 'control_request') {
+      reply({ type: 'control_response', response: {
+        subtype: 'success', request_id: requestId, response: { models: [{ value: model, resolvedModel: 'claude-resolved' }] }
+      } });
+    } else if (type === 'user') {
+      reply({ type: 'result', subtype: 'success', result: 'Claude: ' + model + ' / ' + message.content[0].text });
+    }
+  });
+}
+
+function launchFakeAgent(provider, args, cwd) {
+  const model = args.includes('--model') ? args[args.indexOf('--model') + 1] : 'default';
+  const code = '(' + fakeAgent.toString() + ')(' + JSON.stringify(provider) + ', ' + JSON.stringify(model) + ')';
+  return spawn(process.execPath, ['-e', code], {
+    cwd, stdio: ['pipe', 'pipe', 'inherit'], env: { ELECTRON_RUN_AS_NODE: '1' }
+  });
+}
+
 function fixtureProviders() {
   const available = [
     { id: 'codex', name: 'Codex', installed: true, version: '1.0.0', status: 'ready',
       models: [{ id: 'fixture-model', name: 'Fixture model' }], defaultModel: 'fixture-model' },
-    { id: 'claude', name: 'Claude Code', installed: false, version: null, status: 'missing', models: [], defaultModel: null },
-    { id: 'agy', name: 'Antigravity', installed: false, version: null, status: 'missing', models: [], defaultModel: null }
+    { id: 'claude', name: 'Claude Code', installed: true, version: '1.0.0', status: 'ready',
+      models: [{ id: 'default', name: 'Default' }, { id: 'sonnet', name: 'Sonnet' }], defaultModel: 'default' },
+    { id: 'agy', name: 'Antigravity', installed: true, version: '1.0.0', status: 'ready',
+      models: [{ id: 'agy-fast', name: 'Fast' }, { id: 'agy-pro', name: 'Pro' }, { id: 'agy-failure', name: 'Failure' }],
+      defaultModel: null }
   ];
   const find = id => available.find(provider => provider.id === id);
   return { list: async () => available, inspect: async id => find(id), localStatus: find };
@@ -88,6 +137,17 @@ async function run(window, ownerFor, cwd) {
     await click('Add' + id);
   }
 
+  async function pick(id, value) {
+    await js(`(() => {
+      const field = ${el(id)};
+      if (field.disabled) throw Error('Selektor zablokowany: ' + field.id);
+      field.value = ${JSON.stringify(value)};
+      if (field.value !== ${JSON.stringify(value)}) throw Error('Brak opcji: ' + field.id);
+      field.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await wait('!' + el(id) + '.disabled', 'zakończenie zmiany w ' + id);
+  }
+
   async function address(url) {
     await js(`(() => {
       ${el('Address')}.value = ${JSON.stringify(url)};
@@ -122,7 +182,14 @@ async function run(window, ownerFor, cwd) {
     if (multi) {
       await wait(`!${el('Provider')}.hidden && ${el('Provider')}.options.length > 0`, 'lista dostawców w pickerze');
       assert.equal(chat(), undefined, 'rozmowa nie może powstać przed pierwszym wysłaniem');
-      assert.equal(await js(`${el('Provider')}.selectedOptions[0].textContent.length > 0`), true);
+      assert.equal(await js(`${el('Provider')}.value`), 'codex');
+      const detected = await js("window.workspaceToolsApi.listProviders('default')");
+      assert(detected.filter(provider => ['agy', 'claude'].includes(provider.id)).every(provider => !provider.enabled));
+      await pick('Provider', 'claude');
+      await pick('Model', 'sonnet');
+      assert.equal(await js(el('Model') + '.value'), 'sonnet');
+      assert.equal(chat(), undefined);
+      await pick('Provider', 'codex');
     }
     await paste('SYNTETYCZNE DYKTOWANIE\ndruga linia');
     await wait('!' + el('ChatSend') + '.disabled', 'gotowe do wysłania');
@@ -143,6 +210,14 @@ async function run(window, ownerFor, cwd) {
     await wait(el('Approvals') + ".textContent.includes('printf fixture')", 'zgoda na polecenie');
     assert.equal(chat().cwd, cwd);
     assert.equal(chat().approvals.size, 1);
+    assert(await js(`${el('Provider')}.disabled && ${el('Model')}.disabled`));
+    const approvedChat = chat();
+    const pendingApproval = [...approvedChat.approvals.values()][0];
+    await assert.rejects(js(`window.workspaceToolsApi.switchChat('default', {
+      chatId: ${JSON.stringify(approvedChat.chatId)}, providerId: 'claude', model: 'sonnet'
+    })`), /Poczekaj na zakończenie/);
+    assert.equal(chat(), approvedChat);
+    assert.equal([...approvedChat.approvals.values()][0], pendingApproval);
 
     await choose('Terminal');
     await wait('window.tabsApi.tabs.size === 2 && ' + el('Chat') + '.hidden', 'nowy terminal z menu');
@@ -397,6 +472,58 @@ async function run(window, ownerFor, cwd) {
     assert.deepEqual(markdown, { images: 0, strong: 1, href: 'https://example.com/a?id=2', label: 'example.com/a', links: 1,
       text: markdown.text });
     assert(markdown.text.includes('<img src=x'));
+    await choose('Chat');
+    await paste('Szkic pustego czatu');
+    await click('Capture');
+    await wait('!' + el('Attachment') + '.hidden && !' + el('Provider') + '.disabled', 'otwarty pusty czat ze zrzutem');
+    const original = chat();
+    const emptySlot = [...entry().chats.values()].find(slot => slot.chat !== original);
+    const empty = emptySlot.chat;
+    const pendingImage = empty.attachment;
+    assert.equal(empty.rows.size, 0);
+    assert.equal(empty.providerId, 'codex');
+
+    await pick('Provider', 'agy');
+    assert.equal(emptySlot.chat.providerId, 'agy');
+    assert.equal(emptySlot.chat.chatId, empty.chatId);
+    assert.equal(emptySlot.chat.cwd, empty.cwd);
+    assert.equal(emptySlot.chat.attachment, pendingImage);
+    assert.equal(empty.disposed, true);
+    assert.equal(await js(el('Prompt') + '.value'), 'Szkic pustego czatu');
+    assert.equal(await js(el('AttachmentImage') + '.src'), pendingImage.preview);
+
+    await pick('Model', 'agy-pro');
+    assert.equal(emptySlot.chat.model, 'agy-pro');
+    assert.equal(emptySlot.chat.attachment, pendingImage);
+    await click('ChatSend');
+    await wait(el('Transcript') + ".textContent.includes('Antigravity: agy-pro')", 'odpowiedź modelu AGY po zmianie');
+    const agy = emptySlot.chat;
+    const history = agy.snapshot().rows;
+    assert.equal(await js(el('Transcript') + '.querySelectorAll("img").length'), 1);
+
+    await paste('Szkic istniejącego czatu');
+    await pick('Model', 'agy-failure');
+    await wait(el('ChatStatus') + ".textContent.includes('CLI odrzucił żądanie')", 'informacja o nieudanym przełączeniu');
+    assert.equal(emptySlot.chat, agy);
+    assert.equal(await js(el('Model') + '.value'), 'agy-pro');
+    assert.equal(await js(el('Prompt') + '.value'), 'Szkic istniejącego czatu');
+
+    await pick('Provider', 'claude');
+    await pick('Model', 'sonnet');
+    const claude = emptySlot.chat;
+    assert.equal(claude.providerId, 'claude');
+    assert.equal(claude.requestedModel, 'sonnet');
+    assert.equal(claude.model, 'claude-resolved');
+    assert.equal(await js(el('Model') + '.value'), 'sonnet');
+    assert.deepEqual(claude.snapshot().rows, history);
+    assert.equal(await js(el('Prompt') + '.value'), 'Szkic istniejącego czatu');
+    await click('ChatSend');
+    await wait(el('Transcript') + ".textContent.includes('Claude: sonnet / Szkic istniejącego czatu')", 'odpowiedź Claude z nowego modelu');
+    assert.deepEqual(claude.snapshot().rows.slice(0, history.length), history);
+    assert.equal(await js(el('Transcript') + '.querySelectorAll("img").length'), 1);
+    assert.equal(chat(), original, 'przełączenie dotyczy tylko wybranej karty');
+    await js(`document.querySelectorAll('#workspaceTabs .workspace-tab[data-kind="chat"]')[1].parentElement.querySelector('.workspace-tab-close').click()`);
+
     const destroyed = once(page, 'destroyed');
     await click('BrowserClose');
     await destroyed;
@@ -406,7 +533,7 @@ async function run(window, ownerFor, cwd) {
     await js(`document.querySelector('#workspaceTabs .workspace-tab-close').click()`);
     await wait(el('Chat') + '.hidden', 'zamknięcie karty czatu');
     assert.deepEqual(await tabs(), []);
-    console.log(`Workspace tools: PASS (Codex stdio, approval/deny, cancel, fixture browser, focus, exact PNG and cleanup, workspace isolation, Signal Light; packaged=${app.isPackaged})`);
+    console.log(`Workspace tools: PASS (Codex stdio, approval/deny, cancel, fixture browser, focus, exact PNG and cleanup, workspace isolation, Signal Light, provider/model switching, draft and transcript; packaged=${app.isPackaged})`);
   } finally {
     server.closeAllConnections();
     server.close();
@@ -429,4 +556,4 @@ function runWorkspaceToolsTest(window, ownerFor, cwd) {
   });
 }
 
-module.exports = { launchFakeCodex, fixtureProviders, setupWorkspaceToolsTest, runWorkspaceToolsTest };
+module.exports = { launchFakeCodex, launchFakeAgent, fixtureProviders, setupWorkspaceToolsTest, runWorkspaceToolsTest };

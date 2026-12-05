@@ -17,14 +17,19 @@ function chatIdFor(payload) {
   return id;
 }
 
-function registerWorkspaceTools({ requireTrustedSender, activeProjectCwd, launch, providers, configStore }) {
+function registerWorkspaceTools({ requireTrustedSender, activeProjectCwd, launch, launchAgent, providers, configStore }) {
   const owners = new Map();
   const enabledProviders = new Set(configStore?.get().chatProviders || ['codex']);
   const version = app.getVersion();
   const registry = providers || new WorkspaceProviders({ version, launchCodex: launch });
 
+  function disposeSlot(slot) {
+    slot?.chat?.dispose();
+    slot?.replacement?.dispose();
+  }
+
   function disposeEntry(entry) {
-    for (const slot of entry.chats.values()) slot.chat?.dispose();
+    for (const slot of entry.chats.values()) disposeSlot(slot);
     entry.chats.clear();
     entry.browser?.dispose();
     entry.disposed = true;
@@ -116,46 +121,63 @@ function registerWorkspaceTools({ requireTrustedSender, activeProjectCwd, launch
     return { ...provider, enabled };
   });
 
-  async function ensureChat({ entry, payload, event, send, workspace, owner }) {
+  function validateChoice(providerId, model) {
+    if (typeof providerId !== 'string' || !Object.hasOwn(chatTypes, providerId)) throw Error('Nieznany dostawca czatu.');
+    if (model !== null && (typeof model !== 'string' || !MODEL_ID.test(model))) throw Error('Nieprawidłowy identyfikator modelu.');
+    if (!enabledProviders.has(providerId)) throw Error('Włącz dostawcę czatu w tym workspace.');
+  }
+
+  async function checkProvider(providerId, model) {
+    const provider = await registry.inspect(providerId);
+    if (!provider.installed) throw Error('Nie znaleziono lokalnego CLI dostawcy.');
+    if (provider.status === 'login-required') throw Error('Zaloguj się do lokalnego CLI dostawcy.');
+    if (provider.status !== 'ready') throw Error('Lokalne CLI dostawcy jest obecnie niedostępne.');
+    if (model && !provider.models.some(candidate => candidate.id === model)) {
+      throw Error('Wybrany model nie jest dostępny w lokalnym CLI.');
+    }
+  }
+
+  function assertCurrent({ entry, workspace, owner }, chatId, slot) {
+    if (entry.disposed || entry.chats.get(chatId) !== slot) throw Error('Czat został zamknięty.');
+    if (workspace !== owner.active) throw Error('Workspace został przełączony.');
+  }
+
+  function createChat(slot, { cwd, chatId, providerId, model, send }) {
+    const Chat = chatTypes[providerId];
+    const chat = new Chat({
+      cwd, chatId, model,
+      publish: value => { if (slot.chat === chat) send('chat', value); },
+      tempRoot: app.getPath('temp'), version, launch: providerId === 'codex' ? launch : launchAgent
+    });
+    return chat;
+  }
+
+  async function ensureChat(context) {
+    const { entry, payload, event, send } = context;
     const chatId = chatIdFor(payload);
     const existing = entry.chats.get(chatId);
     const providerId = payload.providerId === undefined ? existing?.providerId || 'codex' : payload.providerId;
     const model = payload.model === undefined ? existing?.model ?? null : payload.model;
-    if (typeof providerId !== 'string' || !Object.hasOwn(chatTypes, providerId)) throw Error('Nieznany dostawca czatu.');
-    if (model !== null && (typeof model !== 'string' || !MODEL_ID.test(model))) throw Error('Nieprawidłowy identyfikator modelu.');
-    if (!enabledProviders.has(providerId)) throw Error('Włącz dostawcę czatu w tym workspace.');
+    validateChoice(providerId, model);
     if (existing) {
-      // A retry can carry either the originally selected alias or the model
-      // confirmed by the CLI. An existing chat cannot route to a new model.
+      if (existing.switching) throw Error('Trwa zmiana dostawcy lub modelu.');
+      // Reconnecting may use either the selected alias or the resolved model.
       if (existing.providerId !== providerId || (model !== existing.model && model !== existing.chat?.model)) {
-        throw Error('Otwórz nowy czat, aby zmienić dostawcę lub model.');
+        throw Error('Zmień dostawcę lub model w kompozytorze.');
       }
       return existing.chat || existing.opening;
     }
     if (entry.chats.size >= 12) throw Error('Limit rozmów w tym workspace.');
-    const Chat = chatTypes[providerId];
     const slot = { providerId, model };
     entry.chats.set(chatId, slot);
     slot.opening = (async () => {
       const cwd = await activeProjectCwd(event, payload.sessionId);
       if (!cwd || !(await fs.stat(cwd)).isDirectory()) throw Error('Brak dostępnego lokalnego katalogu projektu.');
       const root = await fs.realpath(cwd);
-      if (providerId !== 'codex' || model !== null) {
-        const provider = await registry.inspect(providerId);
-        if (!provider.installed) throw Error('Nie znaleziono lokalnego CLI dostawcy.');
-        if (provider.status === 'login-required') throw Error('Zaloguj się do lokalnego CLI dostawcy.');
-        if (provider.status !== 'ready') throw Error('Lokalne CLI dostawcy jest obecnie niedostępne.');
-        if (model && !provider.models.some(candidate => candidate.id === model)) {
-          throw Error('Wybrany model nie jest dostępny w lokalnym CLI.');
-        }
-      }
-      if (entry.disposed || entry.chats.get(chatId) !== slot) throw Error('Czat został zamknięty.');
-      if (workspace !== owner.active) throw Error('Workspace został przełączony.');
+      if (providerId !== 'codex' || model !== null) await checkProvider(providerId, model);
+      assertCurrent(context, chatId, slot);
       if (!enabledProviders.has(providerId)) throw Error('Dostawca został wyłączony.');
-      slot.chat = new Chat({
-        cwd: root, chatId, model, publish: value => send('chat', value),
-        tempRoot: app.getPath('temp'), version, ...(providerId === 'codex' && { launch })
-      });
+      slot.chat = createChat(slot, { cwd: root, chatId, providerId, model, send });
       return slot.chat;
     })().catch(error => {
       if (entry.chats.get(chatId) === slot) entry.chats.delete(chatId);
@@ -174,9 +196,48 @@ function registerWorkspaceTools({ requireTrustedSender, activeProjectCwd, launch
     return chat.snapshot();
   });
 
+  handle('chat-switch', async context => {
+    const { entry, payload, send } = context;
+    const chatId = chatIdFor(payload);
+    const { providerId, model } = payload;
+    const slot = entry.chats.get(chatId);
+    assertCurrent(context, chatId, slot);
+    validateChoice(providerId, model);
+    if (!slot) return null;
+    const previous = slot.chat;
+    if (slot.opening || slot.switching || entry.captureInProgress || !previous
+      || previous.connecting || previous.turn || previous.approvals.size) {
+      throw Error('Poczekaj na zakończenie bieżącej operacji w czacie.');
+    }
+    if (slot.providerId === providerId && slot.model === model) return previous.snapshot();
+
+    slot.switching = true;
+    try {
+      await checkProvider(providerId, model);
+      assertCurrent(context, chatId, slot);
+      const replacement = createChat(slot, { cwd: previous.cwd, chatId, providerId, model, send });
+      slot.replacement = replacement;
+      await replacement.connect();
+      assertCurrent(context, chatId, slot);
+      if (!enabledProviders.has(providerId)) throw Error('Dostawca został wyłączony.');
+      if (replacement.state !== 'ready') throw Error('Połączenie z dostawcą zostało zamknięte.');
+
+      replacement.inheritTranscript(previous);
+      replacement.attachment = previous.attachment;
+      Object.assign(slot, { chat: replacement, providerId, model });
+      slot.replacement = null;
+      previous.dispose();
+      return replacement.snapshot();
+    } finally {
+      slot.replacement?.dispose();
+      slot.replacement = null;
+      slot.switching = false;
+    }
+  });
+
   handle('chat-close', ({ entry, payload }) => {
     const id = chatIdFor(payload);
-    entry.chats.get(id)?.chat?.dispose();
+    disposeSlot(entry.chats.get(id));
     entry.chats.delete(id);
   });
 
@@ -187,8 +248,10 @@ function registerWorkspaceTools({ requireTrustedSender, activeProjectCwd, launch
     ['remove', (chat, data) => chat.removeAttachment(data.id)]
   ]) {
     handle('chat-' + name, ({ entry, owner, workspace, payload }) => {
-      const chat = entry.chats.get(chatIdFor(payload))?.chat;
+      const slot = entry.chats.get(chatIdFor(payload));
+      const chat = slot?.chat;
       if (owner.active !== workspace || !chat) throw Error('Brak aktywnego czatu.');
+      if (slot.switching) throw Error('Trwa zmiana dostawcy lub modelu.');
       if (name === 'submit' && !enabledProviders.has(chat.providerId)) throw Error('Dostawca został wyłączony.');
       return action(chat, payload);
     });
@@ -222,6 +285,7 @@ function registerWorkspaceTools({ requireTrustedSender, activeProjectCwd, launch
     const browser = entry.browser;
     const id = chatIdFor(context.payload);
     const existing = entry.chats.get(id);
+    if (existing?.switching) throw Error('Trwa zmiana dostawcy lub modelu.');
     if (!existing && context.payload.chatId !== undefined) throw Error('Brak aktywnego czatu.');
     entry.captureInProgress = true;
     try {

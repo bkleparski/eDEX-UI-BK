@@ -148,6 +148,9 @@ contextBridge.exposeInMainWorld('workspaceToolsApi', Object.freeze({
   openChat: (workspace, sessionId, { providerId, model, chatId } = {}) => (
     workspaceInvoke('chat-open', workspace, { sessionId, providerId, model, chatId })
   ),
+  switchChat: (workspace, { chatId, providerId, model }) => (
+    workspaceInvoke('chat-switch', workspace, { chatId, providerId, model })
+  ),
   closeChat: (workspace, chatId) => workspaceInvoke('chat-close', workspace, { chatId }),
   submit: (workspace, text, attachmentId, chatId) => workspaceInvoke('chat-submit', workspace, { text, attachmentId, chatId }),
   cancel: (workspace, chatId) => workspaceInvoke('chat-cancel', workspace, { chatId }),

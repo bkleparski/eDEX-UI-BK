@@ -9,6 +9,7 @@ class WorkspaceChat {
   constructor({ cwd, publish, chatId = 'default', providerId, model = null }) {
     Object.assign(this, { cwd, publish, chatId, providerId, model });
     this.rows = new Map();
+    this.previousRows = [];
     this.approvals = new Map();
     this.state = 'disconnected';
     this.turn = null;
@@ -16,12 +17,26 @@ class WorkspaceChat {
     this.disposed = false;
   }
 
+  transcript() {
+    const rows = [...this.rows.values()];
+    return this.previousRows.concat(this.rowPrefix
+      ? rows.map(row => ({ ...row, id: this.rowPrefix + row.id }))
+      : rows).slice(-MAX_ROWS);
+  }
+
+  inheritTranscript(previous) {
+    this.previousRows = previous.transcript();
+    // Provider item IDs are scoped to a session and may be reused after a switch.
+    this.rowPrefix = randomUUID() + ':';
+    if (this.previousRows.length) this.message = 'Kolejna wiadomość rozpocznie nową sesję modelu.';
+  }
+
   snapshot(includePreview = false) {
     const attachment = this.attachment;
     return {
       chatId: this.chatId, providerId: this.providerId, model: this.model,
       cwd: this.cwd, state: this.state, message: this.message || '', busy: Boolean(this.turn),
-      cancelling: Boolean(this.turn?.cancelling), rows: [...this.rows.values()],
+      cancelling: Boolean(this.turn?.cancelling), rows: this.transcript(),
       approvals: [...this.approvals.values()].map(({ key, label, detail, canAccept, permission }) => ({ key, label, detail, canAccept, permission })),
       attachment: attachment && { id: attachment.id, url: attachment.url, ...(includePreview && { preview: attachment.preview }) }
     };
