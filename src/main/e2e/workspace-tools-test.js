@@ -346,9 +346,11 @@ async function run(window, ownerFor, cwd) {
 
     // Terminal obok przeglądarki przelicza kolumny po zmianie szerokości.
     await js('window.workbenchUi.showTerminal()');
+    await js('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
     await wait(`!${el('Browser')}.hidden && ${el('Chat')}.hidden`, 'terminal obok przeglądarki');
     await js(`${divider}.focus()`);
     await key('End');
+    await wait(`Number(${divider}.getAttribute('aria-valuenow')) === Number(${divider}.getAttribute('aria-valuemax')) && window.tabsApi.activeSession().terminal.cols === window.tabsApi.activeSession().fitAddon.proposeDimensions()?.cols`, 'xterm dopasowany do wąskiego panelu przed pomiarem');
     const colsNarrow = await js('window.tabsApi.activeSession().terminal.cols');
     await key('Home');
     await wait(`window.tabsApi.activeSession().terminal.cols > ${colsNarrow}`, 'xterm przeliczony po zwężeniu przeglądarki');
