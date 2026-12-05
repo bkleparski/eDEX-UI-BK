@@ -1,6 +1,27 @@
 'use strict';
+/* global window, document, ResizeObserver */
 
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
+
+// The HUD has different row heights in Signal and Tron. Electron places
+// the native macOS buttons in window coordinates, outside the CSS layout.
+if (process.platform === 'darwin') {
+  window.addEventListener('DOMContentLoaded', () => {
+    const header = document.querySelector('.top-hud');
+    if (!header) return;
+    let previous;
+    const align = () => {
+      const row = header.getBoundingClientRect();
+      const center = row.top + row.height / 2;
+      if (center !== previous && center > 0) {
+        previous = center;
+        ipcRenderer.send('window:align-controls', center);
+      }
+    };
+    new ResizeObserver(align).observe(header);
+    align();
+  }, { once: true });
+}
 
 contextBridge.exposeInMainWorld('appApi', Object.freeze({
   getVersion: () => ipcRenderer.invoke('app:get-version')

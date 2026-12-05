@@ -922,6 +922,16 @@ app.whenReady().then(async () => {
   } else {
     registerWorkspaceTools({ requireTrustedSender, activeProjectCwd, configStore });
   }
+  if (process.platform === 'darwin') {
+    ipcMain.on('window:align-controls', (event, center) => {
+      requireTrustedSender(event);
+      if (!Number.isFinite(center) || center < 8 || center > 96) return;
+      const window = BrowserWindow.fromWebContents(event.sender);
+      if (!window || window.isDestroyed()) return;
+      const y = Math.round(center * event.sender.getZoomFactor() - 7);
+      window.setWindowButtonPosition({ x: 27, y: Math.max(0, y) });
+    });
+  }
   ipcMain.handle('app:get-version', (event) => {
     requireTrustedSender(event);
     return app.getVersion();
