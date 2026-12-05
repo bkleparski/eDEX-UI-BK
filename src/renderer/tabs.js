@@ -94,6 +94,7 @@ function createTabsStore(deps = {}) {
   let switching = false;
   let drained;
   function persist() {
+    if (typeof window !== 'undefined') window.workbenchUi?.syncWorkspace();
     if (testMode && testMode !== 'panes') return;
     try { getStorage().setItem(libraryKey, JSON.stringify(library.state)); } catch { /* storage unavailable */ }
   }
@@ -295,7 +296,10 @@ function createTabsStore(deps = {}) {
     context.className = 'tty-context';
     context.textContent = '~';
     button.append(index, context);
-    button.addEventListener('click', () => switchTerminalTab(tabId));
+    button.addEventListener('click', () => {
+      doc.defaultView?.workbenchUi?.showTerminal();
+      switchTerminalTab(tabId);
+    });
     button.addEventListener('contextmenu', (event) => {
       event.preventDefault();
       event.stopPropagation();

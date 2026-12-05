@@ -28,6 +28,7 @@ const {
 } = require('./main/terminal-metadata');
 const { BACKGROUND_CONCURRENCY, mapWithConcurrency, selectBackgroundSessions } = require('./main/metadata-scheduler');
 const { ensureThemesDirectory, readCustomThemes } = require('./main/themes');
+const { registerWorkspaceTools } = require('./main/workspace-tools');
 const { installMicrophoneMenu } = require('./main/microphone-access');
 
 const isSmokeTest = process.env.EDEX_SMOKE_TEST === '1';
@@ -41,7 +42,8 @@ const isFilesTest = process.env.EDEX_FILES_TEST === '1';
 const isPanesTest = process.env.EDEX_PANES_TEST === '1';
 const isShortcutsTest = process.env.EDEX_SHORTCUTS_TEST === '1';
 const isStorageTest = ['1', 'verify'].includes(process.env.EDEX_STORAGE_TEST);
-const isAutomatedTest = isSmokeTest || isVisualTest || isFilesTest || isPanesTest || isShortcutsTest || isStorageTest;
+const isWorkspaceToolsTest = process.env.EDEX_WORKSPACE_TOOLS_TEST === '1';
+const isAutomatedTest = isWorkspaceToolsTest || isSmokeTest || isVisualTest || isFilesTest || isPanesTest || isShortcutsTest || isStorageTest;
 const visualTestWidth = Math.max(960, Number.parseInt(process.env.EDEX_VISUAL_WIDTH, 10) || 1440);
 const visualTestHeight = Math.max(640, Number.parseInt(process.env.EDEX_VISUAL_HEIGHT, 10) || 900);
 const minimumVisualTerminalWidthWithFilesPanel = visualTestWidth < 1200 ? 260 : 350;
@@ -63,6 +65,8 @@ let providerRegistry;
 let localCliBridge;
 let smokeTimeout;
 let gracefulShutdownStarted = false;
+let workspaceTestOwner;
+let workspaceTestCwd;
 
 const TERMINAL_METADATA_INTERVAL_MS = 500;
 const MAX_TERMINALS_PER_WINDOW = 24;
@@ -80,7 +84,9 @@ const IMAGE_PREVIEW_MAX_SOURCE_DIMENSION = 480;
 const imagePreviewCache = createImagePreviewCache();
 
 if (isAutomatedTest) {
-  const testKind = isStorageTest ? 'storage' : isSmokeTest ? 'smoke' : isFilesTest ? 'files' : 'visual';
+  // A signed test copy must not interact with Chromium's real Keychain item.
+  if (isWorkspaceToolsTest && process.platform === 'darwin') app.commandLine.appendSwitch('use-mock-keychain');
+  const testKind = isWorkspaceToolsTest ? 'workspace-tools' : isStorageTest ? 'storage' : isSmokeTest ? 'smoke' : isFilesTest ? 'files' : 'visual';
   app.setPath('userData', path.join(os.tmpdir(), `edex-ui-bk-${testKind}-${process.pid}`));
   if (isStorageTest && process.env.EDEX_STORAGE_TEST === 'verify') {
     const testDirectory = process.env.EDEX_STORAGE_TEST_DIR;
@@ -327,7 +333,7 @@ function registerTerminalIpc() {
         // Saved directory may have been deleted or unmounted; fall back cleanly.
       }
     }
-    if (!startupCwd) startupCwd = defaultStartupCwd();
+    if (!startupCwd) startupCwd = workspaceTestCwd || defaultStartupCwd();
     const terminal = pty.spawn(shell, spawnArgs, {
       name: 'xterm-256color',
       cols,
@@ -817,7 +823,7 @@ function createWindow() {
   window.loadFile(
     path.join(__dirname, 'renderer', 'index.html'),
     isAutomatedTest
-      ? { query: { test: isSmokeTest ? 'smoke' : isFilesTest ? 'files' : isPanesTest ? 'panes' : isShortcutsTest ? 'shortcuts' : 'visual' } }
+      ? { query: { test: isWorkspaceToolsTest ? 'workspace-tools' : isSmokeTest ? 'smoke' : isFilesTest ? 'files' : isPanesTest ? 'panes' : isShortcutsTest ? 'shortcuts' : 'visual' } }
       : undefined
   );
 
@@ -846,6 +852,10 @@ function createWindow() {
 
   if (isShortcutsTest) {
     require('./main/e2e/shortcuts-test').runShortcutsTest(window);
+  }
+
+  if (isWorkspaceToolsTest) {
+    require('./main/e2e/workspace-tools-test').runWorkspaceToolsTest(window, workspaceTestOwner, workspaceTestCwd);
   }
 }
 
@@ -894,6 +904,13 @@ app.whenReady().then(async () => {
     console.error(`Local assistant CLI bridge unavailable: ${error.message}`);
   }
   registerTerminalIpc();
+  if (isWorkspaceToolsTest) {
+    const fixture = require('./main/e2e/workspace-tools-test');
+    workspaceTestCwd = fixture.setupWorkspaceToolsTest(app.getPath('userData'));
+    workspaceTestOwner = registerWorkspaceTools({ requireTrustedSender, activeProjectCwd, launch: fixture.launchFakeCodex });
+  } else {
+    registerWorkspaceTools({ requireTrustedSender, activeProjectCwd });
+  }
   ipcMain.handle('app:get-version', (event) => {
     requireTrustedSender(event);
     return app.getVersion();

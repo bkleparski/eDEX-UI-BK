@@ -110,3 +110,22 @@ contextBridge.exposeInMainWorld('edexCapabilities', Object.freeze({
   nativeDialogs: true,
   platform: process.platform
 }));
+
+const workspaceInvoke = (channel, workspace, payload = {}) => (
+  ipcRenderer.invoke('workspace-tools:' + channel, { workspace, ...payload })
+);
+
+contextBridge.exposeInMainWorld('workspaceToolsApi', Object.freeze({
+  select: (workspace, ids) => workspaceInvoke('select', workspace, { ids }),
+  openChat: (workspace, sessionId) => workspaceInvoke('chat-open', workspace, { sessionId }),
+  submit: (workspace, text, attachmentId) => workspaceInvoke('chat-submit', workspace, { text, attachmentId }),
+  cancel: workspace => workspaceInvoke('chat-cancel', workspace),
+  decide: (workspace, key, allow) => workspaceInvoke('chat-decide', workspace, { key, allow }),
+  removeAttachment: (workspace, id) => workspaceInvoke('chat-remove', workspace, { id }),
+  openBrowser: workspace => workspaceInvoke('browser-open', workspace),
+  closeBrowser: workspace => workspaceInvoke('browser-close', workspace),
+  layoutBrowser: (workspace, bounds) => workspaceInvoke('browser-layout', workspace, { bounds }),
+  controlBrowser: (workspace, action, url) => workspaceInvoke('browser-action', workspace, { action, url }),
+  capture: (workspace, sessionId) => workspaceInvoke('capture', workspace, { sessionId }),
+  onEvent: callback => subscribe('workspace-tools:event', callback)
+}));

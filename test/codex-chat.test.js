@@ -1,0 +1,90 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const { EventEmitter, once } = require('node:events');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { PassThrough } = require('node:stream');
+const { test } = require('node:test');
+const { CodexChat } = require('../src/main/codex-chat');
+
+function fakeTransport() {
+  const calls = new EventEmitter();
+  const child = new EventEmitter();
+  child.stdout = new PassThrough();
+  child.stdin = new PassThrough();
+  const emit = message => {
+    const bytes = Buffer.from(JSON.stringify(message) + '\n');
+    // Fragment every message into short, sometimes split UTF-8 chunks.
+    for (let offset = 0; offset < bytes.length; offset += 3) child.stdout.write(bytes.subarray(offset, offset + 3));
+  };
+  child.stdin.on('data', chunk => {
+    const call = JSON.parse(chunk);
+    calls.emit(call.method || 'decision', call);
+    switch (call.method) {
+      case 'initialize': emit({ id: call.id, result: { userAgent: 'synthetic' } }); break;
+      case 'account/read': emit({ id: call.id, result: { account: { type: 'chatgpt' } } }); break;
+      case 'thread/start': emit({ id: call.id, result: { thread: { id: 'one' } } }); break;
+      case 'turn/start': emit({ id: call.id, result: { turn: { id: 'turn', status: 'inProgress' } } }); break;
+      case 'turn/interrupt': emit({ id: call.id, result: {} }); break;
+    }
+  });
+  return { child, calls, emit };
+}
+
+async function setup(t) {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'edex-codex-unit-'));
+  const server = fakeTransport();
+  const chat = new CodexChat({ cwd, tempRoot: cwd, version: 'test', launch: () => server.child, publish() {} });
+  t.after(() => {
+    chat.dispose();
+    fs.rmSync(cwd, { force: true, recursive: true });
+  });
+  await chat.connect();
+  return { chat, cwd, ...server };
+}
+
+test('Codex rejects stale or unsafe approval and answers only the selected request', async t => {
+  const { chat, emit, calls } = await setup(t);
+  await chat.submit('Test', null);
+  const params = { threadId: 'one', turnId: 'turn' };
+  const method = 'item/commandExecution/requestApproval';
+  emit({ id: 8, method, params: { ...params, command: 'printf żółć' } });
+  emit({ id: '8', method, params: { ...params, command: 'a'.repeat(12_001) } });
+  const [first, second] = chat.snapshot().approvals;
+  assert.equal(first.detail, 'printf żółć');
+  assert.equal(second.canAccept, false);
+  assert.throws(() => chat.decide(second.key, true), /nie można zatwierdzić/);
+  const response = once(calls, 'decision');
+  chat.decide(second.key, false);
+  assert.deepEqual((await response)[0], { id: '8', result: { decision: 'decline' } });
+  assert.throws(() => chat.decide(second.key, false), /nieaktualna/);
+  assert.equal(chat.snapshot().approvals[0].key, first.key);
+  emit({ method: 'serverRequest/resolved', params: { threadId: 'one', requestId: 8 } });
+  assert.equal(chat.snapshot().approvals.length, 0);
+});
+
+test('Image temp files are deleted on cancel and on process loss', async t => {
+  const { chat, cwd, child, emit } = await setup(t);
+  const attach = () => {
+    chat.attach({ png: Buffer.from('synthetic image'), url: 'http://localhost:3000/', preview: 'data:image/png;base64,AA==' });
+    return chat.snapshot().attachment.id;
+  };
+  const first = attach();
+  assert.deepEqual(fs.readdirSync(cwd), []);
+  await assert.rejects(chat.submit('Test', 'stale'), /Załącznik uległ zmianie/);
+  await chat.submit('Test', first);
+  assert.equal(fs.readdirSync(cwd).length, 1);
+  chat.cancel();
+  emit({ method: 'turn/completed', params: { threadId: 'one', turn: { id: 'turn', status: 'interrupted' } } });
+  assert.deepEqual(fs.readdirSync(cwd), []);
+  assert.equal(chat.snapshot().busy, false);
+
+  await chat.submit('Test 2', attach());
+  assert.equal(fs.readdirSync(cwd).length, 1);
+  child.emit('exit');
+  assert.deepEqual(fs.readdirSync(cwd), []);
+  assert.equal(chat.snapshot().state, 'disconnected');
+  assert.equal(chat.snapshot().busy, false);
+});

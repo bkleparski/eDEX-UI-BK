@@ -90,7 +90,7 @@ async function attach(child, profile, page) {
   };
 }
 
-async function exercise(browser, project, other) {
+async function exercise(browser, project, other, mode) {
   const { evaluate, key, type } = browser;
   const quote = JSON.stringify;
   const row = "document.querySelector('.search-panel__match')";
@@ -103,7 +103,12 @@ async function exercise(browser, project, other) {
   await fs.writeFile(file, 'filler\n'.repeat(159) + target + '\n');
 
   await wait("document.body?.classList.contains('boot-complete') && window.tabsApi?.activeSession()?.online", 'initial terminal');
+  if (mode === 'web') {
+    assert.equal(await evaluate("typeof window.workspaceToolsApi"), 'undefined');
+    assert(await evaluate("['Add', 'Chat', 'Browser'].every(id => document.getElementById('workspace' + id).hidden)"));
+  }
   const sessionId = await evaluate(`createTerminalSession({ initialCwd: ${quote(project)} }).then(session => session.id)`);
+  await wait("document.activeElement === window.tabsApi.activeSession()?.terminal.textarea", 'terminal focus after creation');
   await evaluate(`window.terminalApi.reportCwd(${quote(sessionId)}, ${quote(other)}); window.cspViolations = [];
     document.addEventListener('securitypolicyviolation', event => window.cspViolations.push(event.violatedDirective));
     window.actionsApi.run('search.project')`);
@@ -228,7 +233,7 @@ async function run(mode) {
     } else {
       browser = await attach(launch(require('electron'), [...flags, '.']), profile, page => page.startsWith('file:'));
     }
-    await exercise(browser, project, other);
+    await exercise(browser, project, other, mode);
     console.log(`Project preview (${mode}): PASS`);
   } finally {
     browser?.close();

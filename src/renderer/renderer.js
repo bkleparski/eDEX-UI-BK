@@ -296,7 +296,7 @@ function fitActiveTerminal({ focus = false } = {}) {
       fitSession(session);
     }
     const session = window.tabsApi.activeSession();
-    if (shouldFocus && session) session.terminal.focus();
+    if (shouldFocus && session && session.container.offsetParent !== null) session.terminal.focus();
     if (!document.getElementById('terminalSearchBar').hidden) positionTerminalSearchBar();
   });
 }
@@ -679,7 +679,10 @@ function registerShortcutActions() {
     title: 'Terminal: nowy tab',
     defaultKeys: ['Mod+KeyT'],
     run: () => {
-      if (window.tabsApi.sessions.size > 0) createTerminalSession();
+      if (window.tabsApi.sessions.size > 0) {
+        window.workbenchUi?.showTerminal();
+        createTerminalSession();
+      }
     }
   });
 }
@@ -945,7 +948,11 @@ async function createTerminalSession({
   terminal.loadAddon(fitAddon);
   const searchAddon = new SearchAddon.SearchAddon();
   terminal.loadAddon(searchAddon);
-  terminal.loadAddon(new WebLinksAddon.WebLinksAddon((_event, uri) => {
+  terminal.loadAddon(new WebLinksAddon.WebLinksAddon((event, uri) => {
+    if (window.workbenchUi && !event.altKey) {
+      window.workbenchUi.openBrowser(uri);
+      return;
+    }
     window.terminalApi.openLink(uri).catch((error) => console.warn('Failed to open link:', error));
   }));
   terminal.open(container);

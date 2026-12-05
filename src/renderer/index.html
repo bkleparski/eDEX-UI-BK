@@ -9,6 +9,7 @@
     <link rel="stylesheet" href="theme-tokens.css">
     <link rel="stylesheet" href="styles.css">
     <link rel="stylesheet" href="theme-signal.css">
+    <link rel="stylesheet" href="workspace-tools.css">
   </head>
   <body class="booting">
     <div class="app-shell" id="appShell">
@@ -216,12 +217,59 @@
           <div class="terminal-heading boot-content boot-content--terminal">
             <h1 class="hud-title" id="terminalPanelTitle">COMMAND GRID</h1>
             <div class="tty-tabs" id="ttyTabs" role="tablist" aria-label="Sesje terminala"></div>
-            <span class="hud-label" id="terminalShellLabel">INTERACTIVE ZSH</span>
+            <div class="workspace-tools-heading">
+              <button id="workspaceChatTab" class="tty-tab hud-label" type="button" aria-controls="workspaceChat" aria-pressed="false" hidden>Codex</button>
+              <button id="workspaceAdd" class="tty-tab hud-label" type="button" aria-label="Nowy widok" aria-expanded="false" aria-controls="workspaceAddMenu" title="Nowy widok" hidden>+</button>
+              <span class="hud-label" id="terminalShellLabel">INTERACTIVE ZSH</span>
+            </div>
             <span class="hud-label clipboard-toast" id="clipboardToast" role="status"
               aria-live="polite" data-tone="ok" hidden></span>
           </div>
           <div class="terminal-surface boot-content boot-content--terminal">
             <div class="terminal-sessions" id="terminalSessions"></div>
+            <section class="workspace-chat" id="workspaceChat" aria-label="Czat Codexa" hidden>
+              <header class="workspace-tools-bar">
+                <strong>Codex</strong>
+                <span id="workspaceChatCwd" class="workspace-chat-cwd"></span>
+                <button id="workspaceChatHide" type="button" aria-label="Wróć do terminala" title="Wróć do terminala">×</button>
+              </header>
+              <div id="workspaceTranscript" class="workspace-transcript" role="log" aria-label="Rozmowa i czynności Codexa" tabindex="0"></div>
+              <div id="workspaceApprovals" class="workspace-approvals" aria-label="Prośby o zgodę" hidden></div>
+              <div class="workspace-chat-status" role="status" id="workspaceChatStatus"></div>
+              <form id="workspaceComposer" class="workspace-composer">
+                <div id="workspaceAttachment" class="workspace-attachment" hidden>
+                  <img id="workspaceAttachmentImage" alt="Zrzut strony do wysłania">
+                  <div>
+                    <span id="workspaceAttachmentUrl"></span>
+                    <button id="workspaceAttachmentRemove" type="button">Usuń zrzut</button>
+                  </div>
+                </div>
+                <label class="sr-only" for="workspacePrompt">Wiadomość do Codexa</label>
+                <textarea id="workspacePrompt" maxlength="12000" rows="3" placeholder="Wpisz lub wklej wiadomość"></textarea>
+                <div class="workspace-tools-bar workspace-composer-actions">
+                  <button id="workspaceChatConnect" type="button" hidden>Połącz ponownie</button>
+                  <button id="workspaceChatCancel" type="button" hidden>Zatrzymaj</button>
+                  <button id="workspaceChatSend" type="submit" disabled>Wyślij</button>
+                </div>
+              </form>
+            </section>
+            <section class="workspace-browser" id="workspaceBrowser" aria-label="Przeglądarka" hidden>
+              <form class="workspace-tools-bar workspace-browser-navigation" id="workspaceAddressForm">
+                <button id="workspaceBrowserBack" type="button" aria-label="Wstecz" title="Wstecz">←</button>
+                <button id="workspaceBrowserForward" type="button" aria-label="Dalej" title="Dalej">→</button>
+                <button id="workspaceBrowserReload" type="button" aria-label="Odśwież" title="Odśwież">↻</button>
+                <input id="workspaceAddress" type="text" inputmode="url" autocomplete="off" spellcheck="false"
+                  aria-label="Adres strony" placeholder="http://localhost:3000">
+                <button type="submit">Idź</button>
+                <button id="workspaceBrowserClose" type="button" aria-label="Zamknij przeglądarkę" title="Zamknij przeglądarkę">×</button>
+              </form>
+              <div class="workspace-tools-bar workspace-browser-actions">
+                <button id="workspacePageFocus" type="button" title="F6 wraca do paska adresu">Fokus strony</button>
+                <button id="workspaceCapture" type="button">Dołącz zrzut do czatu</button>
+              </div>
+              <div id="workspaceBrowserStatus" class="workspace-browser-status" role="status" hidden></div>
+              <div class="workspace-browser-viewport" id="workspaceViewport"></div>
+            </section>
           </div>
         </section>
 
@@ -278,6 +326,12 @@
           </div>
         </aside>
       </main>
+
+      <div class="tty-context-menu hud-frame workspace-add-menu" id="workspaceAddMenu" role="group" aria-label="Nowy widok" hidden>
+        <button class="tty-context-menu__item hud-label" id="workspaceAddTerminal" type="button">Nowy terminal</button>
+        <button class="tty-context-menu__item hud-label" id="workspaceAddChat" type="button">Nowy czat · Codex</button>
+        <button class="tty-context-menu__item hud-label" id="workspaceAddBrowser" type="button">Nowa przeglądarka</button>
+      </div>
 
       <div class="tty-context-menu hud-frame" id="ttyContextMenu" role="menu"
         aria-label="Akcje zakladki terminala" aria-hidden="true" hidden>
@@ -665,6 +719,7 @@
     <script src="terminal-panes.js"></script>
     <script src="file-browser.js"></script>
     <script src="renderer.js"></script>
+    <script src="workspace-tools.js"></script>
     <script src="source-control.js"></script>
     <script src="project-search.js"></script>
     <script src="panel-resizer.js"></script>
