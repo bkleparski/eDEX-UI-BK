@@ -106,7 +106,6 @@ async function run(window, ownerFor, cwd) {
       range.setData('text/plain', ${JSON.stringify(value)});
       field.dispatchEvent(new ClipboardEvent('paste', { clipboardData: range, bubbles: true }));
       document.execCommand('insertText', false, range.getData('text/plain'));
-      field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true }));
     })()`);
   }
 
@@ -132,7 +131,15 @@ async function run(window, ownerFor, cwd) {
       assert.equal(chat().threadId, undefined);
       assert.equal(chat().turn, null);
     }
-    await click('ChatSend');
+    const pressEnter = (modifiers = []) => {
+      window.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Return', modifiers });
+      if (modifiers.includes('shift')) window.webContents.sendInputEvent({ type: 'char', keyCode: '\r', modifiers });
+      window.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Return', modifiers });
+    };
+    assert.equal(await js(el('Prompt') + '.value'), 'SYNTETYCZNE DYKTOWANIE\ndruga linia');
+    pressEnter(['shift']);
+    await wait(el('Prompt') + ".value.endsWith('\\n')", 'Shift+Enter dodaje nowy wiersz');
+    pressEnter();
     await wait(el('Approvals') + ".textContent.includes('printf fixture')", 'zgoda na polecenie');
     assert.equal(chat().cwd, cwd);
     assert.equal(chat().approvals.size, 1);

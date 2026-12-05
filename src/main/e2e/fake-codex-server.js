@@ -75,7 +75,7 @@ createInterface({ input: process.stdin }).on('line', line => {
       assert.equal(image, undefined);
       if (text.text === 'SYNTETYCZNE ANULOWANIE') return;
 
-      assert.equal(text.text, 'SYNTETYCZNE DYKTOWANIE\ndruga linia');
+      assert.equal(text.text, 'SYNTETYCZNE DYKTOWANIE\ndruga linia\n');
       const command = 'printf fixture';
       const item = { id: 'command-' + turnId, type: 'commandExecution', command, status: 'inProgress' };
       notify('item/started', { turnId, item });

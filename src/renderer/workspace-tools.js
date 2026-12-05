@@ -850,13 +850,10 @@
     growPrompt();
     renderChat(state, tab);
   });
-  // Enter wstawia nowy wiersz (dyktowanie VoiceInk potrafi wysłać Enter);
-  // wysyłanie to przycisk albo ⌘/Ctrl+Enter.
   $('Prompt').addEventListener('keydown', event => {
-    if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.isComposing) {
-      event.preventDefault();
-      $('Composer').requestSubmit();
-    }
+    if (event.key !== 'Enter' || event.shiftKey || event.altKey || event.isComposing || event.keyCode === 229) return;
+    event.preventDefault();
+    if (!event.repeat) $('Composer').requestSubmit();
   });
   $('Composer').addEventListener('submit', async event => {
     event.preventDefault();
