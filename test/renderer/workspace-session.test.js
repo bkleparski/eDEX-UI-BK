@@ -142,6 +142,9 @@ test('Biblioteka migruje v1, ogranicza kolekcję i odrzuca uszkodzone wpisy', ()
   assert.equal(lib.active().name, 'Domyślny');
   assert.equal(lib.active().session.tabs[0].panes.length, 24);
   const copied = lib.add('x'.repeat(30), true);
+  assert.notEqual(copied.browserProfile, lib.active().browserProfile);
+  const reopened = createWorkspaceLibrary(JSON.stringify(lib.state));
+  assert.equal(reopened.active().browserProfile, lib.active().browserProfile);
   assert.equal(copied.name.length, 24);
   assert.deepEqual(copied.session, lib.active().session);
   lib.select(copied.id);
@@ -149,6 +152,9 @@ test('Biblioteka migruje v1, ogranicza kolekcję i odrzuca uszkodzone wpisy', ()
   assert.equal(lib.active().name, 'Drugi');
   assert.equal(lib.add('z\x07', false), null);
   lib.remove(copied.id);
+  const replacement = lib.add('Nowy profil', false);
+  assert.equal(replacement.id, copied.id);
+  assert.notEqual(replacement.browserProfile, copied.browserProfile);
   assert.equal(lib.active().id, 'default');
   for (let i = 0; i < 20; i++) lib.add('Karta ' + i, false);
   assert.equal(lib.state.workspaces.length, 12);

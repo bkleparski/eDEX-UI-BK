@@ -388,6 +388,13 @@ function updateFileStatusBar() {
   clipboard.textContent = fileClipboard
     ? `SCHOWEK: ${fileClipboard.paths.length} · ${fileClipboard.mode === 'copy' ? 'KOPIUJ' : 'PRZENIEŚ'}`
     : '';
+  const paste = document.getElementById('filePasteHere');
+  if (paste) {
+    paste.hidden = !fileClipboard || fileClipboard.paths.length === 0;
+    paste.textContent = fileClipboard ? `WKLEJ TUTAJ (${fileClipboard.paths.length})` : 'WKLEJ TUTAJ';
+    paste.title = fileClipboard ? `Wklej ${fileClipboard.paths.length} elementów do ${currentDirectoryPath() || 'bieżącego katalogu'}` : 'Wklej do bieżącego katalogu';
+    paste.setAttribute('aria-label', paste.title);
+  }
   document.body.dataset.fileSelectionCount = String(chosen.length);
 }
 
@@ -432,7 +439,7 @@ function handleRowSelection(row, event) {
 }
 
 function setFileOperationStatus(message) {
-  document.getElementById('fileStatusSelection').textContent = message;
+  document.getElementById('fileStatusOperation').textContent = message;
 }
 
 async function runFileOperation(label, task) {
@@ -719,6 +726,30 @@ function transferSelection(paths, mode) {
   });
 }
 
+async function pasteFileClipboardHere() {
+  const payload = fileClipboard;
+  const destination = currentDirectoryPath();
+  if (!payload?.paths?.length || !destination) return;
+  const count = payload.paths.length;
+  const countLabel = value => value === 1 ? '1 ELEMENT'
+    : value % 10 >= 2 && value % 10 <= 4 && (value % 100 < 12 || value % 100 > 14)
+      ? `${value} ELEMENTY` : `${value} ELEMENTÓW`;
+  await runFileOperation(`WKLEJANIE ${countLabel(count)}…`, async () => {
+    const result = await window.filesApi.transfer(payload.paths, destination, payload.mode);
+    const results = Array.isArray(result?.results) ? result.results : [];
+    const succeeded = results.filter(item => item.status === 'ok').length;
+    const failed = Math.max(count - succeeded, 0);
+    const message = results.length === 0 || result?.status === 'error'
+      ? 'NIE UDAŁO SIĘ UZYSKAĆ WYNIKU WKLEJANIA'
+      : failed
+        ? `WKLEJONO ${succeeded}/${count} · BŁĘDY: ${failed}`
+      : `WKLEJONO ${countLabel(succeeded)}`;
+    document.getElementById('fileStatusOperation').textContent = message;
+    document.body.dataset.filePasteResult = message;
+    return result;
+  });
+}
+
 async function trashSelection(paths) {
   const hasDirectory = [...document.querySelectorAll('#fileList .file-row')]
     .some((row) => paths.includes(row.dataset.path) && row.dataset.type === 'directory');
@@ -764,6 +795,7 @@ function runFileContextAction(action) {
     copyPathsToClipboard(paths);
   } else if (action === 'copy') {
     fileClipboard = { mode: 'copy', paths };
+    document.getElementById('fileStatusOperation').textContent = '';
     updateFileStatusBar();
   } else if (action === 'move') {
     transferSelection(paths, 'move');
@@ -906,7 +938,7 @@ function renderFileBrowser(result) {
   reconcileImagePreviewRow(list);
 }
 
-async function refreshFileBrowser(directoryPath = null) {
+async function refreshFileBrowser(directoryPath = null, navigation = null) {
   if (document.getElementById('filesPanel').hidden || fileRefreshInFlight) return;
   // A live refresh would rebuild the list under an open menu or rename field.
   if (fileBrowserBusy() && directoryPath === null) return;
@@ -921,7 +953,10 @@ async function refreshFileBrowser(directoryPath = null) {
   const requestId = ++fileBrowserRequestId;
   fileRefreshInFlight = true;
   try {
-    const result = await window.filesApi.list(requestedSessionId, requestedDirectory, showHiddenFiles);
+    const [result] = await Promise.all([
+      window.filesApi.list(requestedSessionId, requestedDirectory, showHiddenFiles),
+      navigation
+    ]);
     fileWatchingActive = result?.watching === true;
     if (requestId !== fileBrowserRequestId || requestedSessionId !== window.tabsApi.activeSessionId
       || requestedMode !== fileBrowserMode) return;
@@ -942,7 +977,9 @@ function browseDirectory(directoryPath) {
   fileRefreshInFlight = false;
   stopFileBrowserPolling();
   updateFileBrowserMode('browsing');
-  refreshFileBrowser(directoryPath);
+  const sessionId = window.tabsApi.activeSessionId;
+  const navigation = window.terminalApi?.changeDirectory?.(sessionId, directoryPath)?.catch(() => {});
+  return refreshFileBrowser(directoryPath, navigation);
 }
 
 function initializeFileBrowser() {
@@ -1233,6 +1270,7 @@ function registerFileBrowserActions() {
     stopPropagation: false,
     run: () => {
       fileClipboard = { mode: 'copy', paths: [...fileSelection] };
+      document.getElementById('fileStatusOperation').textContent = '';
       updateFileStatusBar();
     }
   });
@@ -1243,12 +1281,10 @@ function registerFileBrowserActions() {
     when: () => selectionContext() && Boolean(fileClipboard),
     stopPropagation: false,
     run: () => {
-      const destination = currentDirectoryPath();
-      const payload = fileClipboard;
-      if (!destination) return;
-      runFileOperation('WKLEJANIE…', () => window.filesApi.transfer(payload.paths, destination, payload.mode));
+      pasteFileClipboardHere();
     }
   });
+  document.getElementById('filePasteHere').addEventListener('click', pasteFileClipboardHere);
   // ⌥⌘↑ należy do nawigacji paneów, więc samo ⌘↑ go nie przechwytuje
   // (dopasowanie modyfikatorów w rejestrze jest ścisłe).
   register({

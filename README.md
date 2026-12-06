@@ -68,8 +68,7 @@ and *Tron: Legacy*; none of the original source was copied.
   many `ssh` hops deep it happened (Terminal.app has no such thing). Clipboard *reads* are always refused
 - `⌘K` clears the active pane's scrollback; a HUD dialog warns before a multi-line paste actually lands
 - Scrollback depth is configurable in `SETTINGS` (1K–100K lines), applied live
-- A background pane's tab/chip lights up once a command running ≥15s finishes, with an optional chime (macOS/Linux — see [Platform notes](#platform-notes) for why Windows can't)
-- An optional on-screen keyboard (`⇧⌘K`) lights up each key as you type — display-only, it never reads or injects input
+- A background pane's tab/chip lights up once a command running ≥15s finishes
 
 **Live telemetry, not decoration**
 - CPU load with per-core bars and history sparkline
@@ -117,7 +116,7 @@ file behind your selected theme falls back to the default cyan the next time it'
 <p align="center">
   <img src="docs/assets/screenshot-panes.png" alt="One tab split into three panes, each running its own zsh" width="100%">
 </p>
-<p align="center"><i>One tab, three shells: <code>⌘D</code> splits side by side, <code>⇧⌘D</code> stacks.</i></p>
+<p align="center"><i>One tab, three shells. Press <code>⌘D</code> twice to open the two right-hand panes.</i></p>
 
 <p align="center">
   <img src="docs/assets/screenshot-themes.png" alt="WYGLĄD section: HUD accent, terminal colour, typeface and size" width="72%">
@@ -126,23 +125,20 @@ file behind your selected theme falls back to the default cyan the next time it'
 file — the interface labels are in Polish; the shell is yours.</i></p>
 
 <p align="center">
-  <img src="docs/assets/screenshot-keyboard.png" alt="On-screen keyboard with the A key lit up" width="100%">
 </p>
-<p align="center"><i>The on-screen keyboard (<code>⇧⌘K</code>) — display-only, it never reads or injects input.</i></p>
 
 ## Keyboard shortcuts
 
 The tables below use macOS glyphs (`⌘⇧⌥`) for brevity. On Linux and Windows, `Ctrl` takes the
 place of `⌘` throughout (see `primaryModifier` in `platform-utils.js`) — the app's own shortcut
-legend in the bottom HUD and the on-screen keyboard both already show the right keys for
-whatever platform you're on, so there's nothing to remember or translate yourself.
+legend in the bottom HUD already shows the right keys for whatever platform you're on.
 
 **Terminal**
 
 | Shortcut | Action |
 | --- | --- |
 | `⌘T` | New terminal tab |
-| `⌘D` | Split the focused pane side by side |
+| `⌘D` | Open panes clockwise (right, lower right, lower left), then repeat inside the focused pane |
 | `⇧⌘D` | Split the focused pane top and bottom |
 | `⌥⌘←↑→↓` | Move focus to the neighbouring pane |
 | `⇧⌘W` | Close the focused pane (the last one closes its tab) |
@@ -153,7 +149,7 @@ whatever platform you're on, so there's nothing to remember or translate yoursel
 
 Panes nest to any depth, and each one runs its own shell. Drag a border to rebalance a pair
 (no pane shrinks below 12%), and the focused pane is outlined once a tab holds more than one.
-Tabs and panes share a budget of 8 shells in total. Zoom hides every sibling along the path to
+Tabs and panes share a budget of 24 shells in total. Zoom hides every sibling along the path to
 the root without touching the split tree itself — a `⤢` marker shows on the zoomed pane's chip
 and tab, and it exits on its own when you switch tabs, close the pane, or navigate with the
 arrow-focus shortcut above.
@@ -161,8 +157,8 @@ arrow-focus shortcut above.
 A split tab branches in the bar — `01 ├ claude ├ codex` — with one chip per pane, named after
 the process it is running. Click a chip to focus that pane, right-click it to rename or close
 that pane alone. A pane that just finished a command running ≥15s lights up its chip (and tab,
-if it's not the focused pane) with a small dot — with an optional two-tone chime if keystroke
-sounds are on — so you notice a long build finishing in a pane you're not watching.
+if it's not the focused pane) with a small dot, so you notice a long build finishing in a pane
+you're not watching.
 
 **Copy with the mouse.** Select terminal text and right-click inside that pane to copy it,
 including line breaks. A `SKOPIOWANO DO SCHOWKA` receipt confirms success. This works in
@@ -197,8 +193,6 @@ pastes are a common way to run something you didn't mean to.
 | `⌘1` | Toggle the SYSTEM telemetry column |
 | `⌘2` | Toggle the FILE SYSTEM panel |
 | `⇧⌘L` | Toggle the scanline overlay |
-| `⇧⌘S` | Toggle keystroke sounds |
-| `⇧⌘K` | Toggle the on-screen keyboard |
 
 **File browser** (while the panel is open)
 

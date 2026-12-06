@@ -49,13 +49,8 @@ function createPanelResizer({
   function widthBounds() {
     const workspaceWidth = workspace.clientWidth;
     const overlayMode = window.matchMedia('(max-width: 1180px)').matches;
-    const telemetry = document.getElementById('telemetryPanel');
-    const telemetryWidth = !overlayMode && telemetry && getComputedStyle(telemetry).display !== 'none'
-      ? telemetry.getBoundingClientRect().width
-      : 0;
-    const reservedGaps = overlayMode ? 14 : 28;
     const resolvedTerminalMinWidth = overlayMode ? 300 : terminalMinWidth;
-    const sharedWidth = workspaceWidth - telemetryWidth - reservedGaps;
+    const sharedWidth = workspaceWidth - parseFloat(getComputedStyle(workspace).columnGap || 0);
     const available = sharedWidth - resolvedTerminalMinWidth;
     const max = Math.max(minWidth, Math.min(720, Math.floor(available)));
     const min = Math.min(minWidth, max);
@@ -127,7 +122,7 @@ function createPanelResizer({
 
     resizer.addEventListener('pointermove', (event) => {
       if (event.pointerId !== state.resizePointerId) return;
-      applyWidth(state.resizeStartWidth + state.resizeStartX - event.clientX);
+      applyWidth(state.resizeStartWidth + event.clientX - state.resizeStartX);
     });
 
     resizer.addEventListener('pointerup', (event) => finishResize(event.pointerId));
@@ -144,8 +139,8 @@ function createPanelResizer({
       const current = Number(resizer.getAttribute('aria-valuenow')) || defaultWidth;
       const step = event.shiftKey ? 40 : 16;
       let next = current;
-      if (event.key === 'ArrowLeft') next += step;
-      else if (event.key === 'ArrowRight') next -= step;
+      if (event.key === 'ArrowRight') next += step;
+      else if (event.key === 'ArrowLeft') next -= step;
       else if (event.key === 'Home') next = bounds.min;
       else if (event.key === 'End') next = bounds.max;
       else return;

@@ -1,6 +1,7 @@
 'use strict';
 
 (() => {
+  const FILES_OPEN_KEY = 'edex.sidebar.filesOpen.v1';
   const FILES_WIDTH_KEY = 'edex.files.width.v1';
   const FILES_DEFAULT_WIDTH = 390;
   const FILES_MIN_WIDTH = 300;
@@ -42,12 +43,14 @@
   });
 
   function openFilesPanel() {
+    if (!document.body.classList.contains('system-group-hidden')) setSystemGroupVisible(false);
     filesResizer.applyPreferredWidth();
     elements.filesPanel.hidden = false;
     elements.filesGroupToggle.setAttribute('aria-expanded', 'true');
     elements.filesGroupToggle.setAttribute('aria-pressed', 'true');
     elements.filesGroupToggle.classList.add('is-on');
     elements.filesGroupState.textContent = 'ON';
+    writeSetting(FILES_OPEN_KEY, true);
     document.body.dataset.filesPanelOpen = 'true';
     document.body.dataset.filesToggleCount = String((Number(document.body.dataset.filesToggleCount) || 0) + 1);
     requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
@@ -61,6 +64,7 @@
     elements.filesGroupToggle.setAttribute('aria-pressed', 'false');
     elements.filesGroupToggle.classList.remove('is-on');
     elements.filesGroupState.textContent = 'OFF';
+    writeSetting(FILES_OPEN_KEY, false);
     document.body.dataset.filesPanelOpen = 'false';
     document.body.dataset.filesToggleCount = String((Number(document.body.dataset.filesToggleCount) || 0) + 1);
     // No point holding an fs.watch open on a directory nobody's looking at.
@@ -108,4 +112,6 @@
 
   applyViewMode(readViewMode());
   filesResizer.initialize();
+  if (readSetting(FILES_OPEN_KEY)) openFilesPanel();
+  else if (readSetting('edex.sidebar.systemHidden.v1')) setSystemGroupVisible(false);
 })();

@@ -15,17 +15,48 @@
   const library = window.tabsApi.library;
   const format = window.chatFormat;
   const workspaces = new Map();
+  const handoffs = new Map();
   // Starszy backend nie zna dostawców: wtedy działa jeden czat bez pickera.
   const multi = typeof api.listProviders === 'function';
   const canSwitch = typeof api.switchChat === 'function';
   const providers = { list: null, loading: null, error: '', dirty: false };
   const CHOICE_KEY = 'edex-ui-bk.chatChoice.v1';
+  const HOME_KEY = 'edex-ui-bk.browserStartPages.v1';
+  let homePages = readHomePages();
   const MAX_TAB_TITLE = 28;
   let lastChoice = readChoice();
   let active;
   let selection;
   let layoutFrame;
   let lastBounds;
+
+  window.terminalApi?.onData(({ sessionId, data }) => {
+    const handoff = handoffs.get(sessionId);
+    if (!handoff || typeof data !== 'string') return;
+    handoff.output = (handoff.output + data).slice(-4096);
+    const escaped = handoff.marker.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (!new RegExp(`(?:^|[\\r\\n])${escaped}(?:[\\r\\n]|$)`).test(handoff.output)) return;
+    finishTerminalHandoff(sessionId);
+  });
+  window.tabsApi.onDisposeSession(session => finishTerminalHandoff(session.id));
+
+  function finishTerminalHandoff(sessionId) {
+    const handoff = handoffs.get(sessionId);
+    if (!handoff) return;
+    handoffs.delete(sessionId);
+    const { state, tab, token } = handoff;
+    api.resumeChatHandoff(state.id, tab.chatId, token).then(chat => {
+      adopt(tab, chat);
+      tab.opened = true;
+      tab.error = '';
+      if (state !== current()) return;
+      if (state.activeKey === tab.key && state.view === 'terminal' && window.tabsApi.activeSessionId === sessionId) showChat(tab);
+      else render();
+    }).catch(error => {
+      tab.opened = false;
+      chatError(tab, error);
+    });
+  }
   let dragging = null;
   let splitWidth = readSplit();
   const split = window.browserSplit;
@@ -35,6 +66,66 @@
 
   function readChoice() {
     try { return JSON.parse(localStorage.getItem(CHOICE_KEY)) || null; } catch { return null; }
+  }
+
+  function homePage(name, address) {
+    if (typeof name !== 'string' || !name.trim() || name.length > 80
+      || typeof address !== 'string' || address.length > 8192) return null;
+    try {
+      const url = new URL(address);
+      if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) return null;
+      return { name: name.trim(), url: url.href };
+    } catch { return null; }
+  }
+
+  function readHomePages() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(HOME_KEY));
+      if (Array.isArray(saved)) return saved.map(row => homePage(row?.name, row?.url)).filter(Boolean);
+    } catch { /* start with the built-in page */ }
+    return [{ name: 'Microsoft 365 Admin', url: 'https://admin.cloud.microsoft/' }];
+  }
+
+  function homeError(message) {
+    $('HomeError').textContent = message;
+    $('HomeError').hidden = !message;
+  }
+
+  function saveHomePages(pages) {
+    try {
+      localStorage.setItem(HOME_KEY, JSON.stringify(pages));
+    } catch {
+      homeError('Nie udało się zapisać stron startowych na tym urządzeniu.');
+      return false;
+    }
+    homePages = pages;
+    homeError('');
+    renderHomePages();
+    return true;
+  }
+
+  function renderHomePages() {
+    const list = $('HomeList');
+    list.replaceChildren();
+    for (const page of homePages) {
+      const row = element('li');
+      const open = element('button', '', 'workspace-home-link');
+      open.type = 'button';
+      open.title = page.url;
+      open.append(element('strong', page.name), element('small', new URL(page.url).host));
+      open.addEventListener('click', () => navigateFromBar(page.url));
+      const remove = element('button', '×', 'workspace-home-remove');
+      remove.type = 'button';
+      remove.title = 'Usuń stronę ' + page.name;
+      remove.setAttribute('aria-label', remove.title);
+      remove.addEventListener('click', () => {
+        if (saveHomePages(homePages.filter(item => item !== page))) {
+          (list.querySelector('button') || $('HomeEditor').querySelector('summary')).focus();
+        }
+      });
+      row.append(open, remove);
+      list.append(row);
+    }
   }
 
   function readSplit() {
@@ -65,7 +156,10 @@
     const ids = library.state.workspaces.map(workspace => workspace.id);
     const key = ids.join(',') + '/' + id;
     if (key === selection) return;
-    if (active && active !== id) closeMenu(false);
+    if (active && active !== id) {
+      closeMenu(false);
+      clearCredentialFields();
+    }
     selection = key;
     active = id;
     for (const workspace of workspaces.keys()) {
@@ -105,6 +199,13 @@
     return node;
   }
 
+  function clearCredentialFields() {
+    $('Credentials').open = false;
+    $('CredentialUsername').value = '';
+    $('CredentialPassword').value = '';
+    $('CredentialStatus').textContent = '';
+  }
+
   // ---- karty -------------------------------------------------------------
 
   function tabLabel(tab) {
@@ -115,7 +216,7 @@
 
   function renderTabs(state) {
     const key = JSON.stringify([state.id, state.view, state.activeKey, state.tabs.map(tab => [
-      tab.key, tabLabel(tab), Boolean(tab.chat?.busy)
+      tab.key, tabLabel(tab), Boolean(tab.chat?.busy), tab.chat?.state
     ])]);
     if (key === tabsKey) return;
     tabsKey = key;
@@ -141,8 +242,11 @@
       }
       const close = element('button', '×', 'workspace-tab-close');
       close.type = 'button';
+      close.disabled = tab.chat?.state === 'suspended';
       close.setAttribute('aria-label', tab.kind === 'chat' ? `Zamknij czat „${tab.title}”` : 'Zamknij przeglądarkę');
-      close.title = tab.kind === 'chat' ? 'Zamknij czat' : 'Zamknij przeglądarkę';
+      close.title = tab.kind === 'chat'
+        ? (tab.chat?.busy ? 'Zamknij rozmowę i przerwij bieżące zadanie' : 'Zamknij rozmowę')
+        : 'Zamknij przeglądarkę';
       close.addEventListener('click', event => {
         event.stopPropagation();
         if (tab.kind === 'chat') closeChat(tab); else closeBrowser();
@@ -196,7 +300,8 @@
   function closeChat(tab) {
     const state = current();
     const index = chatTabs(state).indexOf(tab);
-    if (index < 0) return;
+    if (index < 0 || tab.chat?.state === 'suspended') return;
+    if (tab.chat?.busy && !window.confirm(`Rozmowa „${tab.title}” nadal pracuje. Zamknięcie przerwie jej działanie. Zamknąć rozmowę?`)) return;
     const wasActive = state.view === 'chat' && state.activeKey === tab.key;
     state.tabs.splice(state.tabs.indexOf(tab), 1);
     for (const id of [...state.images.keys()]) if (id === tab.chat?.attachment?.id) state.images.delete(id);
@@ -250,7 +355,7 @@
 
   function pickerLocked(state, tab) {
     return Boolean(tab.opening || tab.switching || tab.submitting || state.capturing
-      || tab.chat?.state === 'connecting' || tab.chat?.busy || tab.chat?.approvals?.length || (tab.opened && !canSwitch));
+      || tab.chat?.state === 'suspended' || tab.chat?.state === 'connecting' || tab.chat?.busy || tab.chat?.approvals?.length || (tab.opened && !canSwitch));
   }
 
   // ---- czat --------------------------------------------------------------
@@ -351,6 +456,13 @@
     for (const approval of approvals) {
       const card = element('article');
       card.append(element('strong', 'Zgoda · ' + approval.label), element('p', approval.detail));
+      const provider = providerOf(tab);
+      const context = element('p', '', 'workspace-approval-context');
+      context.textContent = [
+        provider ? `Dostawca: ${provider.name || provider.id}${tab.model ? ` · ${tab.model}` : ''}` : '',
+        `Katalog: ${tab.chat?.cwd || library.active().name}`
+      ].filter(Boolean).join(' · ');
+      card.append(context);
       for (const allow of [false, true]) {
         const confirm = approval.permission ? 'Zezwól w tej turze' : 'Zezwól raz';
         const button = element('button', allow ? confirm : 'Odmów');
@@ -426,6 +538,7 @@
     const hasInput = Boolean(tab.draft.trim() || attachment);
     if (tab.submitting || tab.switching || state.capturing || tab.opening || !hasInput) return false;
     if (attachment && !state.images.get(attachment.id)) return false;
+    if (tab.chat?.state === 'suspended') return false;
     if (!tab.opened) return !multi || format.usable(providerOf(tab));
     return !tab.chat?.busy && tab.chat?.state === 'ready';
   }
@@ -462,6 +575,13 @@
     }
     $('ChatStatus').textContent = chatStatus(tab);
     $('ChatConnect').hidden = Boolean(tab.switching || tab.opening || !tab.opened || chat?.state !== 'disconnected');
+    $('ChatResume').hidden = chat?.state === 'suspended' || !api.listConversations || Boolean(chat?.busy || tab.switching || tab.opening)
+      || (chat && !['codex', 'agy'].includes(chat.providerId));
+    $('ChatResume').disabled = Boolean(chat?.busy || tab.switching || tab.opening);
+    $('ChatTerminal').hidden = !api.suspendChat || !chat?.conversationId || chat?.state !== 'ready'
+      || !['codex', 'agy'].includes(chat?.providerId)
+      || window.edexCapabilities?.platform === 'win32';
+    $('ChatTerminal').disabled = Boolean(tab.busy || chat?.approvals?.length || tab.switching);
     $('ChatCancel').hidden = !chat?.busy;
     $('ChatCancel').disabled = Boolean(chat?.cancelling);
     const attachment = chat?.attachment;
@@ -472,6 +592,10 @@
     $('AttachPage').disabled = $('Capture').disabled;
     const image = $('AttachmentImage');
     $('Attachment').hidden = !preview;
+    if (preview) {
+      const provider = providerOf(tab);
+      $('AttachmentTarget').textContent = `Do rozmowy „${tab.title}”${provider ? ` · ${provider.name || provider.id}${tab.model ? ` / ${tab.model}` : ''}` : ''}`;
+    }
     if (preview && image.dataset.id !== attachment.id) {
       image.dataset.id = attachment.id;
       image.src = preview;
@@ -480,6 +604,7 @@
     } else if (!preview) {
       image.removeAttribute('src');
       delete image.dataset.id;
+      $('AttachmentTarget').textContent = '';
     }
     $('AttachmentRemove').disabled = tab.submitting || Boolean(tab.switching);
     renderRows(chat?.rows || [], state.images);
@@ -499,18 +624,58 @@
   function renderBrowser(state) {
     if (!state.browserOpened) return;
     const browser = state.browser;
-    $('BrowserBack').disabled = !browser?.back;
-    $('BrowserForward').disabled = !browser?.forward;
-    $('BrowserReload').disabled = !browser?.url;
-    const visiblePage = Boolean(browser?.url && !browser.loading && !browser.error);
+    const blank = state.showHome || !(browser?.url || browser?.loading || browser?.error || state.browserError);
+    $('BrowserBack').disabled = blank || !browser?.back;
+    $('BrowserForward').disabled = blank || !browser?.forward;
+    $('BrowserReload').disabled = blank || !browser?.url;
+    const visiblePage = Boolean(!blank && browser?.url && !browser.loading && !browser.error);
+    $('BrowserGrant').hidden = !window.terminalApi?.start || !api.controlBrowser;
+    $('BrowserGrant').disabled = !visiblePage;
+    const grant = $('BrowserGrant');
+    let browserHost = '';
+    try { browserHost = new URL(browser?.url || '').host; } catch { /* brak poprawnego adresu */ }
+    const activeSession = window.tabsApi.activeSession?.();
+    const terminalContext = activeSession
+      ? `${activeSession.manualName || activeSession.id}${activeSession.lastCwd ? ` · ${activeSession.lastCwd}` : ''}`
+      : 'brak aktywnego terminala';
+    grant.title = browser?.grantedTerminal
+      ? `Cofnij dostęp terminala ${browser.grantedTerminal} do ${browserHost}`
+      : `Przyznaj terminalowi ${terminalContext} dostęp do ${browserHost}`;
+    grant.setAttribute('aria-label', grant.title);
+    grant.setAttribute('aria-pressed', String(Boolean(browser?.grantedTerminal)));
     $('PageFocus').disabled = !visiblePage;
+    $('BrowserFullscreen').disabled = !visiblePage;
+    const credentialTools = typeof api.getBrowserCredential === 'function'
+      && typeof api.saveBrowserCredential === 'function';
+    const origin = (() => {
+      try {
+        const url = new URL(browser?.url || '');
+        return url.protocol === 'https:' && browser?.profileId ? url.origin : '';
+      } catch { return ''; }
+    })();
+    $('Credentials').hidden = !credentialTools || !origin;
+    $('Credentials').querySelector('summary').textContent = origin
+      ? 'Poświadczenia dla ' + new URL(origin).host
+      : 'Poświadczenia dla tej strony';
+    $('CredentialSave').textContent = origin
+      ? 'Zapisz dla ' + new URL(origin).host
+      : 'Zapisz poświadczenie';
+    $('CredentialFill').hidden = !state.credential;
+    $('CredentialDelete').hidden = !state.credential;
+    $('CredentialUsername').value = state.credential?.username || $('CredentialUsername').value;
+    $('CredentialUsername').readOnly = Boolean(state.credential);
     $('Capture').disabled = !visiblePage || Boolean(state.capturing || chatTabs(state).some(tab => tab.submitting || tab.switching || tab.opening));
+    const targetChat = chatTabs(state).find(item => item.key === state.activeKey) || chatTabs(state)[0];
+    const targetProvider = providerOf(targetChat);
+    $('Capture').title = targetChat
+      ? `Zrzut do „${targetChat.title}”${targetProvider ? ` · ${targetProvider.name || targetProvider.id}${targetChat.model ? ` / ${targetChat.model}` : ''}` : ''}`
+      : 'Zrzut do nowego czatu';
     const status = state.browserError || browser?.error || (browser?.loading ? 'Ładowanie strony…' : '');
     $('BrowserStatus').textContent = status;
     $('BrowserStatus').hidden = !status;
     $('BrowserStatus').dataset.tone = state.browserError || browser?.error ? 'error' : 'info';
-    // Pusty stan tylko, gdy nie ma strony ani błędu ani ładowania.
-    $('BrowserBlank').hidden = Boolean(browser?.url || browser?.loading || browser?.error || state.browserError);
+    $('BrowserBlank').hidden = !blank;
+    $('BrowserHome').setAttribute('aria-expanded', String(Boolean(blank)));
     $('Browser').classList.toggle('is-blank', !$('BrowserBlank').hidden);
   }
 
@@ -522,7 +687,7 @@
     const state = current();
     if (!state?.browserOpened) return;
     const browser = state.browser;
-    const shown = browser?.url && !browser.error && !dragging
+    const shown = browser?.url && !state.showHome && !browser.error && !dragging
       && !$('Browser').hidden && !document.querySelector(modal);
     let bounds = null;
     if (shown) {
@@ -662,6 +827,7 @@
 
   // Zakłada rozmowę w backendzie z wybranym dostawcą/modelem (idempotentnie).
   async function ensureOpen(state, tab) {
+    if (tab.chat?.state === 'suspended') throw Error('Rozmowa jest aktywna w terminalu.');
     if (tab.opened) return tab;
     if (!tab.opening) {
       const options = multi && tab.providerId
@@ -697,12 +863,65 @@
 
   async function browserAction(action, url) {
     const state = current();
+    let expectedOrigin = '';
+    let targetSessionId = window.tabsApi.activeSessionId;
+    let expectedGrantedTerminal = '';
+    let grantAction = action;
+    if (action === 'grant') {
+      const browser = state.browser;
+      const session = window.tabsApi.activeSession?.();
+      const revoke = Boolean(browser?.grantedTerminal);
+      try { expectedOrigin = new URL(browser?.url || '').origin; } catch { /* brak poprawnego adresu */ }
+      if (!expectedOrigin) return;
+      const target = revoke ? browser.grantedTerminal : session?.id;
+      if (!target) { state.browserError = 'Wybierz aktywny terminal CLI.'; renderBrowser(state); return; }
+      const terminal = revoke
+        ? browser.grantedTerminal
+        : `${session.manualName || session.id} (${session.id})${session.lastCwd ? ` · ${session.lastCwd}` : ''}`;
+      grantAction = revoke ? 'revoke' : 'grant';
+      targetSessionId = target;
+      expectedGrantedTerminal = revoke ? browser.grantedTerminal : '';
+      const host = new URL(expectedOrigin).host;
+      if (!window.confirm(revoke
+        ? `Cofnąć dostęp terminala ${terminal} do strony ${host}?`
+        : `Przyznać terminalowi ${terminal} dostęp do strony ${host}? Z tego terminala CLI będzie mogło odczytywać widoczną stronę i klikać lub wypełniać pola. Logowanie i MFA pozostają ręczne.`)) return;
+    }
     state.browserError = '';
     try {
-      await api.controlBrowser(state.id, action, url);
+      await api.controlBrowser(state.id, grantAction, action === 'grant' ? expectedOrigin : url,
+        action === 'grant' ? targetSessionId : window.tabsApi.activeSessionId, expectedGrantedTerminal);
     } catch (error) {
       state.browserError = errorText(error);
       if (state === current()) { renderBrowser(state); scheduleLayout(); }
+    }
+  }
+
+  async function refreshBrowserCredential(state) {
+    const browser = state.browser;
+    let origin = '';
+    try {
+      const url = new URL(browser?.url || '');
+      if (url.protocol === 'https:' && browser?.profileId) origin = url.origin;
+    } catch { /* No HTTPS origin to associate with a credential. */ }
+    if (state.credentialOrigin === origin && state.credentialProfile === browser?.profileId) return;
+    state.credentialOrigin = origin;
+    state.credentialProfile = browser?.profileId;
+    state.credential = null;
+    if (state === current()) {
+      clearCredentialFields();
+    }
+    if (!origin || typeof api.getBrowserCredential !== 'function') return;
+    try {
+      const result = await api.getBrowserCredential(state.id, origin);
+      if (state.credentialOrigin !== origin || result.origin !== origin) return;
+      state.credential = result.credential;
+      if (state === current()) {
+        if (state.credential) $('CredentialUsername').value = state.credential.username;
+        $('CredentialStatus').textContent = state.credential ? 'Zapisane dla ' + new URL(origin).host : '';
+        renderBrowser(state);
+      }
+    } catch (error) {
+      if (state === current()) $('CredentialStatus').textContent = errorText(error);
     }
   }
 
@@ -711,14 +930,13 @@
     if (!state.browserOpened) state.tabs.push({ kind: 'browser', key: 'browser', title: 'Przeglądarka' });
     state.browserOpened = true;
     state.browserError = '';
-    const opening = api.openBrowser(state.id);
+    const opening = api.openBrowser(state.id, library.active().browserProfile);
     render();
     $('Address').focus();
     try {
       await opening;
       if (url && state === current()) {
-        state.address = $('Address').value = url;
-        await browserAction('go', url);
+        await navigateFromBar(url);
       }
     } catch (error) {
       state.browserError = errorText(error);
@@ -729,7 +947,12 @@
   function closeBrowser() {
     const state = current();
     state.browserOpened = false;
+    state.showHome = false;
     state.browser = null;
+    state.credentialOrigin = '';
+    state.credentialProfile = '';
+    state.credential = null;
+    clearCredentialFields();
     state.tabs = state.tabs.filter(tab => tab.kind !== 'browser');
     state.address = $('Address').value = '';
     lastBounds = undefined;
@@ -811,7 +1034,127 @@
     createTerminalSession().catch(console.error);
   });
   $('AddChat').addEventListener('click', () => { closeMenu(false); newChat(); });
-  $('AddBrowser').addEventListener('click', () => { closeMenu(false); openBrowser(); });
+  function openWorkspaceBrowser() {
+    closeMenu(false);
+    return openBrowser();
+  }
+  $('AddBrowser').addEventListener('click', openWorkspaceBrowser);
+  $('AddWindows').addEventListener('click', () => closeMenu(false));
+  window.actionsApi.register({
+    id: 'workspace.open-browser', title: 'Otwórz przeglądarkę workspace',
+    defaultKeys: ['Mod+Shift+KeyB'], run: openWorkspaceBrowser
+  });
+  let conversationRequest = 0;
+  async function loadConversationChoices(preferredProvider) {
+    const request = ++conversationRequest;
+    const state = current();
+    const tab = activeChat(state);
+    if (!tab) return;
+    await loadProviders(false);
+    if (request !== conversationRequest || !$('ConversationDialog').open) return;
+    const choices = multi
+      ? (providers.list?.filter(provider => ['codex', 'agy'].includes(provider.id) && format.usable(provider)) || [])
+      : [{ id: tab.chat?.providerId || tab.providerId || 'codex', name: 'Codex' }];
+    const providerOptions = choices.map(provider => option(provider.id, provider.name || provider.id));
+    $('ConversationProvider').replaceChildren(...providerOptions);
+    const providerId = preferredProvider || tab.chat?.providerId || tab.providerId || 'codex';
+    $('ConversationProvider').value = choices.some(item => item.id === providerId) ? providerId : choices[0]?.id || '';
+    $('ConversationSelect').replaceChildren();
+    $('ConversationOpen').disabled = true;
+    if (!$('ConversationProvider').value) {
+      $('ConversationStatus').textContent = 'Brak dostępnych dostawców.';
+      return;
+    }
+    $('ConversationStatus').textContent = 'Wczytywanie rozmów z bieżącego katalogu…';
+    try {
+      const conversations = await api.listConversations(state.id, window.tabsApi.activeSessionId,
+        $('ConversationProvider').value, tab.chatId ?? undefined);
+      if (request !== conversationRequest || state !== current() || activeChat(state) !== tab) return;
+      $('ConversationSelect').replaceChildren(...conversations.map(conversation => {
+        const label = conversation.name || conversation.preview || conversation.id;
+        const updated = Number.isFinite(conversation.updatedAt)
+          ? new Date(conversation.updatedAt).toLocaleString() : '';
+        const item = option(conversation.id, `${label.slice(0, 100)}${updated ? ` · ${updated}` : ''}`);
+        item.title = `${conversation.preview || conversation.name || conversation.id}\n${conversation.cwd}`;
+        item.dataset.conversationId = conversation.id;
+        return item;
+      }));
+      $('ConversationStatus').textContent = conversations.length
+        ? 'Zakończ sesję CLI w terminalu, a następnie wybierz jej rozmowę z bieżącego katalogu.'
+        : 'Brak rozmów do wznowienia w bieżącym katalogu.';
+      $('ConversationOpen').disabled = true;
+    } catch (error) {
+      if (request === conversationRequest) $('ConversationStatus').textContent = errorText(error);
+    }
+  }
+  $('ChatResume').addEventListener('click', async () => {
+    if (typeof $('ConversationDialog').showModal !== 'function') return;
+    $('ConversationDialog').showModal();
+    await loadConversationChoices();
+  });
+  $('ConversationProvider').addEventListener('change', event => loadConversationChoices(event.target.value));
+  $('ConversationSelect').addEventListener('change', () => {
+    $('ConversationOpen').disabled = !$('ConversationSelect').selectedOptions.length;
+  });
+  $('ConversationCancel').addEventListener('click', () => $('ConversationDialog').close());
+  $('ConversationForm').addEventListener('submit', async event => {
+    event.preventDefault();
+    const state = current();
+    const tab = activeChat(state);
+    const conversationId = $('ConversationSelect').selectedOptions[0]?.dataset.conversationId;
+    const providerId = $('ConversationProvider').value;
+    if (!tab || !conversationId || !providerId) return;
+    $('ConversationOpen').disabled = true;
+    $('ConversationStatus').textContent = 'Wznawianie wybranej rozmowy…';
+    try {
+      const chat = await api.resumeConversation(state.id, window.tabsApi.activeSessionId,
+        tab.chatId ?? undefined, providerId, conversationId);
+      if (state !== current() || activeChat(state) !== tab) return;
+      adopt(tab, chat);
+      tab.opened = true;
+      tab.providerId = providerId;
+      tab.model = chat.model;
+      tab.error = '';
+      const selected = $('ConversationSelect').selectedOptions[0];
+      const title = selected?.textContent?.split(' · ')[0];
+      if (title && tab.title === 'Nowy czat') tab.title = title.slice(0, MAX_TAB_TITLE);
+      $('ConversationDialog').close();
+      render();
+    } catch (error) {
+      $('ConversationStatus').textContent = errorText(error);
+      $('ConversationOpen').disabled = false;
+    }
+  });
+  $('ChatTerminal').addEventListener('click', async () => {
+    const state = current();
+    const tab = activeChat(state);
+    if (!tab?.chat?.conversationId || tab.chat.busy) return;
+    $('ChatTerminal').disabled = true;
+    let handoff;
+    try {
+      handoff = await api.suspendChat(state.id, tab.chatId ?? undefined);
+      if (state !== current()) throw Error('Workspace został przełączony.');
+      const terminal = await createTerminalSession({ initialCwd: handoff.cwd, activate: true });
+      if (state !== current()) throw Error('Workspace został przełączony.');
+      if (!terminal?.online) {
+        throw Error('Nie udało się uruchomić nowego terminala.');
+      }
+      const marker = '__EBARTNET_CHAT_RETURN_' + crypto.randomUUID().replaceAll('-', '') + '__';
+      handoffs.set(terminal.id, { state, tab, token: handoff.handoffToken, marker, output: '' });
+      tab.opened = false;
+      tab.chat.state = 'suspended';
+      tab.chat.message = 'Ta sama rozmowa działa w osobnym terminalu.';
+      showTerminal();
+      window.terminalApi.write(terminal.id, `${handoff.command}; printf '%s\\n' '${marker}'\r`);
+    } catch (error) {
+      if (handoff && ![...handoffs.values()].some(item => item.token === handoff.handoffToken)) {
+        api.resumeChatHandoff(state.id, tab.chatId ?? undefined, handoff.handoffToken)
+          .then(chat => { adopt(tab, chat); tab.opened = true; }).catch(() => {});
+      }
+      tab.error = errorText(error);
+      if (state === current()) render();
+    } finally { $('ChatTerminal').disabled = false; }
+  });
   $('ChatHide').addEventListener('click', showTerminal);
   $('ChatConnect').addEventListener('click', () => {
     const state = current();
@@ -919,16 +1262,113 @@
     }
   });
 
+  function navigateFromBar(url) {
+    const state = current();
+    state.showHome = false;
+    state.address = $('Address').value = url;
+    $('Address').focus();
+    renderBrowser(state);
+    scheduleLayout();
+    return browserAction('go', url);
+  }
+
+  renderHomePages();
+  $('HomeForm').addEventListener('submit', event => {
+    event.preventDefault();
+    const page = homePage($('HomeName').value, $('HomeUrl').value);
+    if (!page) return homeError('Podaj nazwę i adres HTTP lub HTTPS bez danych logowania.');
+    if (homePages.some(item => item.url === page.url)) return homeError('Ten adres jest już na liście.');
+    if (saveHomePages([...homePages, page])) {
+      $('HomeForm').reset();
+      $('HomeEditor').open = false;
+      $('HomeList').lastElementChild.firstElementChild.focus();
+    }
+  });
+  function toggleHome() {
+    const state = current();
+    state.showHome = $('BrowserBlank').hidden;
+    renderBrowser(state);
+    scheduleLayout();
+    if ($('BrowserBlank').hidden) $('BrowserHome').focus();
+    else ($('HomeList').querySelector('button') || $('HomeEditor').querySelector('summary')).focus();
+  }
+  $('BrowserHome').addEventListener('click', toggleHome);
+  $('Credentials').addEventListener('toggle', () => {
+    const state = current();
+    if ($('Credentials').open && state) refreshBrowserCredential(state);
+  });
+  $('CredentialsForm').addEventListener('submit', async event => {
+    event.preventDefault();
+    const state = current();
+    const origin = state?.credentialOrigin;
+    if (!origin) return;
+    $('CredentialSave').disabled = true;
+    $('CredentialStatus').textContent = 'Zapisywanie…';
+    try {
+      const credential = await api.saveBrowserCredential(
+        state.id, origin, $('CredentialUsername').value, $('CredentialPassword').value
+      );
+      if (state !== current() || state.credentialOrigin !== origin) return;
+      state.credential = credential;
+      $('CredentialPassword').value = '';
+      $('CredentialStatus').textContent = 'Zapisane dla ' + new URL(origin).host;
+      renderBrowser(state);
+    } catch (error) {
+      if (state === current() && state.credentialOrigin === origin) $('CredentialStatus').textContent = errorText(error);
+    } finally { $('CredentialSave').disabled = false; }
+  });
+  $('CredentialFill').addEventListener('click', async () => {
+    const state = current();
+    const origin = state?.credentialOrigin;
+    if (!origin) return;
+    $('CredentialStatus').textContent = 'Wypełniam widoczne pola…';
+    try {
+      const result = await api.fillBrowserCredential(state.id, origin);
+      if (state !== current() || state.credentialOrigin !== origin) return;
+      $('CredentialStatus').textContent = result.stopped === 'mfa'
+        ? 'Zatrzymano na kroku MFA. Wprowadź kod ręcznie.'
+        : result.stopped === 'ambiguous'
+          ? 'Znaleziono kilka pól hasła. Wypełnienie zatrzymano.'
+          : result.stopped === 'origin-changed'
+            ? 'Strona się zmieniła. Sprawdź adres i spróbuj ponownie.'
+          : result.filled
+            ? 'Pola wypełnione. Sprawdź stronę i zatwierdź logowanie ręcznie.'
+            : 'Nie znaleziono widocznych pól loginu ani hasła.';
+    } catch (error) {
+      if (state === current() && state.credentialOrigin === origin) $('CredentialStatus').textContent = errorText(error);
+    }
+  });
+  $('CredentialDelete').addEventListener('click', async () => {
+    const state = current();
+    const origin = state?.credentialOrigin;
+    if (!origin) return;
+    try {
+      await api.deleteBrowserCredential(state.id, origin);
+      if (state !== current() || state.credentialOrigin !== origin) return;
+      state.credential = null;
+      $('CredentialUsername').value = '';
+      $('CredentialPassword').value = '';
+      $('CredentialStatus').textContent = 'Usunięto zapisane poświadczenie.';
+      renderBrowser(state);
+    } catch (error) { $('CredentialStatus').textContent = errorText(error); }
+  });
+  $('Browser').addEventListener('keydown', event => {
+    if (event.key === 'Escape' && current().showHome) {
+      event.preventDefault();
+      toggleHome();
+    }
+  });
+
   $('Address').addEventListener('input', () => { current().address = $('Address').value; });
   $('AddressForm').addEventListener('submit', event => {
     event.preventDefault();
     const address = $('Address').value.trim();
     const local = /^(localhost|127(?:\.\d+){3}|\[::1\])(?=[:/]|$)/i.test(address);
     const url = local ? 'http://' + address : address;
-    browserAction('go', url);
+    navigateFromBar(url);
   });
   for (const [id, action] of [
-    ['BrowserBack', 'back'], ['BrowserForward', 'forward'], ['BrowserReload', 'reload'], ['PageFocus', 'focus']
+    ['BrowserGrant', 'grant'], ['BrowserFullscreen', 'fullscreen'], ['BrowserBack', 'back'], ['BrowserForward', 'forward'], ['BrowserReload', 'reload'], ['PageFocus', 'focus']
   ]) $(id).addEventListener('click', () => browserAction(action));
   $('Capture').addEventListener('click', capture);
   $('BrowserClose').addEventListener('click', closeBrowser);
@@ -951,12 +1391,18 @@
       tab.opened = tab.opened || value?.state !== 'disconnected' || Boolean(value?.rows?.length);
     }
     if (type === 'browser' && state.browserOpened) {
+      const previousOrigin = (() => {
+        try { return new URL(state.browser?.url || '').origin; } catch { return ''; }
+      })();
       if (value.url && value.url !== state.browser?.url) {
         state.browserError = '';
         state.address = value.url;
         if (state === current()) $('Address').value = value.url;
       }
       state.browser = value;
+      let nextOrigin = '';
+      try { nextOrigin = new URL(value.url || '').origin; } catch { /* no page */ }
+      if (previousOrigin !== nextOrigin || state.credentialProfile !== value.profileId) refreshBrowserCredential(state);
     }
     if (state !== current()) return;
     if (type === 'address-focus') {

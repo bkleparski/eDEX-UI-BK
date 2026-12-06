@@ -1,14 +1,31 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { spawn } = require('node:child_process');
+const { spawn, execFileSync } = require('node:child_process');
 const { once } = require('node:events');
 const fs = require('node:fs');
 const http = require('node:http');
+const https = require('node:https');
+const os = require('node:os');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const { app, nativeImage } = require('electron');
 const { waitForRendererCondition } = require('./visual-test');
+const { BrowserCredentials } = require('../browser-credentials');
+
+function createTestBrowserCredentials(directory) {
+  const storage = {
+    isEncryptionAvailable: () => true,
+    getSelectedStorageBackend: () => 'workspace-test',
+    encryptString: value => Buffer.from('fixture:' + Buffer.from(value).toString('base64')),
+    decryptString: value => {
+      const encoded = value.toString();
+      if (!encoded.startsWith('fixture:')) throw Error('Invalid fixture ciphertext.');
+      return Buffer.from(encoded.slice(8), 'base64').toString();
+    }
+  };
+  return new BrowserCredentials(directory, { storage });
+}
 
 function launchFakeCodex(cwd) {
   const code = fs.readFileSync(path.join(__dirname, 'fake-codex-server.js'), 'utf8');
@@ -18,40 +35,47 @@ function launchFakeCodex(cwd) {
 }
 
 function fakeAgent(provider, model) {
+  if (provider !== 'agy') throw Error('Workspace fixture supports only the active Antigravity adapter.');
   const lines = require('node:readline').createInterface({ input: process.stdin });
   const reply = message => process.stdout.write(JSON.stringify(message) + '\n');
   lines.on('line', line => {
-    const { id, method, params, type, request_id: requestId, message } = JSON.parse(line);
-    if (provider === 'agy') {
-      let result = {};
-      if (method === 'initialize') {
-        result = { protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: true } } };
-      } else if (method === 'session/new') {
-        result = { sessionId: 'fixture-agy', models: { currentModelId: 'agy-default' } };
-      } else if (method === 'session/set_model') {
-        if (params.modelId === 'agy-failure') {
-          reply({ id, error: { code: -32602, message: 'Fixture odmówiła zmiany modelu' } });
-          return;
-        }
-        model = params.modelId;
-      } else if (method === 'session/prompt') {
-        const [text, image] = params.prompt;
-        require('node:assert/strict').match(text.text, /^Szkic pustego czatu/);
-        require('node:assert/strict').equal(Buffer.from(image.data, 'base64').subarray(1, 4).toString(), 'PNG');
-        reply({ method: 'session/update', params: {
-          sessionId: params.sessionId,
-          update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Antigravity: ' + model } }
-        } });
-        result = { stopReason: 'end_turn' };
+    const { id, method, params } = JSON.parse(line);
+    const sessionId = '019c0000-0000-7000-8000-000000000003';
+    let result = {};
+    if (method === 'initialize') {
+      result = { protocolVersion: 1, agentCapabilities: { loadSession: true, sessionCapabilities: { list: {} }, promptCapabilities: { image: true } } };
+    } else if (method === 'session/new') {
+      result = { sessionId: require('node:crypto').randomUUID(), models: { currentModelId: 'agy-default' } };
+    } else if (method === 'session/list') {
+      result = { sessions: [{ sessionId, cwd: process.cwd(), title: 'Rozmowa AGY z CLI',
+        updatedAt: '2026-12-01T10:00:00Z' }] };
+    } else if (method === 'session/load') {
+      require('node:assert/strict').equal(params.sessionId, sessionId);
+      for (const [sessionUpdate, text] of [
+        ['user_message_chunk', 'Pytanie z terminala AGY'], ['agent_message_chunk', 'Odpowiedź z terminala AGY']
+      ]) {
+        reply({ method: 'session/update', params: { sessionId, update: {
+          sessionUpdate, content: { type: 'text', text }
+        } } });
       }
-      reply({ id, result });
-    } else if (type === 'control_request') {
-      reply({ type: 'control_response', response: {
-        subtype: 'success', request_id: requestId, response: { models: [{ value: model, resolvedModel: 'claude-resolved' }] }
+      result = { models: { currentModelId: 'agy-default' } };
+    } else if (method === 'session/set_model') {
+      if (params.modelId === 'agy-failure') {
+        reply({ id, error: { code: -32602, message: 'Fixture odmówiła zmiany modelu' } });
+        return;
+      }
+      model = params.modelId;
+    } else if (method === 'session/prompt') {
+      const [text, image] = params.prompt;
+      require('node:assert/strict').match(text.text, /^Szkic pustego czatu/);
+      require('node:assert/strict').equal(Buffer.from(image.data, 'base64').subarray(1, 4).toString(), 'PNG');
+      reply({ method: 'session/update', params: {
+        sessionId: params.sessionId,
+        update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Antigravity: ' + model } }
       } });
-    } else if (type === 'user') {
-      reply({ type: 'result', subtype: 'success', result: 'Claude: ' + model + ' / ' + message.content[0].text });
+      result = { stopReason: 'end_turn' };
     }
+    reply({ id, result });
   });
 }
 
@@ -67,8 +91,6 @@ function fixtureProviders() {
   const available = [
     { id: 'codex', name: 'Codex', installed: true, version: '1.0.0', status: 'ready',
       models: [{ id: 'fixture-model', name: 'Fixture model' }], defaultModel: 'fixture-model' },
-    { id: 'claude', name: 'Claude Code', installed: true, version: '1.0.0', status: 'ready',
-      models: [{ id: 'default', name: 'Default' }, { id: 'sonnet', name: 'Sonnet' }], defaultModel: 'default' },
     { id: 'agy', name: 'Antigravity', installed: true, version: '1.0.0', status: 'ready',
       models: [{ id: 'agy-fast', name: 'Fast' }, { id: 'agy-pro', name: 'Pro' }, { id: 'agy-failure', name: 'Failure' }],
       defaultModel: null }
@@ -103,12 +125,56 @@ async function startFixture() {
   return { server, requests, root: 'http://127.0.0.1:' + server.address().port };
 }
 
+async function startSecureCredentialFixture() {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'edex-credential-cert-'));
+  const key = path.join(directory, 'key.pem');
+  const cert = path.join(directory, 'cert.pem');
+  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
+    '-keyout', key, '-out', cert, '-subj', '/CN=localhost',
+    '-addext', 'subjectAltName=DNS:localhost'], { stdio: 'ignore' });
+  const requests = [];
+  const server = https.createServer({ key: fs.readFileSync(key), cert: fs.readFileSync(cert) }, (request, response) => {
+    requests.push(request.url);
+    response.setHeader('content-type', 'text/html');
+    response.end(request.url === '/password'
+      ? '<form><input type="password" autocomplete="current-password"></form>'
+      : request.url === '/register'
+        ? '<form><input type="email" autocomplete="username"><input type="password" autocomplete="new-password"></form>'
+        : request.url === '/mfa'
+          ? '<form><input type="email" autocomplete="username"><input type="password" autocomplete="current-password"><input name="otp" autocomplete="one-time-code"></form>'
+          : '<form><input type="email" autocomplete="username"><input type="password" autocomplete="current-password"></form>');
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const secondServer = https.createServer({ key: fs.readFileSync(key), cert: fs.readFileSync(cert) }, (_request, response) => {
+    response.setHeader('content-type', 'text/html');
+    response.end('<form><input type="email" autocomplete="username"><input type="password"></form>');
+  });
+  await new Promise(resolve => secondServer.listen(0, '127.0.0.1', resolve));
+  return {
+    server, secondServer, requests, directory,
+    origin: 'https://localhost:' + server.address().port,
+    secondOrigin: 'https://localhost:' + secondServer.address().port
+  };
+}
+
 async function run(window, ownerFor, cwd) {
   const { server, requests, root } = await startFixture();
+  let credentialFixture;
+  let credentialSession;
   const hud = window.webContents;
   const js = code => hud.executeJavaScript(code);
   const el = id => `document.getElementById('workspace${id}')`;
   const click = id => js(el(id) + '.click()');
+  const clickVisible = async id => {
+    const point = await js(`(() => {
+      const element = ${el(id)};
+      const rect = element.getBoundingClientRect();
+      if (element.hidden || rect.width <= 0 || rect.height <= 0) throw Error('Element nie jest widoczny: ' + element.id);
+      return { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) };
+    })()`);
+    hud.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, ...point });
+    hud.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, ...point });
+  };
   const wait = async (condition, label) => {
     assert(await waitForRendererCondition(hud, condition, { timeoutMs: 9_000 }), 'Brak: ' + label);
   };
@@ -130,6 +196,30 @@ async function run(window, ownerFor, cwd) {
     const deadline = Date.now() + 5_000;
     while (browser().visible !== visible && Date.now() < deadline) await delay(50);
     assert.equal(browser().visible, visible);
+  }
+
+  async function navigateCredential(url) {
+    const contents = browser().contents;
+    const loaded = once(contents, 'did-finish-load');
+    await address(url);
+    await loaded;
+    await waitBrowserVisibility(true);
+    assert.equal(new URL(contents.getURL()).pathname, new URL(url).pathname);
+    assert.equal(await contents.executeJavaScript('document.readyState'), 'complete');
+    return contents;
+  }
+
+  async function waitBrowserBounds() {
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      const expected = await js(`(() => {
+        const r = ${el('Viewport')}.getBoundingClientRect();
+        return { x: Math.ceil(r.left), y: Math.ceil(r.top), width: Math.floor(r.right) - Math.ceil(r.left), height: Math.floor(r.bottom) - Math.ceil(r.top) };
+      })()`);
+      const actual = browser().view.getBounds();
+      if (browser().visible && JSON.stringify(actual) === JSON.stringify(expected)) return;
+      await delay(30);
+    }
+    throw Error('Natywny widok nie zwolnił miejsca dla panelu poświadczeń.');
   }
 
   async function choose(id) {
@@ -179,17 +269,19 @@ async function run(window, ownerFor, cwd) {
     await wait(el('Prompt') + ' === document.activeElement', 'fokus pola czatu');
     assert.equal(await js(`${el('Add')}.previousElementSibling === ${el('Tabs')} && ${el('Tabs')}.lastElementChild.querySelector('.workspace-tab') !== null`), true, '+ tuż za ostatnią kartą');
     assert.deepEqual(await tabs('chat'), ['Nowy czat']);
+    assert.equal(await js(`${el('ChatHide')}.textContent === '←' && ${el('ChatHide')}.getAttribute('aria-label') === 'Wróć do terminala'`), true,
+      'nagłówek czatu ma jawny powrót do terminala');
+    await click('ChatHide');
+    await wait(el('Chat') + '.hidden && document.getElementById("terminalSessions").offsetWidth > 0', 'powrót z czatu do terminala');
+    await js(`document.querySelector('#workspaceTabs .workspace-tab[data-kind="chat"]').click()`);
+    await wait('!' + el('Chat') + '.hidden', 'ponowne otwarcie rozmowy z karty');
     if (multi) {
       await wait(`!${el('Provider')}.hidden && ${el('Provider')}.options.length > 0`, 'lista dostawców w pickerze');
       assert.equal(chat(), undefined, 'rozmowa nie może powstać przed pierwszym wysłaniem');
       assert.equal(await js(`${el('Provider')}.value`), 'codex');
       const detected = await js("window.workspaceToolsApi.listProviders('default')");
-      assert(detected.filter(provider => ['agy', 'claude'].includes(provider.id)).every(provider => !provider.enabled));
-      await pick('Provider', 'claude');
-      await pick('Model', 'sonnet');
-      assert.equal(await js(el('Model') + '.value'), 'sonnet');
-      assert.equal(chat(), undefined);
-      await pick('Provider', 'codex');
+      assert.deepEqual(detected.map(provider => provider.id), ['codex', 'agy']);
+      assert(detected.every(provider => provider.enabled));
     }
     await paste('SYNTETYCZNE DYKTOWANIE\ndruga linia');
     await wait('!' + el('ChatSend') + '.disabled', 'gotowe do wysłania');
@@ -210,11 +302,25 @@ async function run(window, ownerFor, cwd) {
     await wait(el('Approvals') + ".textContent.includes('printf fixture')", 'zgoda na polecenie');
     assert.equal(chat().cwd, cwd);
     assert.equal(chat().approvals.size, 1);
+    const approvalContext = await js(el('Approvals') + '.textContent');
+    assert.match(approvalContext, /Dostawca:.*Codex.*fixture-model/);
+    assert(approvalContext.includes('Katalog: ' + cwd));
+    const closeConfirm = await js(`(() => {
+      window.__originalConfirm = window.confirm;
+      window.__confirmMessage = '';
+      window.confirm = message => { window.__confirmMessage = message; return false; };
+      const tab = document.querySelector('#workspaceTabs .workspace-tab[data-kind="chat"]')?.parentElement;
+      tab?.querySelector('.workspace-tab-close')?.click();
+      return window.__confirmMessage;
+    })()`);
+    assert.match(closeConfirm, /nadal pracuje.*przerwie jej działanie/s);
+    assert.equal((await tabs('chat')).length, 1, 'odmowa potwierdzenia zachowuje kartę pracującej rozmowy');
+    await js('window.confirm = window.__originalConfirm; delete window.__originalConfirm');
     assert(await js(`${el('Provider')}.disabled && ${el('Model')}.disabled`));
     const approvedChat = chat();
     const pendingApproval = [...approvedChat.approvals.values()][0];
     await assert.rejects(js(`window.workspaceToolsApi.switchChat('default', {
-      chatId: ${JSON.stringify(approvedChat.chatId)}, providerId: 'claude', model: 'sonnet'
+      chatId: ${JSON.stringify(approvedChat.chatId)}, providerId: 'agy', model: 'agy-pro'
     })`), /Poczekaj na zakończenie/);
     assert.equal(chat(), approvedChat);
     assert.equal([...approvedChat.approvals.values()][0], pendingApproval);
@@ -230,15 +336,143 @@ async function run(window, ownerFor, cwd) {
     await wait(el('Transcript') + ".textContent.includes('Odpowiedź syntetyczna')", 'wynik i odrzucenie wywołania narzędzia');
     assert.match(await js(el('Transcript') + '.textContent'), /Zatwierdzono.*Odmówiono.*Odrzucono/s);
 
-    await choose('Browser');
+    const browserKey = { keyCode: 'B', modifiers: [process.platform === 'darwin' ? 'meta' : 'control', 'shift'] };
+    const pressBrowserKey = contents => {
+      contents.sendInputEvent({ type: 'keyDown', ...browserKey });
+      contents.sendInputEvent({ type: 'keyUp', ...browserKey });
+    };
+    hud.focus();
+    pressBrowserKey(hud);
     await wait(el('Address') + ' === document.activeElement', 'fokus adresu');
+    const captureTitle = await js(el('Capture') + '.title');
+    const activeChatTitle = await js(el('ChatTitle') + '.textContent');
+    assert(captureTitle.includes(activeChatTitle) && /Codex.*fixture-model/.test(captureTitle),
+      'etykieta zrzutu wskazuje aktywny czat, provider i model');
     assert.equal(await js(el('Address') + '.type'), 'text');
     await shot('browser-blank');
     assert.equal(await js(`${el('Add')}.previousElementSibling === ${el('Tabs')} && ${el('Tabs')}.lastElementChild.querySelector('[data-kind="browser"]') !== null`), true, '+ za kartą przeglądarki');
     assert.equal(await js(`!${el('Chat')}.hidden && !${el('Browser')}.hidden`), true, 'przeglądarka obok czatu');
-    await address(root + '/one');
-    await wait('!' + el('Capture') + '.disabled', 'strona gotowa');
-    const page = browser().contents;
+    const list = el('HomeList');
+    assert.equal(await js(list + '.querySelector("button").title'), 'https://admin.cloud.microsoft/');
+    await js(`(() => {
+      ${el('HomeEditor')}.open = true;
+      ${el('HomeName')}.value = 'Fixture';
+      ${el('HomeUrl')}.value = ${JSON.stringify(root + '/one')};
+      ${el('HomeForm')}.requestSubmit();
+    })()`);
+    assert.equal(await js(list + '.children.length'), 2);
+    const savedPages = () => js("JSON.parse(localStorage.getItem('edex-ui-bk.browserStartPages.v1'))");
+    assert.equal((await savedPages())[1].url, root + '/one');
+    await js(list + '.lastElementChild.firstElementChild.click()');
+    await wait('!' + el('Capture') + '.disabled', 'strona startowa gotowa');
+    let page = browser().contents;
+    await waitBrowserVisibility(true);
+    assert.equal(page.getURL(), root + '/one');
+    await click('ChatHide');
+    const previousWindowBounds = window.getBounds();
+    for (const fromPlayer of [false, true]) {
+      const expanded = once(window, 'enter-full-screen');
+      if (fromPlayer) {
+        const entered = once(page, 'enter-html-full-screen');
+        await page.executeJavaScript(`(() => {
+          const canvas = document.createElement('canvas');
+          const video = document.createElement('video');
+          video.id = 'fullscreen-test-player';
+          video.srcObject = canvas.captureStream(10);
+          video.muted = true;
+          video.controls = true;
+          document.body.append(video);
+          const play = document.createElement('button');
+          play.id = 'fullscreen-test-control';
+          play.style.cssText = 'position:fixed;top:0;left:0;width:90px;height:40px;z-index:100';
+          play.textContent = 'Pełny ekran';
+          play.onclick = () => {
+            canvas.getContext('2d').fillRect(0, 0, canvas.width, canvas.height);
+            video.play();
+            video.requestFullscreen();
+          };
+          document.body.append(play);
+        })()`);
+        page.focus();
+        for (const type of ['mouseDown', 'mouseUp']) page.sendInputEvent({ type, x: 30, y: 20, button: 'left', clickCount: 1 });
+        await entered;
+        assert.equal(await page.executeJavaScript('document.fullscreenElement.tagName'), 'VIDEO');
+        assert(await waitForRendererCondition(page, '!document.fullscreenElement.paused', { timeoutMs: 3000 }));
+      } else {
+        await clickVisible('BrowserFullscreen');
+      }
+      for (let i = 0; i < 80 && !browser().fullscreen; i++) await delay(50);
+      assert.equal(browser().fullscreen, true, 'Pełny ekran przeglądarki');
+      await expanded;
+      const host = window.getContentBounds();
+      assert.deepEqual(browser().view.getBounds(), { x: 0, y: 0, width: host.width, height: host.height });
+      const restored = once(window, 'leave-full-screen');
+      page.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+      page.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
+      for (let i = 0; i < 80 && browser().fullscreen; i++) await delay(50);
+      assert.equal(browser().fullscreen, false, 'Esc opuszcza pełny ekran');
+      await restored;
+      assert(await waitForRendererCondition(page, '!document.fullscreenElement', { timeoutMs: 3000 }));
+      await waitBrowserBounds();
+      assert.deepEqual(window.getBounds(), previousWindowBounds);
+      const footerTop = await js("document.querySelector('.bottom-hud').getBoundingClientRect().top");
+      const pane = browser().view.getBounds();
+      assert(pane.y + pane.height <= footerTop, 'Przeglądarka zasłania stopkę');
+      const terminalBottom = await js("window.tabsApi.activeSession().container.querySelector('.xterm-screen').getBoundingClientRect().bottom");
+      assert(terminalBottom > 0 && terminalBottom <= footerTop, 'Wiersze terminala wychodzą poza panel');
+      if (fromPlayer) await page.executeJavaScript(`(() => {
+        const video = document.getElementById('fullscreen-test-player');
+        video.srcObject.getTracks().forEach(track => track.stop());
+        video.remove();
+        document.getElementById('fullscreen-test-control').remove();
+      })()`);
+    }
+    await js("document.querySelector('#workspaceTabs .workspace-tab[data-kind=chat]').click()");
+    await click('BrowserHome');
+    await waitBrowserVisibility(false);
+    await js(list + '.lastElementChild.lastElementChild.click()');
+    assert.equal((await savedPages()).length, 1);
+    hud.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+    hud.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
+    await waitBrowserVisibility(true);
+    assert.equal(await js(el('BrowserHome') + ' === document.activeElement'), true);
+    assert.equal(page.getURL(), root + '/one');
+    const grantButton = el('BrowserGrant');
+    const grantTitle = await js(grantButton + '.title');
+    const activeTtyId = await js('window.tabsApi.activeSessionId');
+    assert(grantTitle.includes('127.0.0.1') && grantTitle.includes(activeTtyId), 'grant pokazuje origin i TTY');
+    await js(`window.confirm = message => { window.__grantConfirmation = message; return true; }; void 0`);
+    await click('BrowserGrant');
+    const grantConfirmation = await js('window.__grantConfirmation');
+    assert(grantConfirmation.includes('127.0.0.1') && grantConfirmation.includes(activeTtyId),
+      'potwierdzenie pokazuje origin i TTY');
+    await wait(grantButton + ".getAttribute('aria-pressed') === 'true'", 'ikona aktywnego udostępniania');
+    assert.equal(await js(grantButton + '.childElementCount'), 1);
+    assert.equal(await js(grantButton + '.textContent'), '');
+    await click('BrowserGrant');
+    await wait(grantButton + ".getAttribute('aria-pressed') === 'false'", 'wyłączone udostępnianie');
+    const grants = require('../browser-grants');
+    const fixtureToken = grants.registerTerminal(hud.id, 'test-agent');
+    try {
+      await assert.rejects(grants.browserCommand(fixtureToken, ['read']));
+      const grantOrigin = new URL(root).origin;
+      assert.throws(() => grants.setBrowserGrant(hud.id, 'test-agent', browser(), 'https://other.invalid'), /origin/);
+      grants.setBrowserGrant(hud.id, 'test-agent', browser(), grantOrigin);
+      assert.throws(() => grants.setBrowserGrant(hud.id, 'test-agent', browser(), grantOrigin), /Stan udostępnienia/);
+      assert.equal((await grants.browserCommand(fixtureToken, ['read'])).title, 'Local workspace fixture');
+      if (process.platform === 'darwin') {
+        const binDir = app.isPackaged ? path.join(process.resourcesPath, 'bin') : path.resolve(__dirname, '../../../resources/bin');
+        const runHelper = require('node:util').promisify(require('node:child_process').execFile);
+        const { stdout } = await runHelper(path.join(binDir, 'eb-browser'), ['read'], {
+          env: { ...process.env, EDEX_BROWSER_SESSION: fixtureToken, EDEX_AI_SOCKET: path.join(app.getPath('userData'), 'run', 'assistant.sock') }
+        });
+        assert.equal(JSON.parse(stdout).title, 'Local workspace fixture');
+      }
+      await grants.browserCommand(fixtureToken, ['fill', 'input', 'verified']);
+      assert.equal(await page.executeJavaScript("document.querySelector('input').value"), 'verified');
+      grants.setBrowserGrant(hud.id, 'test-agent', browser(), new URL(root).origin, 'test-agent');
+      await assert.rejects(grants.browserCommand(fixtureToken, ['read']));
+    } finally { grants.unregisterTerminal(fixtureToken); }
     await shot('browser-page');
     assert.notEqual(page.session, hud.session);
     assert.equal(await page.executeJavaScript('[typeof require, typeof process, typeof workspaceToolsApi, typeof terminalApi].join()'), 'undefined,undefined,undefined,undefined');
@@ -275,9 +509,93 @@ async function run(window, ownerFor, cwd) {
     await waitBrowserVisibility(true);
     await wait('!' + el('PageFocus') + '.disabled', 'fokus strony dostępny po przeładowaniu');
     await click('PageFocus');
+
+    credentialFixture = await startSecureCredentialFixture();
+    credentialSession = browser().session;
+    credentialSession.setCertificateVerifyProc((request, callback) => {
+      callback(request.hostname === 'localhost' ? 0 : -2);
+    });
+    console.log('Credential test: opening HTTPS fixture');
+    page = await navigateCredential(credentialFixture.origin + '/login');
+    await wait(el('Credentials') + '.hidden === false', 'panel poświadczeń HTTPS');
+    await waitBrowserVisibility(true);
+    await clickVisible('Credentials');
+    await waitBrowserBounds();
+    console.log('Credential test: form opened');
+    await wait(el('CredentialSave') + '.disabled === false', 'formularz poświadczeń');
+    await js(`(() => {
+      ${el('CredentialUsername')}.value = 'synthetic@example.test';
+      ${el('CredentialPassword')}.value = 'synthetic-secret';
+    })()`);
+    await clickVisible('CredentialSave');
+    console.log('Credential test: save clicked');
+    await wait(el('CredentialStatus') + ".textContent.includes('Zapisane dla')", 'zapis fikcyjnego poświadczenia');
+    const vault = createTestBrowserCredentials(app.getPath('userData'));
+    const profileId = browser().profileId;
+    assert.deepEqual(vault.get(profileId, credentialFixture.origin), { username: 'synthetic@example.test' });
+    await clickVisible('CredentialFill');
+    assert.equal(await waitForRendererCondition(page,
+      "document.querySelector('input[type=email]').value === 'synthetic@example.test' && document.querySelector('input[type=password]').value === 'synthetic-secret'"), true);
+    assert.deepEqual(await page.executeJavaScript('[...document.querySelectorAll("input")].map(field => field.value)'),
+      ['synthetic@example.test', 'synthetic-secret']);
+    assert.deepEqual(credentialFixture.requests, ['/login'], 'wypełnienie nie wysyła formularza');
+    page = await navigateCredential(credentialFixture.origin + '/password');
+    await wait('!' + el('CredentialFill') + '.hidden', 'zapisane poświadczenie na kroku hasła');
+    await clickVisible('CredentialFill');
+    assert.equal(await waitForRendererCondition(page,
+      "document.querySelector('input[type=password]').value === 'synthetic-secret'"), true);
+    assert.equal(await page.executeJavaScript("document.querySelector('input[type=password]').value"), 'synthetic-secret');
+    page = await navigateCredential(credentialFixture.origin + '/register');
+    await wait(el('CredentialFill') + '.hidden === false', 'zapis dla strony rejestracji');
+    await clickVisible('CredentialFill');
+    assert.equal(await waitForRendererCondition(page,
+      "document.querySelector('input[type=email]').value === 'synthetic@example.test'"), true);
+    assert.equal(await page.executeJavaScript("document.querySelector('input[type=password]').value"), '',
+      'hasło nie trafia do pola new-password');
+    page = await navigateCredential(credentialFixture.origin + '/mfa');
+    await wait(el('CredentialFill') + '.hidden === false', 'zapis przy formularzu MFA');
+    await clickVisible('CredentialFill');
+    await wait(el('CredentialStatus') + ".textContent.includes('MFA')", 'zatrzymanie na polu MFA');
+    assert.deepEqual(await page.executeJavaScript('[...document.querySelectorAll("input")].map(field => field.value)'),
+      ['', '', ''], 'formularz MFA pozostaje bez wypełnienia');
+    const closedPage = once(page, 'destroyed');
+    await click('BrowserClose');
+    await closedPage;
+    await click('Add');
+    await click('AddBrowser');
+    page = await navigateCredential(credentialFixture.origin + '/login');
+    await wait('!' + el('CredentialDelete') + '.hidden', 'odzyskanie sejfu po ponownym otwarciu przeglądarki');
+    await waitBrowserVisibility(true);
+    page = browser().contents;
+    assert.equal(browser().profileId, profileId, 'profil logowania pozostaje przypisany do workspace');
+    await clickVisible('Credentials');
+    await waitBrowserBounds();
+    await clickVisible('CredentialFill');
+    assert.equal(await waitForRendererCondition(page,
+      "document.querySelector('input[type=email]').value === 'synthetic@example.test'"), true);
+    page = await navigateCredential(credentialFixture.secondOrigin + '/login');
+    await wait(el('CredentialFill') + '.hidden', 'poświadczenie ukryte dla innego origin');
+    assert.equal(await js(`workspaceToolsApi.fillBrowserCredential('default', ${JSON.stringify(credentialFixture.origin)}).then(result => result.stopped === 'origin-changed', () => false)`), true,
+      'stary origin nie może dostać poświadczenia');
+    page = await navigateCredential(credentialFixture.origin + '/login');
+    await wait('!' + el('CredentialDelete') + '.hidden', 'odzyskanie poświadczenia po powrocie');
+    await clickVisible('Credentials');
+    await waitBrowserBounds();
+    await clickVisible('CredentialDelete');
+    await wait(el('CredentialStatus') + ".textContent.includes('Usunięto zapisane poświadczenie')", 'usunięcie fikcyjnego poświadczenia');
+    assert.equal(vault.get(profileId, credentialFixture.origin), null);
+    await address(root + '/one');
+    await wait(el('Address') + '.value === ' + JSON.stringify(root + '/one') + ' && !' + el('PageFocus') + '.disabled', 'powrót na stronę testową');
+    await click('PageFocus');
     assert(await waitForRendererCondition(page, 'document.hasFocus()', { timeoutMs: 3000 }) && page.isFocused(), 'Strona powinna dostać fokus po kliknięciu');
     page.sendInputEvent({ type: 'keyDown', keyCode: 'F6' });
     await wait(el('Address') + ' === document.activeElement', 'F6 wraca do adresu');
+    await click('PageFocus');
+    assert(await waitForRendererCondition(page, 'document.hasFocus()'));
+    pressBrowserKey(page);
+    await wait(el('Address') + ' === document.activeElement', 'skrót przeglądarki wraca do adresu');
+    assert.equal(browser().contents, page);
+    assert.equal(page.getURL(), root + '/one');
 
     const expectedBounds = await js(`(() => {
       const r = ${el('Viewport')}.getBoundingClientRect();
@@ -455,16 +773,66 @@ async function run(window, ownerFor, cwd) {
     await js("window.tabsApi.changeWorkspace('default', true)");
     await wait('!' + el('Chat') + '.hidden && !' + el('Browser') + '.hidden', 'powrót do workspace');
     assert.equal(await js(el('Transcript') + '.querySelectorAll("img").length'), 1);
-    assert.equal(chat().threadId, 'synthetic-thread');
+    assert.equal(chat().threadId, '019c0000-0000-7000-8000-000000000001');
     assert.equal(browser().contents, page);
     assert(!ownerFor(window).entries.has(otherId));
+
+    const concurrent = await js(`Promise.all(['race-a', 'race-b'].map(chatId =>
+      window.workspaceToolsApi.resumeConversation('default', window.tabsApi.activeSessionId, chatId,
+        'codex', '019c0000-0000-7000-8000-000000000002').then(() => chatId, () => null)))`);
+    const owners = concurrent.filter(Boolean);
+    assert.equal(owners.length, 1, 'tylko jeden czat może przejąć ten sam wątek');
+    await js(`window.workspaceToolsApi.closeChat('default', ${JSON.stringify(owners[0])})`);
+    await clickVisible('ChatResume');
+    await wait(el('ConversationDialog') + '.open && ' + el('ConversationSelect') + '.options.length === 1',
+      'lista nieaktywnej rozmowy CLI');
+    await pick('ConversationProvider', 'agy');
+    await wait(el('ConversationProvider') + ".value === 'agy' && " + el('ConversationSelect') + '.options.length === 1',
+      'lista sesji Antigravity');
+    assert.match(await js(el('ConversationSelect') + '.options[0].textContent'), /Rozmowa AGY z CLI/);
+    await pick('ConversationProvider', 'codex');
+    await wait(el('ConversationSelect') + '.options.length === 1', 'powrót do listy Codex');
+    assert.match(await js(el('ConversationSelect') + '.options[0].textContent'), /Syntetyczna rozmowa CLI/);
+    await js(`(() => { ${el('ConversationSelect')}.selectedIndex = 0;
+      ${el('ConversationSelect')}.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    await wait('!' + el('ConversationOpen') + '.disabled', 'jawny wybór rozmowy do wznowienia');
+    await clickVisible('ConversationOpen');
+    await wait(el('Transcript') + ".textContent.includes('Odpowiedź z lokalnego Codex CLI')", 'wznowiona historia Codex CLI')
+      .catch(async error => {
+        console.error('Conversation resume diagnostic:', await js(`({ status: ${el('ChatStatus')}.textContent,
+          transcript: ${el('Transcript')}.textContent, button: ${el('ConversationOpen')}.textContent,
+          selected: ${el('ConversationSelect')}.value, dialog: ${el('ConversationDialog')}.open })`));
+        throw error;
+      });
+    assert.equal(chat().threadId, '019c0000-0000-7000-8000-000000000002');
+    const terminalsBeforeHandoff = await js('window.tabsApi.sessions.size');
+    await clickVisible('ChatTerminal');
+    await wait(`window.tabsApi.sessions.size === ${terminalsBeforeHandoff + 1} && ${el('Chat')}.hidden`,
+      'nowy terminal dla tej samej rozmowy');
+    assert.equal(chat().state, 'suspended');
+    await js(`window.workspaceToolsApi.openChat('default', window.tabsApi.activeSessionId, {
+      chatId: ${JSON.stringify(chat().chatId)}, providerId: 'codex' }).then(() => false, () => true)`)
+      .then(rejected => assert(rejected, 'aktywny terminal blokuje równoległe połączenie z czatu'));
+    await js("window.terminalApi.write(window.tabsApi.activeSessionId, 'fixture-complete\\r')");
+    await wait(`!${el('Chat')}.hidden && ${el('Transcript')}.textContent.includes('Odpowiedź z lokalnego Codex CLI')`,
+      'powrót po markerze zakończenia CLI');
+    assert.equal(chat().threadId, '019c0000-0000-7000-8000-000000000002');
+    assert.equal(await js(el('Transcript') + '.textContent.includes("Wiadomość z lokalnego Codex CLI")'), true);
 
     await js("window.themeApi.set({ style:'signal', mode:'dark' })");
     await wait("document.documentElement.dataset.themeStyle === 'signal' && document.documentElement.dataset.themeMode === 'dark'", 'Signal Dark');
     await shot('signal-dark');
+    await click('Add');
+    await wait('!' + el('AddMenu') + '.hidden', 'menu Signal dark');
+    await shot('menu-signal-dark');
+    await click('Add');
     await js("window.themeApi.set({ style:'signal', mode:'light' })");
     await wait("document.documentElement.dataset.themeStyle === 'signal' && document.documentElement.dataset.themeMode === 'light'", 'Signal Light');
     await shot('signal-light');
+    await click('Add');
+    await wait('!' + el('AddMenu') + '.hidden', 'menu Signal light');
+    await shot('menu-signal-light');
+    await click('Add');
     const markdown = await js(`(() => {
       const node = chatFormat.renderMarkdown(document, '**ok** <img src=x onerror=alert(1)> [x](javascript:alert(1)) https://example.com/a?utm_source=t&id=2', {});
       const link = node.querySelector('a');
@@ -476,6 +844,11 @@ async function run(window, ownerFor, cwd) {
     assert(markdown.text.includes('<img src=x'));
     await choose('Chat');
     await paste('Szkic pustego czatu');
+    await waitBrowserVisibility(true);
+    if (!window.isVisible() || window.isMinimized()) {
+      window.restore();
+      window.show();
+    }
     await click('Capture');
     await wait('!' + el('Attachment') + '.hidden && !' + el('Provider') + '.disabled', 'otwarty pusty czat ze zrzutem');
     const original = chat();
@@ -510,18 +883,18 @@ async function run(window, ownerFor, cwd) {
     assert.equal(await js(el('Model') + '.value'), 'agy-pro');
     assert.equal(await js(el('Prompt') + '.value'), 'Szkic istniejącego czatu');
 
-    await pick('Provider', 'claude');
-    await pick('Model', 'sonnet');
-    const claude = emptySlot.chat;
-    assert.equal(claude.providerId, 'claude');
-    assert.equal(claude.requestedModel, 'sonnet');
-    assert.equal(claude.model, 'claude-resolved');
-    assert.equal(await js(el('Model') + '.value'), 'sonnet');
-    assert.deepEqual(claude.snapshot().rows, history);
+    await pick('Provider', 'codex');
+    await pick('Model', 'fixture-model');
+    const codex = emptySlot.chat;
+    assert.equal(codex.providerId, 'codex');
+    assert.equal(codex.model, 'fixture-model');
+    assert.deepEqual(codex.snapshot().rows.map(row => [row.label, row.text]),
+      history.map(row => [row.label, row.text]));
     assert.equal(await js(el('Prompt') + '.value'), 'Szkic istniejącego czatu');
     await click('ChatSend');
-    await wait(el('Transcript') + ".textContent.includes('Claude: sonnet / Szkic istniejącego czatu')", 'odpowiedź Claude z nowego modelu');
-    assert.deepEqual(claude.snapshot().rows.slice(0, history.length), history);
+    await wait(el('Transcript') + ".textContent.includes('Codex: fixture-model / Szkic istniejącego czatu')", 'odpowiedź Codex po zmianie dostawcy');
+    assert.deepEqual(codex.snapshot().rows.slice(0, history.length).map(row => [row.label, row.text]),
+      history.map(row => [row.label, row.text]));
     assert.equal(await js(el('Transcript') + '.querySelectorAll("img").length'), 1);
     assert.equal(chat(), original, 'przełączenie dotyczy tylko wybranej karty');
     await js(`document.querySelectorAll('#workspaceTabs .workspace-tab[data-kind="chat"]')[1].parentElement.querySelector('.workspace-tab-close').click()`);
@@ -532,6 +905,35 @@ async function run(window, ownerFor, cwd) {
     assert.equal(page.isDestroyed(), true);
     assert.equal(await js(el('Prompt') + ' === document.activeElement'), true);
     assert.deepEqual(await tabs('browser'), []);
+    await clickVisible('ChatTerminal');
+    await wait(el('Chat') + '.hidden', 'drugie przekazanie do terminala');
+    const away = await js(`(async () => {
+      const id = window.tabsApi.library.add('Workspace podczas rozmowy CLI', false).id;
+      await window.tabsApi.changeWorkspace(id);
+      return id;
+    })()`);
+    assert(away && away !== 'default');
+    await wait(el('Chat') + '.hidden', 'koniec procesu CLI nie przejmuje obcego workspace');
+    await js("window.tabsApi.changeWorkspace('default', true)");
+    await js("document.querySelector('#workspaceTabs [data-kind=chat]').click()");
+    await wait(el('Transcript') + ".textContent.includes('Odpowiedź z lokalnego Codex CLI') && !" +
+      el('ChatTerminal') + '.hidden', 'odzyskanie rozmowy po zamknięciu PTY bez markera');
+    assert.equal(chat().state, 'ready');
+    assert.equal(chat().threadId, '019c0000-0000-7000-8000-000000000002');
+
+    await clickVisible('ChatResume');
+    await wait(el('ConversationSelect') + '.options.length === 1', 'ponowne otwarcie historii');
+    await pick('ConversationProvider', 'agy');
+    await wait(el('ConversationSelect') + ".options[0]?.textContent.includes('Rozmowa AGY z CLI')", 'lista projektu AGY');
+    await pick('ConversationSelect', '019c0000-0000-7000-8000-000000000003');
+    await clickVisible('ConversationOpen');
+    await wait(el('Transcript') + ".textContent.includes('Odpowiedź z terminala AGY')", 'historia wznowionego AGY');
+    await clickVisible('ChatTerminal');
+    await wait(el('Chat') + '.hidden', 'terminal AGY');
+    await js("window.terminalApi.write(window.tabsApi.activeSessionId, 'fixture-complete\\r')");
+    await wait('!' + el('Chat') + '.hidden && ' + el('Transcript') +
+      ".textContent.includes('Pytanie z terminala AGY')", 'powrót z terminala do historii AGY');
+    assert.equal(chat().sessionId, '019c0000-0000-7000-8000-000000000003');
     await js(`document.querySelector('#workspaceTabs .workspace-tab-close').click()`);
     await wait(el('Chat') + '.hidden', 'zamknięcie karty czatu');
     assert.deepEqual(await tabs(), []);
@@ -539,6 +941,12 @@ async function run(window, ownerFor, cwd) {
   } finally {
     server.closeAllConnections();
     server.close();
+    credentialFixture?.server.closeAllConnections();
+    credentialFixture?.server.close();
+    credentialFixture?.secondServer.closeAllConnections();
+    credentialFixture?.secondServer.close();
+    credentialSession?.setCertificateVerifyProc(null);
+    if (credentialFixture) fs.rmSync(credentialFixture.directory, { recursive: true, force: true });
   }
 }
 
@@ -546,7 +954,7 @@ function runWorkspaceToolsTest(window, ownerFor, cwd) {
   const watchdog = setTimeout(() => {
     console.error('Workspace tools test timed out.');
     app.exit(1);
-  }, 50_000);
+  }, 90_000);
   window.webContents.once('did-finish-load', () => {
     run(window, ownerFor, cwd).catch(error => {
       console.error(error);
@@ -558,4 +966,7 @@ function runWorkspaceToolsTest(window, ownerFor, cwd) {
   });
 }
 
-module.exports = { launchFakeCodex, launchFakeAgent, fixtureProviders, setupWorkspaceToolsTest, runWorkspaceToolsTest };
+module.exports = {
+  launchFakeCodex, launchFakeAgent, fixtureProviders, setupWorkspaceToolsTest,
+  runWorkspaceToolsTest, createTestBrowserCredentials
+};

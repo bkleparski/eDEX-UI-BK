@@ -7,7 +7,9 @@ const os = require('node:os');
 const path = require('node:path');
 const { PassThrough } = require('node:stream');
 const { test } = require('node:test');
-const { CodexChat } = require('../src/main/codex-chat');
+const {
+  CodexChat, listCodexConversations, validateCodexConversationId, codexResumeCommand
+} = require('../src/main/codex-chat');
 
 function fakeTransport() {
   const calls = new EventEmitter();
@@ -26,6 +28,16 @@ function fakeTransport() {
       case 'initialize': emit({ id: call.id, result: { userAgent: 'synthetic' } }); break;
       case 'account/read': emit({ id: call.id, result: { account: { type: 'chatgpt' } } }); break;
       case 'thread/start': emit({ id: call.id, result: { thread: { id: 'one' } } }); break;
+      case 'thread/resume': emit({ id: call.id, result: { model: 'fixture', thread: { id: call.params.threadId,
+        turns: [{ items: [
+          { id: 'history-user', type: 'userMessage', content: [{ type: 'text', text: 'CLI prompt' }] },
+          { id: 'history-agent', type: 'agentMessage', text: 'CLI answer' }
+        ] }] } } }); break;
+      case 'thread/list': emit({ id: call.id, result: { data: [
+        { id: '019c0000-0000-7000-8000-000000000003', cwd: call.params.cwd, name: 'CLI', preview: 'safe preview', updatedAt: 1_798_000_000, status: { type: 'notLoaded' } },
+        { id: '019c0000-0000-7000-8000-000000000004', cwd: '/elsewhere', status: { type: 'idle' } },
+        { id: '019c0000-0000-7000-8000-000000000005', cwd: call.params.cwd, status: { type: 'active' } }
+      ] } }); break;
       case 'turn/start': emit({ id: call.id, result: { turn: { id: 'turn', status: 'inProgress' } } }); break;
       case 'turn/interrupt': emit({ id: call.id, result: {} }); break;
     }
@@ -99,4 +111,36 @@ test('Codex passes the chosen model through thread/start with its existing permi
   assert.equal(params.sandbox, 'workspace-write');
   assert.equal(chat.snapshot().providerId, 'codex');
   assert.equal(chat.snapshot().model, 'fixture-model');
+});
+
+test('Codex resumes an exact CLI thread, hydrates history once, and suspends for terminal handoff', async t => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'edex-codex-resume-'));
+  const servers = [fakeTransport(), fakeTransport()];
+  const id = '019c0000-0000-7000-8000-000000000003';
+  const chat = new CodexChat({ cwd, tempRoot: cwd, version: 'test', conversationId: id,
+    launch: () => servers.shift().child, publish() {} });
+  t.after(() => { chat.dispose(); fs.rmSync(cwd, { force: true, recursive: true }); });
+  await chat.connect();
+  assert.equal(chat.snapshot().conversationId, id);
+  assert.deepEqual(chat.snapshot().rows.map(row => row.text), ['CLI prompt', 'CLI answer']);
+  chat.suspend();
+  assert.equal(chat.snapshot().state, 'suspended');
+  assert.equal(chat.threadId, id);
+  await chat.connect();
+  assert.equal(chat.snapshot().state, 'ready');
+  assert.deepEqual(chat.snapshot().rows.map(row => row.text), ['CLI prompt', 'CLI answer']);
+});
+
+test('Codex lists only exact-cwd inactive sessions and validates explicit resume IDs', async t => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'edex-codex-list-'));
+  const server = fakeTransport();
+  t.after(() => fs.rmSync(cwd, { force: true, recursive: true }));
+  const rows = await listCodexConversations(cwd, () => server.child, 'test');
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].cwd, cwd);
+  assert.equal(rows[0].updatedAt, 1_798_000_000_000);
+  const id = rows[0].id;
+  assert.equal(validateCodexConversationId(id), id);
+  assert.deepEqual(codexResumeCommand(id), { executable: 'codex', args: ['resume', id] });
+  assert.throws(() => validateCodexConversationId('latest'), /identyfikator/);
 });

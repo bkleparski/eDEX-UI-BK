@@ -61,19 +61,10 @@ function modifierComboText(text, compact = false) {
     .replace(/⇧/g, 'Shift+');
 }
 
-// The on-screen keyboard's Cmd key is a single physical key, not a combo —
-// "Ctrl+" (trailing plus, meant for chaining into a letter) doesn't apply.
-function superKeyGlyph() {
-  const platform = platformName();
-  if (platform === 'darwin') return '⌘';
-  if (platform === 'win32') return 'Win';
-  return 'Super';
-}
-
 // Called once at boot (see renderer.js). A no-op on macOS — the markup
 // already matches. Elsewhere it rewrites every <kbd> shortcut hint, every
-// title="...(⌘X)" tooltip, and the on-screen keyboard's Cmd key label in
-// place, so nothing needs a second, parallel copy of the HUD text.
+// title="...(⌘X)" tooltip in place, so nothing needs a second, parallel copy
+// of the HUD text.
 function applyPlatformShortcutGlyphs(root = document) {
   if (isDarwinPlatform()) return;
   root.querySelectorAll('kbd').forEach((node) => {
@@ -86,10 +77,6 @@ function applyPlatformShortcutGlyphs(root = document) {
     const next = modifierComboText(title);
     if (next !== title) node.setAttribute('title', next);
   });
-  root.querySelectorAll('.kb-key--mod[data-code="MetaLeft"], .kb-key--mod[data-code="MetaRight"]')
-    .forEach((node) => {
-      node.textContent = superKeyGlyph();
-    });
 }
 
 // Wraps a dropped/dragged path for insertion at the shell prompt (see
@@ -113,7 +100,6 @@ if (typeof module !== 'undefined' && module.exports) {
     primaryModifier,
     secondaryPlatformModifier,
     modifierComboText,
-    superKeyGlyph,
     quoteShellPath
   };
 }

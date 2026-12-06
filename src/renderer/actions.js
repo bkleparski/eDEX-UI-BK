@@ -5,15 +5,14 @@
 // Rejestr trzyma TYLKO skróty z modyfikatorem platformowym (⌘ na macOS,
 // Ctrl poza nim). Definicje akcji leżą przy kodzie, który je wykonuje:
 //   renderer.js       - globalne (⌘1-3, ⌘T, ⌘D, ⇧⌘D, ⇧⌘W, ⇧⌘↵, ⌥⌘strzałki, ⌘F, ⌘K,
-//                       ⇧⌘L, ⇧⌘S, ⇧⌘K, ⇧⌘.) - registerShortcutActions()
+//                       ⇧⌘L, ⇧⌘S, ⇧⌘.) - registerShortcutActions()
 //   file-browser.js   - panel FILES (⌘F, ⇧⌘N, ⌘A, ⌘C, ⌥⌘C, ⌘V, ⌘↑) - registerFileBrowserActions()
 //   ssh-launcher.js   - ⇧⌘H
 //   project-search.js - ⇧⌘F (panel "Szukaj w projekcie")
 // Poza rejestrem zostają klawisze KONTEKSTOWE widgetów, bo to nie komendy do
 // palety, tylko obsługa fokusu: Escape zamykający popovery/dialogi/pola,
 // Enter/Backspace/Delete/Escape na zaznaczeniu FILES, Enter/strzałki w
-// launcherze SSH, strzałki separatora paneli, skip bootu, podświetlanie
-// klawiatury ekranowej i odblokowanie audio.
+// launcherze SSH, strzałki separatora paneli, skip bootu i odblokowanie audio.
 //
 // Pierwszeństwo: pierwsza pasująca i aktywna (when) akcja w kolejności
 // rejestracji wygrywa i kończy obsługę zdarzenia. Ten sam skrót mogą mieć

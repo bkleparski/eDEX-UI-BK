@@ -1,35 +1,66 @@
 'use strict';
 
-const { randomUUID } = require('node:crypto');
 const { WebContentsView, session } = require('electron');
 
+const { revokeBrowser, grantedTerminal } = require('./browser-grants');
 const { webUrl, addressBarUrl } = require('./browser-address');
 
+const browserViews = new WeakMap();
+const canUseFullscreen = (contents, permission) => permission === 'fullscreen' && browserViews.get(contents)?.visible === true;
+
+const configuredSessions = new WeakSet();
+function browserSession(profileId) {
+  if (typeof profileId !== 'string' || !/^[a-f0-9]{32}$/.test(profileId)) throw Error('Nieprawidłowy profil przeglądarki.');
+  const profile = session.fromPartition('persist:edex-browser-' + profileId);
+  if (!configuredSessions.has(profile)) {
+    profile.setPermissionRequestHandler((contents, permission, callback) => callback(canUseFullscreen(contents, permission)));
+    profile.setPermissionCheckHandler(canUseFullscreen);
+    profile.setDevicePermissionHandler(() => false);
+    profile.setDisplayMediaRequestHandler((_request, callback) => callback({}));
+    profile.on('will-download', event => event.preventDefault());
+    profile.webRequest.onBeforeRequest((details, callback) => {
+      const navigation = details.resourceType === 'mainFrame' || details.resourceType === 'subFrame';
+      callback({ cancel: navigation && !webUrl(details.url) });
+    });
+    configuredSessions.add(profile);
+  }
+  return profile;
+}
+
 class WorkspaceBrowser {
-  constructor(window, publish, exitFocus) {
+  constructor(window, publish, exitFocus, profileId) {
     this.window = window;
     this.publish = publish;
     this.visible = false;
     this.error = '';
-    this.session = session.fromPartition('edex-browser-' + randomUUID());
-    this.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
-    this.session.setPermissionCheckHandler(() => false);
-    this.session.setDevicePermissionHandler(() => false);
-    this.session.setDisplayMediaRequestHandler((_request, callback) => callback({}));
-    this.session.on('will-download', event => event.preventDefault());
-    this.session.webRequest.onBeforeRequest((details, callback) => {
-      const navigation = details.resourceType === 'mainFrame' || details.resourceType === 'subFrame';
-      callback({ cancel: navigation && !webUrl(details.url) });
-    });
+    this.profileId = profileId;
+    this.session = browserSession(profileId);
 
     this.view = new WebContentsView({
       webPreferences: {
-        session: this.session, sandbox: true, contextIsolation: true, nodeIntegration: false,
+        session: this.session, disableHtmlFullscreenWindowResize: true, sandbox: true, contextIsolation: true, nodeIntegration: false,
         nodeIntegrationInSubFrames: false, nodeIntegrationInWorker: false, webviewTag: false,
         navigateOnDragDrop: false, devTools: false
       }
     });
     this.contents = this.view.webContents;
+    browserViews.set(this.contents, this);
+    this.onWindowResize = () => {
+      if (this.fullscreen) this.fillWindow();
+    };
+    this.onWindowEnter = () => {
+      if (this.fullscreen) this.fillWindow();
+      else if (this.restoreWindow) window.setFullScreen(false);
+    };
+    this.onWindowLeave = () => {
+      this.restoreWindow = false;
+      this.endFullscreen();
+    };
+    window.on('resize', this.onWindowResize);
+    window.on('enter-full-screen', this.onWindowEnter);
+    window.on('leave-full-screen', this.onWindowLeave);
+    this.contents.on('enter-html-full-screen', () => this.startFullscreen());
+    this.contents.on('leave-html-full-screen', () => this.endFullscreen());
     this.view.setVisible(false);
     this.window.contentView.addChildView(this.view);
     this.contents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -46,29 +77,72 @@ class WorkspaceBrowser {
     for (const name of ['did-navigate', 'did-navigate-in-page', 'did-start-loading', 'did-stop-loading']) {
       this.contents.on(name, () => this.update());
     }
+    this.contents.on('did-start-navigation', (details, url, sameDocument, mainFrame) => {
+      if ((details.isMainFrame ?? mainFrame) && !(details.isSameDocument ?? sameDocument)) {
+        this.endFullscreen();
+        revokeBrowser(this);
+        this.update();
+      }
+    });
     this.contents.on('did-fail-load', (_event, code, _description, _target, isMainFrame) => {
       if (!isMainFrame || code === -3) return;
       this.error = 'Nie udało się otworzyć strony (' + code + ').';
       this.update();
     });
     this.contents.on('render-process-gone', () => {
+      this.endFullscreen();
       this.error = 'Proces strony zakończył działanie. Odśwież stronę lub wpisz adres.';
       this.update();
     });
 
     this.contents.on('before-input-event', (event, input) => {
       if (input.type !== 'keyDown') return;
+      if (input.key === 'Escape' && this.fullscreen) {
+        event.preventDefault();
+        this.endFullscreen();
+        return;
+      }
       const address = input.key.toLowerCase() === 'l' && (process.platform === 'darwin' ? input.meta : input.control);
-      if (input.key !== 'F6' && !address) return;
+      const browserShortcut = input.code === 'KeyB' && input.shift && !input.alt
+        && (process.platform === 'darwin' ? input.meta && !input.control : input.control && !input.meta);
+      if (input.key !== 'F6' && !address && !browserShortcut) return;
       event.preventDefault();
+      this.endFullscreen();
       this.window.webContents.focus();
       exitFocus();
     });
   }
 
+  fillWindow() {
+    const { width, height } = this.window.getContentBounds();
+    this.view.setBounds({ x: 0, y: 0, width, height });
+  }
+
+  startFullscreen() {
+    if (!this.visible || this.fullscreen || this.window.isDestroyed()) return;
+    this.fullscreen = true;
+    this.restoreWindow = !this.window.isFullScreen();
+    if (this.restoreWindow) this.window.setFullScreen(true);
+    this.fillWindow();
+    this.contents.focus();
+  }
+
+  endFullscreen() {
+    if (!this.fullscreen) return;
+    this.fullscreen = false;
+    if (this.window.isDestroyed() || this.contents.isDestroyed()) return;
+    this.contents.executeJavaScriptInIsolatedWorld(1003, [{
+      code: 'document.fullscreenElement && document.exitFullscreen().catch(() => {})'
+    }]).catch(() => {});
+    if (this.restoreWindow) this.window.setFullScreen(false);
+    this.layout(this.requestedBounds);
+  }
+
   update() {
     if (this.contents.isDestroyed()) return;
     this.publish({
+      grantedTerminal: grantedTerminal(this),
+      profileId: this.profileId,
       url: webUrl(this.contents.getURL()) || '', error: this.error,
       loading: this.contents.isLoadingMainFrame(),
       back: this.contents.navigationHistory.canGoBack(),
@@ -78,6 +152,11 @@ class WorkspaceBrowser {
 
   layout(requested) {
     if (this.contents.isDestroyed()) return;
+    this.requestedBounds = requested;
+    if (this.fullscreen) {
+      if (requested) return this.fillWindow();
+      this.endFullscreen();
+    }
     const wasVisible = this.visible;
     const host = this.window.getContentBounds();
     this.visible = false;
@@ -102,6 +181,7 @@ class WorkspaceBrowser {
     } else if (action === 'back' && navigation.canGoBack()) navigation.goBack();
     else if (action === 'forward' && navigation.canGoForward()) navigation.goForward();
     else if (action === 'reload' && webUrl(this.contents.getURL())) this.contents.reload();
+    else if (action === 'fullscreen') this.startFullscreen();
     else if (action === 'focus' && this.visible) this.contents.focus();
     this.update();
   }
@@ -127,12 +207,17 @@ class WorkspaceBrowser {
   }
 
   dispose() {
+    this.endFullscreen();
+    this.window.removeListener('resize', this.onWindowResize);
+    this.window.removeListener('enter-full-screen', this.onWindowEnter);
+    this.window.removeListener('leave-full-screen', this.onWindowLeave);
+    browserViews.delete(this.contents);
+    revokeBrowser(this);
     this.visible = false;
     if (!this.window.isDestroyed()) this.window.contentView.removeChildView(this.view);
     if (!this.contents.isDestroyed()) this.contents.close({ waitForBeforeUnload: false });
-    this.session.webRequest.onBeforeRequest(null);
-    this.session.clearStorageData().catch(() => {});
-    this.session.clearCache().catch(() => {});
+    this.session.flushStorageData();
+    this.session.cookies.flushStore().catch(() => {});
   }
 }
 

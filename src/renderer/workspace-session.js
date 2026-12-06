@@ -55,7 +55,9 @@ function sanitizeWorkspaceSession(raw, maxPanes = WORKSPACE_SESSION_MAX_PANES) {
       panes.push({
         cwd: workspaceSessionCleanCwd(rawPane.cwd),
         manualName: workspaceSessionCleanName(rawPane.manualName),
-        direction: rawPane.direction === 'column' ? 'column' : 'row'
+        direction: rawPane.direction === 'column' ? 'column' : 'row',
+        ...(Number.isInteger(rawPane.splitFromIndex) && rawPane.splitFromIndex > 0
+          && rawPane.splitFromIndex < panes.length && { splitFromIndex: rawPane.splitFromIndex })
       });
       totalPanes += 1;
     }
@@ -95,6 +97,10 @@ function createWorkspaceLibrary(raw, legacy, now = Date.now) {
   let parsed;
   try { parsed = JSON.parse(raw); } catch { /* use legacy snapshot */ }
   const workspaces = [];
+  function browserProfile(id) {
+    if (typeof id === 'string' && /^[a-f0-9]{32}$/.test(id) && !workspaces.some(w => w.browserProfile === id)) return id;
+    return Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
+  }
   const empty = () => sanitizeWorkspaceSession({ version: 1, tabs: [{ panes: [{}] }] });
   if (parsed?.version === 2 && Array.isArray(parsed.workspaces)) {
     for (const entry of parsed.workspaces) {
@@ -102,11 +108,12 @@ function createWorkspaceLibrary(raw, legacy, now = Date.now) {
       const session = sanitizeWorkspaceSession(entry?.session);
       if (!name || !session || typeof entry.id !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(entry.id)
         || workspaces.some(w => w.id === entry.id)) continue;
-      workspaces.push({ id: entry.id, name, createdAt: Number.isSafeInteger(entry.createdAt) ? entry.createdAt : now(), session });
+      workspaces.push({ id: entry.id, name, browserProfile: browserProfile(entry.browserProfile),
+        createdAt: Number.isSafeInteger(entry.createdAt) ? entry.createdAt : now(), session });
       if (workspaces.length === 12) break;
     }
   }
-  if (!workspaces.length) workspaces.push({ id: 'default', name: 'Domyślny', createdAt: now(), session: parseWorkspaceSession(legacy) || empty() });
+  if (!workspaces.length) workspaces.push({ id: 'default', name: 'Domyślny', browserProfile: browserProfile(), createdAt: now(), session: parseWorkspaceSession(legacy) || empty() });
   const state = { version: 2, activeId: workspaces.find(w => w.id === parsed?.activeId)?.id || workspaces[0].id, workspaces };
   const active = () => workspaces.find(w => w.id === state.activeId);
   return {
@@ -116,7 +123,7 @@ function createWorkspaceLibrary(raw, legacy, now = Date.now) {
       if (!name || workspaces.length >= 12) return null;
       let n = 1;
       while (workspaces.some(w => w.id === 'ws-' + n)) n++;
-      const item = { id: 'ws-' + n, name, createdAt: now(), session: copy ? sanitizeWorkspaceSession(active().session) : empty() };
+      const item = { id: 'ws-' + n, name, browserProfile: browserProfile(), createdAt: now(), session: copy ? sanitizeWorkspaceSession(active().session) : empty() };
       workspaces.push(item);
       return item;
     },

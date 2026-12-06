@@ -400,7 +400,24 @@ function exitPaneZoom() {
 async function splitActivePane(direction) {
   const session = window.tabsApi.activeSession();
   if (!session) return null;
-  return createTerminalSession({ tabId: session.tabId, splitFrom: session.id, direction });
+  let origin = session.container;
+  if (direction === 'cycle') {
+    // Each group starts with a row. Fill its right column, then its left.
+    // A completed group starts the next cycle inside the focused pane.
+    const row = origin.closest('.terminal-split[data-direction="row"]');
+    const left = row?.firstElementChild;
+    const right = row?.lastElementChild;
+    if (right?.matches('.terminal-instance')) {
+      origin = right;
+      direction = 'column';
+    } else if (left?.matches('.terminal-instance') && right.matches('.terminal-split[data-direction="column"]')) {
+      origin = left;
+      direction = 'column';
+    } else {
+      direction = 'row';
+    }
+  }
+  return createTerminalSession({ tabId: session.tabId, splitFrom: origin.dataset.sessionId, direction });
 }
 
 function closeActivePane() {

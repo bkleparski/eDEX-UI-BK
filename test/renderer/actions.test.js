@@ -116,7 +116,7 @@ test('handleKeydown: ścisłe modyfikatory - dodatkowy lub brakujący nie pasuje
   assert.equal(registry.handleKeydown(makeEvent('KeyK', { ctrlKey: true })), false, '⌃K na macOS');
   assert.deepEqual(calls, []);
 
-  // ⌘K i ⇧⌘K to różne akcje (⌘K czyści scrollback, ⇧⌘K przełącza klawiaturę).
+  // ⌘K czyści scrollback i nie uruchamia innej akcji z modyfikatorem Shift.
   assert.equal(registry.handleKeydown(makeEvent('KeyK', { metaKey: true })), true);
   assert.equal(registry.handleKeydown(makeEvent('KeyK', { metaKey: true, shiftKey: true })), true);
   assert.deepEqual(calls, ['clear', 'keys']);
@@ -374,9 +374,6 @@ test('inwentarz skrótów w createActionRegistry = klawisze sprzed refaktoru, be
     shouldPersistTerminalCwd: () => false,
     parseOsc52Clipboard: () => null,
     updateClock: noop,
-    clearAllKeyVisuals: noop,
-    handleKeyboardVisualizerKeydown: noop,
-    handleKeyboardVisualizerKeyup: noop
   };
   const context = vm.createContext(baseSandbox);
 
@@ -405,8 +402,6 @@ test('inwentarz skrótów w createActionRegistry = klawisze sprzed refaktoru, be
     'pane.split-down': ['Mod+Shift+KeyD'],
     'pane.close': ['Mod+Shift+KeyW'],
     'view.toggle-scanlines': ['Mod+Shift+KeyL'],
-    'view.toggle-sound': ['Mod+Shift+KeyS'],
-    'view.toggle-keyboard': ['Mod+Shift+KeyK'],
     'files.toggle-dotfiles': ['Mod+Shift+Period'],
     'view.toggle-system': ['Mod+Digit1'],
     'view.toggle-files': ['Mod+Digit2'],

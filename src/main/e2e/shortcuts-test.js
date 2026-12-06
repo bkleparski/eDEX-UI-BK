@@ -2,7 +2,7 @@
 
 // E2E skrótów klawiszowych (EDEX_SHORTCUTS_TEST=1). Panes/visual pokrywają
 // ⌘D ⇧⌘D ⇧⌘↵ ⌥⌘strzałki ⇧⌘W ⌘T ⌘1 ⌘2 ⇧⌘L ⇧⌘S ⇧⌘.; ten test dokłada resztę:
-// ⌘K ⇧⌘K ⌘F (terminal) ⇧⌘H ⇧⌘F (szukaj w projekcie) oraz skróty panelu FILES (⌘F ⇧⌘N ⌘A ⌘C ⌘↑)
+// ⌘K ⌘F (terminal) ⇧⌘H ⇧⌘F (szukaj w projekcie) oraz skróty panelu FILES (⌘F ⇧⌘N ⌘A ⌘C ⌘↑)
 // i wspólne klawisze ⌘F (pierwszeństwo FILES, gdy fokus jest w panelu).
 // Zdarzenia idą na `document` jak w pozostałych testach e2e - bez ruchu myszą.
 
@@ -47,7 +47,7 @@ function runShortcutsTest(window) {
             await waitUntil(() => document.body.classList.contains('boot-complete')
               && document.getElementById('shellStatus').dataset.state === 'online', 'LINK ONLINE');
 
-            // --- ⌘K czyści scrollback aktywnego panelu; ⇧⌘K to klawiatura ekranowa
+            // --- ⌘K clears active pane scrollback
             document.body.focus();
             press('KeyK');
             evidence.cmdKClearsScrollback = clears === 1;
@@ -57,12 +57,6 @@ function runShortcutsTest(window) {
             press('KeyK');
             evidence.cmdKIgnoredInForeignInput = clears === 1;
             foreign.remove();
-            const keyboardWasOn = document.body.classList.contains('keyboard-on');
-            press('KeyK', { shiftKey: true });
-            evidence.shiftCmdKTogglesKeyboard = document.body.classList.contains('keyboard-on') !== keyboardWasOn
-              && clears === 1;
-            press('KeyK', { shiftKey: true });
-            evidence.shiftCmdKRestores = document.body.classList.contains('keyboard-on') === keyboardWasOn;
             await wait(300);
 
             // --- ⌘F poza panelem FILES otwiera wyszukiwanie w terminalu

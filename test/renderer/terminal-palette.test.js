@@ -37,6 +37,7 @@ function loadPaletteHelpers() {
     addEventListener: noop,
     removeEventListener: noop
   };
+  const legacySettings = new Map([['edex-ui-bk.keyboard', 'true']]);
   const win = {
     location: { search: '' },
     actionsApi: { register: noop, handleKeydown: noop },
@@ -53,7 +54,11 @@ function loadPaletteHelpers() {
     appApi: { getVersion: async () => '0.4.1' },
     themeApi: { onChange: noop, appearance: () => ({}) },
     filesApi: { onChanged: noop },
-    localStorage: { getItem: () => null, setItem: noop },
+    localStorage: {
+      getItem: key => legacySettings.get(key) || null,
+      setItem: noop,
+      removeItem: key => legacySettings.delete(key)
+    },
     matchMedia: () => ({ matches: true }),
     addEventListener: noop,
     dispatchEvent: noop
@@ -96,19 +101,23 @@ function loadPaletteHelpers() {
     shouldPersistTerminalCwd: () => false,
     parseOsc52Clipboard: () => null,
     updateClock: noop,
-    clearAllKeyVisuals: noop,
-    handleKeyboardVisualizerKeydown: noop,
-    handleKeyboardVisualizerKeyup: noop
   });
   vm.runInContext(source, context, { filename: 'renderer.js' });
   return {
     withAlpha: context.withAlpha,
     themedTerminalPalette: context.themedTerminalPalette,
-    terminalTheme: vm.runInContext('terminalTheme', context)
+    terminalTheme: vm.runInContext('terminalTheme', context),
+    legacySettings
   };
 }
 
-const { withAlpha, themedTerminalPalette, terminalTheme } = loadPaletteHelpers();
+const { withAlpha, themedTerminalPalette, terminalTheme, legacySettings } = loadPaletteHelpers();
+
+test('startup discards the legacy saved on-screen keyboard setting', () => {
+  assert.equal(legacySettings.has('edex-ui-bk.keyboard'), false);
+  const markup = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'renderer', 'index.html'), 'utf8');
+  assert.doesNotMatch(markup, /onscreenKeyboard|keyboardToggle|keyboardState/);
+});
 
 test('withAlpha obsługuje #rrggbb oraz rgb(r, g, b) i odrzuca błędne formaty', () => {
   assert.equal(withAlpha('#00e5ff', 0.25), '#00e5ff40');

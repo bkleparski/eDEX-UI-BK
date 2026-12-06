@@ -38,7 +38,6 @@ const rendererSharedGlobals = {
   applySelectionClasses: 'readonly',
   applyTerminalAppearance: 'readonly',
   applyTheme: 'readonly',
-  audioContext: 'readonly',
   beginFileRename: 'readonly',
   beginSplitterDrag: 'readonly',
   beginTTYRename: 'readonly',
@@ -69,7 +68,6 @@ const rendererSharedGlobals = {
   dropTestMime: 'readonly',
   dropTestOutput: 'readonly',
   droppedFilePaths: 'readonly',
-  ensureAudioContext: 'readonly',
   enterPaneZoom: 'readonly',
   exitPaneZoom: 'readonly',
   fileBrowserBusy: 'readonly',
@@ -135,7 +133,6 @@ const rendererSharedGlobals = {
   imagePreviewPath: 'readonly',
   imagePreviewRequestToken: 'readonly',
   imagePreviewTimer: 'readonly',
-  initializeAudio: 'readonly',
   initializeBoot: 'readonly',
   initializeControls: 'readonly',
   initializeFileBrowser: 'readonly',
@@ -177,8 +174,6 @@ const rendererSharedGlobals = {
   pasteClipboardImage: 'readonly',
   pasteWarningSessionId: 'readonly',
   pasteWarningText: 'readonly',
-  playCommandCompleteSound: 'readonly',
-  playInputSound: 'readonly',
   positionImagePreview: 'readonly',
   positionTTYOverlay: 'readonly',
   positionTerminalSearchBar: 'readonly',
@@ -237,7 +232,6 @@ const rendererSharedGlobals = {
   smokeOutput: 'readonly',
   sortFileEntries: 'readonly',
   sortProcesses: 'readonly',
-  soundEnabled: 'readonly',
   sparklinePoints: 'readonly',
   splitActivePane: 'readonly',
   splitPaneContainer: 'readonly',
@@ -261,7 +255,6 @@ const rendererSharedGlobals = {
   toggleDotfiles: 'readonly',
   toggleFileFilter: 'readonly',
   toggleScanlines: 'readonly',
-  toggleSound: 'readonly',
   toggleSystemGroup: 'readonly',
   transferSelection: 'readonly',
   trashSelection: 'readonly',
@@ -273,7 +266,6 @@ const rendererSharedGlobals = {
   updateFileStatusBar: 'readonly',
   updateScanlines: 'readonly',
   updateSortIndicators: 'readonly',
-  updateSound: 'readonly',
   updateTerminalMetadata: 'readonly',
   updateTerminalSearchCount: 'readonly',
   writeSetting: 'readonly',
@@ -487,19 +479,19 @@ module.exports = [
       globals: {
         ...rendererEnvGlobals,
         ...withoutOwn(
-          'applyTerminalAppearance', 'audioContext', 'bootActive', 'bootTimer', 'clearFileDropTarget',
+          'applyTerminalAppearance', 'bootActive', 'bootTimer', 'clearFileDropTarget',
           'createTerminalSession', 'dropTestMarker', 'dropTestMime', 'dropTestOutput',
-          'droppedFilePaths', 'ensureAudioContext', 'fileDragDepth', 'finishBoot', 'fitActiveTerminal',
+          'droppedFilePaths', 'fileDragDepth', 'finishBoot', 'fitActiveTerminal',
           'fitSession', 'focusTerminal', 'handleBootClick', 'handleBootInput',
-          'handleCommandCompleted', 'hasFileDrag', 'initializeAudio', 'initializeBoot',
+          'handleCommandCompleted', 'hasFileDrag', 'initializeBoot',
           'initializeControls', 'initializeFileDrop', 'initializeTerminal', 'insertDroppedPaths',
           'internalFilePathMime', 'isSmokeTest', 'isTypingInForeignInput', 'isVisualTest',
-          'loadWebglAddon', 'paneResizeObserver', 'panelDropTestMarker', 'playCommandCompleteSound',
-          'playInputSound', 'readSetting', 'recordSystemVisibilityState', 'removeBootListeners',
+          'loadWebglAddon', 'paneResizeObserver', 'panelDropTestMarker', 'readSetting',
+          'recordSystemVisibilityState', 'removeBootListeners',
           'setFileDropTarget', 'setSystemGroupVisible', 'showClipboardToast', 'smokeCompleted',
-          'smokeMarker', 'smokeOutput', 'soundEnabled', 'storageKeys', 'terminalFitFrame',
+          'smokeMarker', 'smokeOutput', 'storageKeys', 'terminalFitFrame',
           'terminalFocusRequested', 'terminalTheme', 'testMode', 'themedTerminalPalette',
-          'toggleScanlines', 'toggleSound', 'toggleSystemGroup', 'updateScanlines', 'updateSound',
+          'toggleScanlines', 'toggleSystemGroup', 'updateScanlines',
           'updateTerminalMetadata', 'writeSetting'
         )
       }
@@ -514,7 +506,7 @@ module.exports = [
     // window.tabsApi instead (like window.themeApi), so their former bare
     // globals (terminalSessions, activeSessionId, ...) are no longer declared.
     files: [
-      'src/renderer/settings-ui.js', 'src/renderer/filesystem-ui.js', 'src/renderer/theme-ui.js',
+      'src/renderer/settings-ui.js', 'src/renderer/filesystem-ui.js', 'src/renderer/theme-ui.js', 'src/renderer/windows-tasks.js',
       'src/renderer/source-control.js', 'src/renderer/workspace-tools.js', 'src/renderer/provider-settings.js', 'src/renderer/chat-format.js', 'src/renderer/project-search.js', 'src/renderer/command-palette.js', 'src/renderer/ssh-launcher.js', 'src/renderer/actions.js', 'src/renderer/tabs.js'
     ],
     languageOptions: {

@@ -12,8 +12,7 @@ function runPanesTest(window, terminalPids) {
       setTimeout(async () => {
         try {
           await checkTerminalClipboard(window);
-          // Captured while the three-pane layout is still on screen — the run
-          // tears it down again a step later.
+          // Capture the first complete 2×2 before testing the next cycle.
           const screenshotPath = (async () => {
             for (let attempt = 0; attempt < 80; attempt += 1) {
               const ready = await window.webContents.executeJavaScript(
@@ -52,13 +51,43 @@ function runPanesTest(window, terminalPids) {
               evidence.newPaneFocused = activePane() === panes()[1].dataset.sessionId;
               evidence.tabCountsPanes = tabs()[0].dataset.paneCount === '2';
 
-              // 2. shift+cmd+D stacks the focused pane, nesting a second split
-              press('KeyD', { shiftKey: true });
+              // Fill the two lower quadrants with the same shortcut.
+              const first = panes()[0];
+              const second = panes()[1];
+              press('KeyD');
               await wait(900);
               evidence.stackAddsPane = panes().length === 3;
               evidence.nestedSplitIsVertical = Boolean(
                 view().querySelector('.terminal-split[data-direction="row"] .terminal-split[data-direction="column"]')
               );
+              const active = () => window.tabsApi.activeSession().container;
+              const third = active();
+              press('KeyD');
+              const fourth = active();
+              const near = (a, b) => Math.abs(a - b) < 2;
+              const formsGrid = (tl, tr, br, bl) => {
+                const [a, b, c, d] = [tl, tr, br, bl].map(pane => pane.getBoundingClientRect());
+                return a.width > 0 && a.height > 0 && a.right <= b.left && a.bottom <= d.top
+                  && b.bottom <= c.top && d.right <= c.left && near(a.top, b.top)
+                  && near(a.left, d.left) && near(b.left, c.left) && near(c.top, d.top);
+              };
+              evidence.clockwiseGrid = panes().length === 4 && formsGrid(first, second, third, fourth);
+              document.body.dataset.paneScreenshotReady = 'true';
+              await wait(500);
+              const nested = [fourth];
+              for (let i = 0; i < 3; i++) {
+                press('KeyD');
+                nested.push(active());
+              }
+              evidence.secondCycle = panes().length === 7 && formsGrid(...nested) && tabs().length === 1;
+              for (const pane of nested.slice(1).reverse()) {
+                closeTTYSession(pane.dataset.sessionId);
+                for (let i = 0; pane.isConnected && i < 80; i++) await wait(50);
+              }
+              window.tabsApi.switchSession(fourth.dataset.sessionId);
+              press('KeyW', { shiftKey: true });
+              for (let i = 0; fourth.isConnected && i < 80; i++) await wait(50);
+              window.tabsApi.switchSession(third.dataset.sessionId);
 
               // 2b. shift+cmd+enter zooms the focused (nested) pane — the split
               // tree must stay put, only visibility/fit changes — then zooms
@@ -122,9 +151,6 @@ function runPanesTest(window, terminalPids) {
               await wait(200);
               evidence.splitterResizes = Math.abs(Number.parseFloat(before.style.flex) - 0.3) < 0.06;
               evidence.splitterCounted = document.body.dataset.paneResizeCount === '1';
-
-              document.body.dataset.paneScreenshotReady = 'true';
-              await wait(400);
 
               // 5. every pane owns a chip in the bar, and its context menu
               //    closes that pane alone — not the whole tab
@@ -228,9 +254,11 @@ function runPanesTest(window, terminalPids) {
           })()`);
           await window.webContents.executeJavaScript(`(async () => {
             const ids = [...window.tabsApi.sessions.keys()];
-            closeTTYSession(ids.at(-1));
-            for (let n = 0; window.tabsApi.sessions.size === 24 && n < 100; n++) await new Promise(r => setTimeout(r, 50));
-            await createTerminalSession({ splitFrom: ids[0], direction: 'column', manualName: 'Logi' });
+            for (const id of ids.slice(-3)) closeTTYSession(id);
+            for (let n = 0; window.tabsApi.sessions.size > 21 && n < 100; n++) await new Promise(r => setTimeout(r, 50));
+            const right = await createTerminalSession({ splitFrom: ids[0], direction: 'row', manualName: 'TR' });
+            await createTerminalSession({ splitFrom: right.id, direction: 'column', manualName: 'BR' });
+            await createTerminalSession({ splitFrom: ids[0], direction: 'column', manualName: 'BL' });
           })()`);
           await runAction('workspace.save', 'Laboratorium');
           const oldPids = terminalPids();
@@ -251,7 +279,12 @@ function runPanesTest(window, terminalPids) {
             if (JSON.stringify(terminalPids()) !== JSON.stringify(oldPids)) throw Error('Cancel replaced PTYs');
           }
           const layout = () => window.webContents.executeJavaScript(
-            'Array.from(window.tabsApi.tabs.keys(), id => window.tabsApi.tabSessions(id).map(s => s.manualName))'
+            `Array.from(window.tabsApi.tabs.values(), tab => {
+              const describe = node => node.classList.contains('terminal-split')
+                ? [node.dataset.direction, describe(node.firstElementChild), describe(node.lastElementChild)]
+                : window.tabsApi.sessions.get(node.dataset.sessionId).manualName;
+              return [describe(tab.view.firstElementChild), window.tabsApi.sessions.get(tab.activePaneId).manualName];
+            })`
           );
           const expected = await layout();
           await runAction('workspace.new', 'Konsola');

@@ -99,6 +99,29 @@ function createTabsStore(deps = {}) {
     try { getStorage().setItem(libraryKey, JSON.stringify(library.state)); } catch { /* storage unavailable */ }
   }
 
+  // Replay outer splits before the splits inside them. Repeatedly splitting
+  // the first saved terminal cannot reconstruct two independent columns.
+  function snapshotTab(tab) {
+    const panes = [];
+    let activePaneIndex = 0;
+    function recordBranch(node, splitFromIndex, direction) {
+      const splits = [];
+      while (node?.classList.contains('terminal-split')) {
+        splits.push(node);
+        node = node.firstElementChild;
+      }
+      const session = sessionMap.get(node?.dataset.sessionId);
+      if (!session) return;
+      const index = panes.length;
+      if (session.id === tab.activePaneId) activePaneIndex = index;
+      panes.push({ cwd: session.lastCwd || null, manualName: session.manualName || null,
+        direction, ...(splitFromIndex > 0 && { splitFromIndex }) });
+      for (const split of splits) recordBranch(split.lastElementChild, index, split.dataset.direction);
+    }
+    recordBranch(tab.view.firstElementChild, 0, 'row');
+    return { panes, activePaneIndex };
+  }
+
   function saveWorkspaceSessionNow() {
     if (switching) return;
     clearTimeout(workspaceSessionSaveTimer);
@@ -108,21 +131,10 @@ function createTabsStore(deps = {}) {
     const tabs = [];
     let activeTabIndex = 0;
     for (const tab of tabOrder) {
-      const panes = tabSessions(tab.id);
-      if (panes.length === 0) continue;
+      const snapshot = snapshotTab(tab);
+      if (snapshot.panes.length === 0) continue;
       if (tab.id === activeTabId) activeTabIndex = tabs.length;
-      const activePaneIdx = Math.max(0, panes.findIndex((item) => item.id === tab.activePaneId));
-      tabs.push({
-        activePaneIndex: activePaneIdx,
-        panes: panes.map((item) => ({
-          cwd: item.lastCwd || null,
-          manualName: item.manualName || null,
-          direction: item.container.parentElement?.classList.contains('terminal-split')
-            && item.container.parentElement.dataset.direction === 'column'
-            ? 'column'
-            : 'row'
-        }))
-      });
+      tabs.push(snapshot);
     }
     const serialized = serializeWorkspace({
       version: workspaceVersion,
@@ -368,12 +380,13 @@ function createTabsStore(deps = {}) {
     let targetActiveSessionId = null;
     for (let tabIdx = 0; tabIdx < saved.tabs.length; tabIdx += 1) {
       const savedTab = saved.tabs[tabIdx];
+      const restored = [];
       let firstSessionInTab = null;
       let activeInThisTab = null;
       for (let paneIdx = 0; paneIdx < savedTab.panes.length; paneIdx += 1) {
         const pane = savedTab.panes[paneIdx];
         const created = await ui.createTerminalSession({
-          splitFrom: firstSessionInTab ? firstSessionInTab.id : null,
+          splitFrom: restored[pane.splitFromIndex ?? 0]?.id ?? firstSessionInTab?.id ?? null,
           direction: pane.direction === 'column' ? 'column' : 'row',
           initialCwd: pane.cwd,
           manualName: pane.manualName,
@@ -381,6 +394,7 @@ function createTabsStore(deps = {}) {
           activate: false
         });
         if (!created) continue;
+        restored[paneIdx] = created;
         if (!firstSessionInTab) firstSessionInTab = created;
         if (paneIdx === savedTab.activePaneIndex) activeInThisTab = created;
       }

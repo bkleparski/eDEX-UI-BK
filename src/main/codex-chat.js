@@ -12,6 +12,17 @@ const approvalMethods = {
   'item/permissions/requestApproval': 'Rozszerzenie uprawnień'
 };
 
+const CODEX_CONVERSATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function validateCodexConversationId(id) {
+  if (typeof id !== 'string' || !CODEX_CONVERSATION_ID.test(id)) throw Error('Nieprawidłowy identyfikator rozmowy Codex.');
+  return id;
+}
+
+function codexResumeCommand(id) {
+  return { executable: 'codex', args: ['resume', validateCodexConversationId(id)] };
+}
+
 function itemRow(item) {
   const { type, id, text, status } = item;
   switch (type) {
@@ -26,6 +37,14 @@ function itemRow(item) {
   }
 }
 
+function historyRow(item) {
+  if (item.type === 'userMessage') {
+    const text = (item.content || []).filter(part => part.type === 'text').map(part => part.text).join('');
+    return text ? { id: item.id, label: 'Ty', text } : null;
+  }
+  return itemRow(item);
+}
+
 async function initializeCodex(transport, version) {
   const init = await transport.request('initialize', {
     clientInfo: { name: 'ebartnet_ui', title: 'EBARTNET-UI', version },
@@ -36,16 +55,43 @@ async function initializeCodex(transport, version) {
   return transport.request('account/read', { refreshToken: false });
 }
 
+async function listCodexConversations(cwd, launch = launchCodex, version = '0.0.0') {
+  let transport;
+  try {
+    transport = new CodexTransport(launch(cwd), () => {}, () => {});
+    const account = await initializeCodex(transport, version);
+    if (!account?.account) throw Error('Zaloguj się do lokalnego Codex CLI.');
+    const result = await transport.request('thread/list', {
+      cwd, limit: 50, sortKey: 'updated_at', sortDirection: 'desc', useStateDbOnly: true
+    });
+    return (result?.data || []).filter(thread => thread.cwd === cwd && !thread.ephemeral)
+      .filter(thread => ['idle', 'notLoaded'].includes(thread.status?.type))
+      .map(thread => ({
+        id: thread.id, name: thread.name || '', preview: thread.preview || '',
+        cwd: thread.cwd, updatedAt: Number.isFinite(thread.updatedAt) ? thread.updatedAt * 1000 : null,
+        source: thread.source || '', status: thread.status?.type || 'unknown'
+      }));
+  } finally { transport?.close(); }
+}
+
 class CodexChat extends WorkspaceChat {
-  constructor({ launch = launchCodex, tempRoot, version, ...options }) {
+  constructor({ launch = launchCodex, tempRoot, version, conversationId = null, threadId = conversationId, ...options }) {
     super({ ...options, providerId: 'codex' });
     Object.assign(this, { launch, tempRoot, version });
+    this.threadId = threadId;
     this.requestedModel = this.model;
   }
 
   async initialize() {
     try {
       const transport = new CodexTransport(this.launch(this.cwd), message => this.receive(message), reason => {
+        if (this.suspending) {
+          this.transport = null;
+          this.state = 'suspended';
+          this.message = 'Rozmowa jest aktywna w terminalu.';
+          this.emit();
+          return;
+        }
         if (this.threadId && !this.disposed) {
           this.addRow({ id: randomUUID(), label: 'Codex', text: 'Po rozłączeniu kolejna wiadomość rozpocznie nową rozmowę.' });
         }
@@ -60,6 +106,21 @@ class CodexChat extends WorkspaceChat {
       if (!account?.account) {
         throw Error('Zaloguj się do lokalnego Codex CLI poleceniem codex login i ponów połączenie.');
       }
+      if (this.threadId) {
+        this.rows.clear();
+        const resumed = await this.transport.request('thread/resume', {
+          threadId: this.threadId, cwd: this.cwd,
+          approvalPolicy: 'untrusted', approvalsReviewer: 'user', sandbox: 'workspace-write'
+        });
+        if (resumed?.thread?.id !== this.threadId) throw Error('Codex CLI nie wznowił wybranej rozmowy.');
+        this.model = this.requestedModel || resumed.model || this.model;
+        for (const turn of resumed.thread.turns || []) {
+          for (const item of turn.items || []) {
+            const row = historyRow(item);
+            if (row) this.addRow(row);
+          }
+        }
+      }
       this.state = 'ready';
       this.emit();
     } catch (error) {
@@ -69,6 +130,19 @@ class CodexChat extends WorkspaceChat {
       this.emit();
       throw error;
     }
+  }
+
+  suspend() {
+    if (this.turn || this.connecting || this.disposed || !this.threadId) {
+      throw Error('Zakończ bieżącą turę Codex przed przejściem do terminala.');
+    }
+    this.suspending = true;
+    this.transport?.close('Przekazano rozmowę do terminala.');
+    this.transport = null;
+    this.state = 'suspended';
+    this.message = 'Rozmowa jest aktywna w terminalu.';
+    this.suspending = false;
+    this.emit();
   }
 
   async submit(text, attachmentId) {
@@ -237,4 +311,7 @@ class CodexChat extends WorkspaceChat {
 
 }
 
-module.exports = { CodexChat, initializeCodex };
+module.exports = {
+  CodexChat, initializeCodex, listCodexConversations,
+  validateCodexConversationId, codexResumeCommand
+};

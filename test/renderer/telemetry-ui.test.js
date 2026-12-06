@@ -8,6 +8,8 @@ const {
   formatCapacity,
   formatRate,
   formatUptime,
+  formatMonitoringTime,
+  monitoringDisplayState,
   sparklinePoints,
   pushHistory,
   sortProcesses,
@@ -70,6 +72,17 @@ test('formatUptime clamps negative seconds to zero and rolls over days/hours', (
   assert.equal(formatUptime(-100), '0D 00:00');
   assert.equal(formatUptime(3661), '0D 01:01');
   assert.equal(formatUptime(90_000), '1D 01:00');
+});
+
+test('telemetry distinguishes waiting, live, partial, offline and stale samples', () => {
+  const now = 50_000;
+  assert.equal(monitoringDisplayState({ now }), 'WAITING');
+  assert.equal(monitoringDisplayState({ sampleAt: 45_000, now, status: 'ok' }), 'LIVE');
+  assert.equal(monitoringDisplayState({ sampleAt: 45_000, now, status: 'partial' }), 'PARTIAL');
+  assert.equal(monitoringDisplayState({ sampleAt: 45_000, now, status: 'offline' }), 'OFFLINE');
+  assert.equal(monitoringDisplayState({ sampleAt: 39_999, now, status: 'ok' }), 'STALE');
+  assert.match(formatMonitoringTime(0), /^OST\. POMIAR/);
+  assert.equal(formatMonitoringTime('invalid'), 'BRAK PRÓBKI');
 });
 
 test('sparklinePoints handles empty, single-point, and all-zero series', () => {

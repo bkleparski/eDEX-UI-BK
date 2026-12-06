@@ -4,6 +4,7 @@ const { randomUUID } = require('node:crypto');
 const { CodexTransport } = require('./codex-transport');
 const { WorkspaceChat, MAX_DETAIL } = require('./workspace-chat');
 const { launchCli } = require('./local-agent-process');
+const { validateAgyConversationId } = require('./agy-conversations');
 
 function openAgy(cwd, onMessage, onClose, launch = launchCli) {
   return new CodexTransport(launch('agy', [
@@ -15,17 +16,21 @@ function openAgy(cwd, onMessage, onClose, launch = launchCli) {
 }
 
 class AgyChat extends WorkspaceChat {
-  constructor({ launch, ...options }) {
+  constructor({ launch, conversationId = null, ...options }) {
     super({ ...options, providerId: 'agy' });
     this.launch = launch;
     this.requestedModel = this.model;
+    this.sessionId = conversationId ? validateAgyConversationId(conversationId) : null;
+    this.loadingHistory = false;
+    this.historyAssistantRowId = null;
   }
 
   async initialize() {
+    this.suspended = false;
+    const previousRows = this.rows;
     try {
       const transport = openAgy(this.cwd, message => this.receive(message), reason => {
-        if (this.disposed) return;
-        this.sessionId = null;
+        if (this.disposed || this.suspended) return;
         this.finishTurn();
         this.state = 'disconnected';
         this.message = reason;
@@ -35,18 +40,36 @@ class AgyChat extends WorkspaceChat {
       const init = await transport.request('initialize', { protocolVersion: 1, clientCapabilities: {} });
       if (init?.protocolVersion !== 1) throw Error('Antigravity nie potwierdził protokołu ACP.');
       this.acceptsImages = init.agentCapabilities?.promptCapabilities?.image === true;
-      const session = await transport.request('session/new', { cwd: this.cwd, mcpServers: [] });
-      if (typeof session?.sessionId !== 'string') throw Error('Antigravity nie zwrócił identyfikatora rozmowy.');
-      this.sessionId = session.sessionId;
+      let session;
+      if (this.sessionId) {
+        this.rows = new Map();
+        this.historyAssistantRowId = null;
+        this.loadingHistory = true;
+        session = await transport.request('session/load', { sessionId: this.sessionId, cwd: this.cwd, mcpServers: [] });
+      } else {
+        session = await transport.request('session/new', { cwd: this.cwd, mcpServers: [] });
+        if (typeof session?.sessionId !== 'string' || !session.sessionId.trim()) {
+          throw Error('Antigravity nie zwrócił identyfikatora rozmowy.');
+        }
+        this.sessionId = session.sessionId;
+      }
+      if (session?.sessionId && session.sessionId !== this.sessionId) {
+        throw Error('Antigravity wznowił inną rozmowę niż wybrana.');
+      }
       await transport.request('session/set_mode', { sessionId: this.sessionId, modeId: 'plan' });
       if (this.requestedModel) await transport.request('session/set_model', {
         sessionId: this.sessionId, modelId: this.requestedModel
       });
       if (transport.closed) throw Error('Połączenie z Antigravity zostało zamknięte.');
       this.model = this.requestedModel || session.models?.currentModelId || null;
+      this.loadingHistory = false;
+      this.historyAssistantRowId = null;
       this.state = 'ready';
       this.emit();
     } catch (error) {
+      this.loadingHistory = false;
+      this.historyAssistantRowId = null;
+      if (this.sessionId && previousRows.size) this.rows = previousRows;
       this.transport?.close();
       this.state = 'disconnected';
       this.message = error.code === -32000 ? 'Zaloguj się do lokalnego CLI Antigravity i ponów połączenie.' : error.message;
@@ -86,13 +109,26 @@ class AgyChat extends WorkspaceChat {
     }
   }
 
+  snapshot(includePreview = false) {
+    return { ...super.snapshot(includePreview), conversationId: this.sessionId };
+  }
+
   receive({ id, method, params }) {
     if (id !== undefined) {
       if (method === 'session/request_permission') this.receivePermission(id, params);
       else this.transport.write({ jsonrpc: '2.0', id, error: { code: -32601, message: 'Unsupported client request' } });
-    } else if (method === 'session/update' && params?.sessionId === this.sessionId && this.turn) {
+    } else if (method === 'session/update' && params?.sessionId === this.sessionId) {
       const update = params.update;
-      if (update?.sessionUpdate === 'agent_message_chunk' && update.content?.type === 'text') {
+      if (this.loadingHistory && update?.content?.type === 'text') {
+        if (update.sessionUpdate === 'user_message_chunk') {
+          this.historyAssistantRowId = null;
+          this.addRow({ id: randomUUID(), label: 'Ty', text: update.content.text });
+        } else if (update.sessionUpdate === 'agent_message_chunk') {
+          if (!this.historyAssistantRowId) this.historyAssistantRowId = randomUUID();
+          const previous = this.rows.get(this.historyAssistantRowId)?.text || '';
+          this.addRow({ id: this.historyAssistantRowId, label: 'Antigravity', text: previous + update.content.text });
+        }
+      } else if (this.turn && update?.sessionUpdate === 'agent_message_chunk' && update.content?.type === 'text') {
         this.appendResponse('Antigravity', update.content.text);
         this.emit();
       }
@@ -148,6 +184,17 @@ class AgyChat extends WorkspaceChat {
       turn.timeout = setTimeout(() => this.transport.close('Antigravity nie potwierdził zatrzymania tury.'), 10_000);
     } catch { this.transport.close(); }
     this.emit();
+  }
+
+  suspend() {
+    if (this.turn) throw Error('Czekaj na zakończenie odpowiedzi Antigravity przed wznowieniem w terminalu.');
+    if (!this.sessionId) throw Error('Utwórz rozmowę przed wznowieniem jej w terminalu.');
+    this.suspended = true;
+    this.state = 'suspended';
+    this.transport?.close();
+    this.transport = null;
+    this.emit();
+    return { conversationId: this.sessionId, cwd: this.cwd };
   }
 }
 

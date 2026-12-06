@@ -1,14 +1,31 @@
 'use strict';
 
 const fs = require('node:fs/promises');
-const { app, BrowserWindow, ipcMain } = require('electron');
-const { CodexChat } = require('./codex-chat');
-const { ClaudeChat } = require('./claude-chat');
+const { randomUUID } = require('node:crypto');
+const { app, BrowserWindow, ipcMain, safeStorage } = require('electron');
+const {
+  CodexChat, listCodexConversations, validateCodexConversationId, codexResumeCommand
+} = require('./codex-chat');
 const { AgyChat } = require('./agy-chat');
+const { listAgyConversations, validateAgyConversationId, agyResumeCommand } = require('./agy-conversations');
 const { WorkspaceProviders, PROVIDERS, MODEL_ID } = require('./workspace-providers');
 const { WorkspaceBrowser } = require('./workspace-browser');
+const { BrowserCredentials } = require('./browser-credentials');
 
-const chatTypes = Object.freeze({ codex: CodexChat, claude: ClaudeChat, agy: AgyChat });
+const { revokeBrowser, setBrowserGrant } = require('./browser-grants');
+
+const chatTypes = Object.freeze({ codex: CodexChat, agy: AgyChat });
+const conversationAdapters = Object.freeze({
+  codex: {
+    list: (cwd, launch, version) => listCodexConversations(cwd, launch, version),
+    validate: validateCodexConversationId, resumeCommand: codexResumeCommand,
+    getId: chat => chat.threadId
+  },
+  agy: {
+    list: listAgyConversations, validate: validateAgyConversationId, resumeCommand: agyResumeCommand,
+    getId: chat => chat.sessionId
+  }
+});
 const VALID_ID = /^[a-zA-Z0-9_-]{1,64}$/;
 
 function chatIdFor(payload) {
@@ -17,8 +34,11 @@ function chatIdFor(payload) {
   return id;
 }
 
-function registerWorkspaceTools({ requireTrustedSender, activeProjectCwd, launch, launchAgent, providers, configStore }) {
+function registerWorkspaceTools({ requireTrustedSender, activeProjectCwd, launch, launchAgent, providers, configStore,
+  credentials = new BrowserCredentials(app.getPath('userData'), { storage: safeStorage }),
+  handoffCommandOverride = null }) {
   const owners = new Map();
+  const resuming = new Set();
   const enabledProviders = new Set(configStore?.get().chatProviders || ['codex']);
   const version = app.getVersion();
   const registry = providers || new WorkspaceProviders({ version, launchCodex: launch });
@@ -78,7 +98,8 @@ function registerWorkspaceTools({ requireTrustedSender, activeProjectCwd, launch
 
   handle('select', ({ owner, workspace, payload }) => {
     if (owner.active !== workspace) {
-      owner.entries.get(owner.active)?.browser?.layout(null);
+      const previousBrowser = owner.entries.get(owner.active)?.browser;
+      if (previousBrowser) { revokeBrowser(previousBrowser); previousBrowser.layout(null); previousBrowser.update(); }
       owner.active = workspace;
     }
     if (Array.isArray(payload.ids) && payload.ids.length <= 12 && payload.ids.includes(workspace)) {
@@ -142,14 +163,37 @@ function registerWorkspaceTools({ requireTrustedSender, activeProjectCwd, launch
     if (workspace !== owner.active) throw Error('Workspace został przełączony.');
   }
 
-  function createChat(slot, { cwd, chatId, providerId, model, send }) {
+  function createChat(slot, { cwd, chatId, providerId, model, conversationId = null, send }) {
     const Chat = chatTypes[providerId];
     const chat = new Chat({
-      cwd, chatId, model,
+      cwd, chatId, model, conversationId,
       publish: value => { if (slot.chat === chat) send('chat', value); },
       tempRoot: app.getPath('temp'), version, launch: providerId === 'codex' ? launch : launchAgent
     });
     return chat;
+  }
+
+  function shellQuote(value) { return "'" + String(value).replaceAll("'", "'\\''") + "'"; }
+  function commandText(command) {
+    if (!command || typeof command.executable !== 'string' || !Array.isArray(command.args)
+      || !command.args.every(argument => typeof argument === 'string')) throw Error('Nieprawidłowa komenda wznowienia.');
+    return [command.executable, ...command.args].map(shellQuote).join(' ');
+  }
+
+  async function conversationsFor(providerId, cwd) {
+    const adapter = conversationAdapters[providerId];
+    if (!adapter?.list) throw Error('Ten dostawca nie udostępnia jeszcze listy wznawialnych rozmów.');
+    const list = await adapter.list(cwd, providerId === 'codex' ? launch : launchAgent, version);
+    return list.filter(item => {
+      if (item?.cwd !== cwd || typeof item.id !== 'string') return false;
+      try { return Boolean(adapter.validate(item.id)); } catch { return false; }
+    });
+  }
+
+  function validatedConversationId(adapter, id) {
+    if (!adapter?.validate) throw Error('Wznawianie rozmów tego dostawcy nie jest dostępne.');
+    if (!adapter.validate(id)) throw Error('Nieprawidłowy identyfikator rozmowy.');
+    return id;
   }
 
   async function ensureChat(context) {
@@ -160,6 +204,7 @@ function registerWorkspaceTools({ requireTrustedSender, activeProjectCwd, launch
     const model = payload.model === undefined ? existing?.model ?? null : payload.model;
     validateChoice(providerId, model);
     if (existing) {
+      if (existing.handoffToken) throw Error('Rozmowa jest aktywna w terminalu.');
       if (existing.switching) throw Error('Trwa zmiana dostawcy lub modelu.');
       // Reconnecting may use either the selected alias or the resolved model.
       if (existing.providerId !== providerId || (model !== existing.model && model !== existing.chat?.model)) {
@@ -196,6 +241,125 @@ function registerWorkspaceTools({ requireTrustedSender, activeProjectCwd, launch
     return chat.snapshot();
   });
 
+  handle('conversation-list', async context => {
+    const { owner, event, payload, workspace } = context;
+    if (owner.active !== workspace) throw Error('Workspace został przełączony.');
+    const providerId = payload.providerId;
+    validateChoice(providerId, null);
+    const cwd = await activeProjectCwd(event, payload.sessionId);
+    if (!cwd || !(await fs.stat(cwd)).isDirectory()) throw Error('Brak dostępnego lokalnego katalogu projektu.');
+    const root = await fs.realpath(cwd);
+    await checkProvider(providerId, null);
+    assertCurrent(context, chatIdFor(payload), context.entry.chats.get(chatIdFor(payload)));
+    const conversations = await conversationsFor(providerId, root);
+    if (owner.active !== workspace) throw Error('Workspace został przełączony.');
+    return conversations;
+  });
+
+  handle('conversation-resume', async context => {
+    const { entry, owner, event, payload, send, workspace } = context;
+    const chatId = chatIdFor(payload);
+    const { providerId, conversationId } = payload;
+    validateChoice(providerId, null);
+    const adapter = conversationAdapters[providerId];
+    validatedConversationId(adapter, conversationId);
+    const slot = entry.chats.get(chatId);
+    if (!slot && entry.chats.size >= 12) throw Error('Limit rozmów w tym workspace.');
+    if (slot && (slot.handoffToken || slot.opening || slot.switching || slot.replacement || slot.chat?.turn || slot.chat?.approvals.size)) {
+      throw Error('Poczekaj na zakończenie bieżącej operacji w czacie.');
+    }
+    if (owner.active !== workspace) throw Error('Workspace został przełączony.');
+    const previous = slot?.chat || null;
+    const cwd = await activeProjectCwd(event, payload.sessionId);
+    if (!cwd || !(await fs.stat(cwd)).isDirectory()) throw Error('Brak dostępnego lokalnego katalogu projektu.');
+    const root = await fs.realpath(cwd);
+    assertCurrent(context, chatId, slot);
+    if (previous?.cwd === root && slot.providerId === providerId && adapter.getId(previous) === conversationId && previous.state === 'ready') return previous.snapshot();
+    const available = await conversationsFor(providerId, root);
+    if (!available.some(conversation => conversation.id === conversationId)) {
+      throw Error('Nie znaleziono tej rozmowy jako nieaktywnej rozmowy CLI w bieżącym katalogu.');
+    }
+    assertCurrent(context, chatId, slot);
+    const key = providerId + '/' + conversationId;
+    if (resuming.has(key) || (slot?.chat || null) !== previous || slot?.switching || slot?.handoffToken ||
+        slot?.chat?.connecting || slot?.chat?.turn || slot?.chat?.approvals.size) throw Error('Rozmowa jest zajęta.');
+    for (const ownerState of owners.values()) for (const candidateEntry of ownerState.entries.values()) {
+      for (const [candidateId, candidate] of candidateEntry.chats) {
+        if (candidateId === chatId && candidateEntry === entry) continue;
+        if (candidate.providerId === providerId && adapter.getId(candidate.chat || {}) === conversationId
+          && (candidate.chat.state === 'ready' || candidate.chat.connecting || candidate.chat.turn || candidate.handoffToken)) {
+          throw Error('Ta rozmowa jest już aktywna w innym czacie lub terminalu.');
+        }
+      }
+    }
+    const activeSlot = slot || { providerId, model: null };
+    if (!slot) entry.chats.set(chatId, activeSlot);
+    resuming.add(key);
+    activeSlot.switching = true;
+    try {
+      await checkProvider(providerId, null);
+      assertCurrent(context, chatId, activeSlot);
+      const replacement = createChat(activeSlot, { cwd: root, chatId, providerId, model: null, conversationId, send });
+      activeSlot.replacement = replacement;
+      await replacement.connect();
+      assertCurrent(context, chatId, activeSlot);
+      if (replacement.state !== 'ready') throw Error('Nie udało się wznowić tej rozmowy.');
+      Object.assign(activeSlot, { chat: replacement, providerId, model: null, conversationId });
+      activeSlot.replacement = null;
+      previous?.dispose();
+      return replacement.snapshot();
+    } finally {
+      activeSlot.replacement?.dispose();
+      activeSlot.replacement = null;
+      activeSlot.switching = false;
+      resuming.delete(key);
+      if (!activeSlot.chat && entry.chats.get(chatId) === activeSlot) entry.chats.delete(chatId);
+    }
+  });
+
+  handle('chat-suspend', ({ entry, owner, workspace, payload }) => {
+    if (workspace !== owner.active) throw Error('Workspace został przełączony.');
+    if (process.platform === 'win32') throw Error('Przejście rozmowy do terminala nie jest jeszcze dostępne w PowerShell.');
+    const slot = entry.chats.get(chatIdFor(payload));
+    const chat = slot?.chat;
+    if (!chat || slot.handoffToken || slot.switching || slot.opening || chat.turn || chat.approvals.size) {
+      throw Error('Zakończ bieżącą operację przed przejściem do terminala.');
+    }
+    const adapter = conversationAdapters[slot.providerId];
+    if (!adapter?.validate || typeof chat.suspend !== 'function') {
+      throw Error('Przejście tej rozmowy do terminala nie jest dostępne.');
+    }
+    const conversationId = validatedConversationId(adapter, adapter.getId(chat));
+    if ([...owners.values()].some(other => [...other.entries.values()].some(candidate =>
+      [...candidate.chats.values()].some(item => item !== slot
+        && conversationAdapters[item.providerId]?.getId(item.chat || {}) === conversationId
+        && (item.chat.state === 'ready' || item.chat.turn || item.handoffToken))))) {
+      throw Error('Ta rozmowa jest już aktywna w innym czacie.');
+    }
+    const command = commandText(handoffCommandOverride
+      ? handoffCommandOverride({ providerId: slot.providerId, conversationId })
+      : adapter.resumeCommand(conversationId));
+    chat.suspend();
+    const handoffToken = randomUUID();
+    slot.handoffToken = handoffToken;
+    return {
+      providerId: slot.providerId, conversationId, cwd: chat.cwd, handoffToken,
+      command
+    };
+  });
+
+  handle('chat-resume-handoff', async ({ entry, payload }) => {
+    const slot = entry.chats.get(chatIdFor(payload));
+    if (!slot?.chat || !slot.handoffToken || slot.handoffToken !== payload.handoffToken) {
+      throw Error('Powrót do rozmowy CLI nie jest już aktywny.');
+    }
+    try { await slot.chat.connect(); } finally { delete slot.handoffToken; }
+    if (entry.chats.get(chatIdFor(payload)) !== slot) {
+      throw Error('Workspace został przełączony.');
+    }
+    return slot.chat.snapshot();
+  });
+
   handle('chat-switch', async context => {
     const { entry, payload, send } = context;
     const chatId = chatIdFor(payload);
@@ -205,7 +369,7 @@ function registerWorkspaceTools({ requireTrustedSender, activeProjectCwd, launch
     validateChoice(providerId, model);
     if (!slot) return null;
     const previous = slot.chat;
-    if (slot.opening || slot.switching || entry.captureInProgress || !previous
+    if (slot.handoffToken || slot.opening || slot.switching || entry.captureInProgress || !previous
       || previous.connecting || previous.turn || previous.approvals.size) {
       throw Error('Poczekaj na zakończenie bieżącej operacji w czacie.');
     }
@@ -237,6 +401,7 @@ function registerWorkspaceTools({ requireTrustedSender, activeProjectCwd, launch
 
   handle('chat-close', ({ entry, payload }) => {
     const id = chatIdFor(payload);
+    if (entry.chats.get(id)?.handoffToken) throw Error('Rozmowa jest aktywna w terminalu.');
     disposeSlot(entry.chats.get(id));
     entry.chats.delete(id);
   });
@@ -257,10 +422,10 @@ function registerWorkspaceTools({ requireTrustedSender, activeProjectCwd, launch
     });
   }
 
-  handle('browser-open', ({ window, owner, workspace, entry, send }) => {
+  handle('browser-open', ({ window, owner, workspace, entry, send, payload }) => {
     if (owner.active !== workspace) throw Error('Workspace został przełączony.');
     if (!entry.browser) {
-      entry.browser = new WorkspaceBrowser(window, value => send('browser', value), () => send('address-focus'));
+      entry.browser = new WorkspaceBrowser(window, value => send('browser', value), () => send('address-focus'), payload.profileId);
     }
     entry.browser.update();
   });
@@ -269,8 +434,86 @@ function registerWorkspaceTools({ requireTrustedSender, activeProjectCwd, launch
     if (owner.active === workspace) entry.browser?.layout(payload.bounds);
   });
 
-  handle('browser-action', ({ owner, workspace, entry, payload }) => {
+  handle('browser-action', ({ owner, workspace, entry, payload, event }) => {
+    if ((payload.action === 'grant' || payload.action === 'revoke') && owner.active === workspace && entry.browser) {
+      const expectedGrantedTerminal = payload.action === 'revoke' ? payload.grantedTerminal : '';
+      return setBrowserGrant(event.sender.id, payload.sessionId, entry.browser, payload.url, expectedGrantedTerminal);
+    }
     if (owner.active === workspace) entry.browser?.navigate(payload.action, payload.url);
+  });
+
+  function credentialContext(owner, workspace, entry, expectedOrigin, requireVisible = true) {
+    const browser = entry.browser;
+    if (owner.active !== workspace || !browser || browser.contents.isDestroyed()
+        || (requireVisible && !browser.visible)) {
+      throw Error(requireVisible ? 'Otwórz widoczną stronę w przeglądarce.' : 'Otwórz stronę w przeglądarce.');
+    }
+    const origin = new URL(browser.contents.getURL());
+    if (origin.protocol !== 'https:' || origin.username || origin.password) {
+      throw Error('Poświadczenia można użyć tylko na stronie HTTPS.');
+    }
+    if (expectedOrigin !== undefined && (typeof expectedOrigin !== 'string' || origin.origin !== expectedOrigin)) {
+      throw Error('Strona zmieniła się. Sprawdź adres i otwórz panel poświadczeń ponownie.');
+    }
+    return { browser, origin: origin.origin, profileId: browser.profileId };
+  }
+
+  handle('browser-credentials-get', ({ owner, workspace, entry, payload }) => {
+    const { origin, profileId } = credentialContext(owner, workspace, entry, payload.origin, false);
+    return { origin, credential: credentials.get(profileId, origin) };
+  });
+
+  handle('browser-credentials-save', ({ owner, workspace, entry, payload }) => {
+    const { origin, profileId } = credentialContext(owner, workspace, entry, payload.origin);
+    return credentials.put(profileId, origin, payload.username, payload.password);
+  });
+
+  handle('browser-credentials-delete', ({ owner, workspace, entry, payload }) => {
+    const { origin, profileId } = credentialContext(owner, workspace, entry, payload.origin);
+    return credentials.remove(profileId, origin);
+  });
+
+  handle('browser-credentials-fill', async ({ owner, workspace, entry, payload }) => {
+    const { browser, origin, profileId } = credentialContext(owner, workspace, entry);
+    if (payload.origin !== origin) return { filled: false, stopped: 'origin-changed' };
+    const credential = credentials.load()[credentials.key(profileId, origin)];
+    if (!credential) throw Error('Brak zapisanego poświadczenia dla tej strony.');
+    const pageOrigin = origin;
+    const username = credential.username;
+    const password = credential.password;
+    const result = await browser.contents.executeJavaScriptInIsolatedWorld(1002, [{
+      code: `(() => {
+        if (location.origin !== ${JSON.stringify(pageOrigin)}) return { filled: false, stopped: 'origin-changed' };
+        const visible = el => el.getClientRects().length > 0 && !el.disabled;
+        const fields = [...document.querySelectorAll('input')].filter(visible);
+        const otp = el => el.autocomplete === 'one-time-code'
+          || /otp|one.?time|verification|verify.?code|mfa|passcode|(^|[_-])code($|[_-])/i.test(el.name + ' ' + el.id);
+        if (fields.some(otp)) return { filled: false, stopped: 'mfa' };
+        const passwordFields = fields.filter(el => el.type === 'password'
+          && el.autocomplete !== 'new-password' && !el.readOnly);
+        if (passwordFields.length > 1) return { filled: false, stopped: 'ambiguous' };
+        const passwordField = passwordFields[0];
+        const userFields = fields.filter(el => !el.readOnly && (el.type === 'email' || el.autocomplete === 'username'
+          || /user|login|email|identifier/i.test(el.name + ' ' + el.id + ' ' + el.autocomplete)));
+        const userField = userFields.length === 1 ? userFields[0] : null;
+        const setValue = (el, value) => {
+          const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+          setter.call(el, value);
+          el.dispatchEvent(new Event('input', { bubbles: true }));
+          el.dispatchEvent(new Event('change', { bubbles: true }));
+        };
+        let filled = false;
+        if (userField && ${JSON.stringify(username)} && userField.type !== 'password') {
+          setValue(userField, ${JSON.stringify(username)}); filled = true;
+        }
+        if (passwordField) { setValue(passwordField, ${JSON.stringify(password)}); filled = true; }
+        return { filled };
+      })()`
+    }]);
+    if (owner.active !== workspace || entry.browser !== browser || new URL(browser.contents.getURL()).origin !== origin) {
+      return { filled: false, stopped: 'origin-changed' };
+    }
+    return result;
   });
 
   handle('browser-close', ({ entry }) => {

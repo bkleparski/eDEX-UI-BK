@@ -1,0 +1,69 @@
+#!/usr/bin/env python3
+"""Run a provider in a sibling tmux pane and return its output to the coordinator."""
+import os
+import pathlib
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+def worker(directory):
+    root = pathlib.Path(directory)
+    provider = (root / "provider").read_text()
+    prompt = (root / "prompt").read_text()
+    commands = {"agy": ["agy", "--mode", "plan", "--effort", "low", "--print", prompt],
+                "codex": ["codex", "exec", "--sandbox", "read-only", "--", prompt]}
+    status = 1
+    try:
+        print(f"[{provider}] {prompt}", flush=True)
+        with (root / "result").open("wb") as result:
+            env = os.environ.copy()
+            for key in ("EDEX_BROWSER_SESSION", "EDEX_AI_TOKEN", "EDEX_AI_SOCKET"):
+                env.pop(key, None)
+            with subprocess.Popen(commands[provider], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as child:
+                for line in child.stdout:
+                    result.write(line)
+                    sys.stdout.buffer.write(line)
+                    sys.stdout.buffer.flush()
+                status = child.wait()
+    finally:
+        (root / "status.tmp").write_text(str(status))
+        (root / "status.tmp").replace(root / "status")
+    return status
+
+def main():
+    if len(sys.argv) == 3 and sys.argv[1] == "--worker":
+        return worker(sys.argv[2])
+    if len(sys.argv) < 3 or sys.argv[1] not in ("agy", "codex"):
+        sys.exit("usage: eb-delegate agy|codex 'zadanie do analizy'")
+    if not os.environ.get("TMUX_PANE"):
+        sys.exit("Uruchom koordynatora poleceniem eb-team w terminalu EBARTNET-UI.")
+    provider = sys.argv[1]
+    if not shutil.which(provider):
+        sys.exit(f"Brak CLI: {provider}")
+    with tempfile.TemporaryDirectory(prefix="eb-delegate-") as directory:
+        root = pathlib.Path(directory)
+        (root / "provider").write_text(provider)
+        (root / "prompt").write_text(" ".join(sys.argv[2:]))
+        command = shlex.join([sys.executable, os.path.realpath(__file__), "--worker", directory])
+        pane = subprocess.check_output(["tmux", "split-window", "-d", "-h", "-P", "-F",
+                                       "#{pane_id}", "-t", os.environ["TMUX_PANE"], "-c", os.getcwd(),
+                                       command], text=True).strip()
+        try:
+            while not (root / "status").exists():
+                time.sleep(.25)
+                panes = subprocess.check_output(["tmux", "list-panes", "-a", "-F", "#{pane_id}"], text=True)
+                if pane not in panes.splitlines() and not (root / "status").exists():
+                    sys.exit("Panel agenta zamknięty.")
+            if (root / "result").exists():
+                with (root / "result").open("rb") as result:
+                    shutil.copyfileobj(result, sys.stdout.buffer)
+            return int((root / "status").read_text())
+        finally:
+            subprocess.run(["tmux", "kill-pane", "-t", pane], stderr=subprocess.DEVNULL)
+
+signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+sys.exit(main())

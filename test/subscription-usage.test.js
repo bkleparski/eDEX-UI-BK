@@ -2,7 +2,7 @@
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { createUsageReader, parseAgyUsage, parseCodexUsage } = require('../src/main/subscription-usage');
+const { createUsageReader, parseAgyUsage, parseCodexUsage, parseOpenCodeUsage } = require('../src/main/subscription-usage');
 
 test('Codex uses window durations, prioritizes its own bucket and converts used to remaining', () => {
   const resetsAt = 1_800_000_000;
@@ -103,4 +103,34 @@ test('quota reader marks readings stale after the reported reset or after a hidd
   assert.equal((await noReset(false)).stale, false);
   now += 10 * 60_000;
   assert.equal((await noReset(false)).stale, true);
+});
+
+test('OpenCode reports remaining allowance for each valid meter including an exhausted window', () => {
+  const resetsAt = '2026-12-07T10:00:00Z';
+  const [group] = parseOpenCodeUsage({ usage: {
+    weekly: { percent: 22, resetsAt }, rolling: { percent: 99, status: 'rate-limited' },
+    monthly: { percent: 0 }
+  } });
+  assert.deepEqual(group.weekly, { remaining: 78, resetsAt: Date.parse(resetsAt) });
+  assert.equal(group.fiveHour.remaining, 0);
+  assert.equal(group.monthly.remaining, 100);
+  assert.deepEqual(parseOpenCodeUsage({ usage: { weekly: { percent: -1 } } }), []);
+});
+
+test('OpenCode retries a rejected configured key with the CLI profile', async t => {
+  const original = process.env.OPENCODE_AUTH_CONTENT;
+  t.after(() => {
+    if (original === undefined) delete process.env.OPENCODE_AUTH_CONTENT;
+    else process.env.OPENCODE_AUTH_CONTENT = original;
+  });
+  process.env.OPENCODE_AUTH_CONTENT = JSON.stringify({ 'opencode-go': { type: 'api', key: 'fixture-cli' } });
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    calls.push(options.headers.Authorization);
+    return calls.length === 1 ? new Response(null, { status: 401 })
+      : Response.json({ usage: { weekly: { percent: 7 } } });
+  });
+  const [result] = await require('../src/main/subscription-usage').readOpenCodeUsage('fixture-old');
+  assert.equal(result.weekly.remaining, 93);
+  assert.deepEqual(calls, ['Bearer fixture-old', 'Bearer fixture-cli']);
 });

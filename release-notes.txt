@@ -1,0 +1,1 @@
+Po wyjściu z pełnego ekranu wideo terminal i przeglądarka mieszczą się nad dolnym paskiem. Nowe terminale obsługują kolory Codexa również po uruchomieniu aplikacji ze środowiska z NO_COLOR. Gdy OpenCode Go odrzuci zapisany klucz, licznik limitów korzysta z klucza profilu CLI.

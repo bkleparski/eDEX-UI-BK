@@ -161,11 +161,17 @@
   border-radius: inherit;
 }
 
-@media (min-width: 821px) and (max-width: 1180px) {
+@media (min-width: 821px) {
   .top-hud__content {
-    grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(max-content, 1fr);
+    grid-template-columns: max-content minmax(0, 1fr) max-content;
   }
 
+  .top-hud .session-telemetry {
+    max-width: min(42vw, 100%);
+  }
+}
+
+@media (min-width: 821px) and (max-width: 1180px) {
   .top-hud .session-telemetry {
     width: 100%;
     max-width: 24vw;

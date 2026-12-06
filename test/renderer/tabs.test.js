@@ -25,6 +25,8 @@ function createFakeElement(tagName = 'div') {
     dataset: {},
     parentElement: null,
     children: [],
+    get firstElementChild() { return this.children[0]; },
+    get lastElementChild() { return this.children.at(-1); },
     classList: {
       add: (...names) => names.forEach((n) => classes.add(n)),
       remove: (...names) => names.forEach((n) => classes.delete(n)),
@@ -145,11 +147,13 @@ function createFixture({ testMode = null } = {}) {
     const container = createFakeElement('div');
     container.className = 'terminal-instance';
     container.dataset.sessionId = id;
-    if (direction === 'column') {
+    const previous = tab.view.lastElementChild;
+    if (previous) {
       const split = createFakeElement('div');
       split.className = 'terminal-split';
-      split.dataset.direction = 'column';
-      split.append(container);
+      split.dataset.direction = direction;
+      previous.remove();
+      split.append(previous, createFakeElement(), container);
       tab.view.append(split);
     } else {
       tab.view.append(container);

@@ -1,6 +1,6 @@
 {
   "name": "ebartnet-ui",
-  "version": "0.4.7",
+  "version": "0.4.20",
   "private": true,
   "author": "Bartłomiej Kleparski",
   "description": "EBARTNET-UI — a multi-platform (macOS, Linux, Windows) terminal with a Tron-inspired HUD, live telemetry, file browser and local AI terminal commands.",
@@ -37,6 +37,7 @@
     "web": "node src/server/index.js",
     "dist": "electron-builder --mac --arm64",
     "install:app": "bash scripts/update-macos.sh",
+    "publish:update:mac": "bash scripts/publish-update-macos.sh",
     "postinstall": "node node_modules/electron/install.js && npm run rebuild:native",
     "rebuild:native": "electron-builder install-app-deps",
     "lint": "eslint .",
@@ -52,6 +53,8 @@
     "test:files": "EDEX_FILES_TEST=1 electron .",
     "test:panes": "EDEX_PANES_TEST=1 electron .",
     "test:workspace-tools": "EDEX_WORKSPACE_TOOLS_TEST=1 electron .",
+    "test:browser-session": "node test/e2e/browser-session.js",
+    "test:update-startup": "electron test/e2e/update-startup.js",
     "test:shortcuts": "EDEX_SHORTCUTS_TEST=1 electron .",
     "test:storage": "EDEX_STORAGE_TEST=1 electron .",
     "build:editor": "esbuild src/renderer/editor/preview.mjs --bundle --format=iife --global-name=filePreviewEditor --minify --legal-comments=inline --outfile=src/renderer/editor.bundle.js",
@@ -96,6 +99,10 @@
         "filter": [
           "ai",
           "search",
+          "eb-team",
+          "eb-delegate",
+          "eb-browser",
+          "eb-task",
           "ai.cmd",
           "search.cmd"
         ]
@@ -104,8 +111,13 @@
         "from": "resources/shell-integration",
         "to": "shell-integration",
         "filter": [
-          "osc7-prompt.ps1"
+          "osc7-prompt.ps1",
+          "zsh/.zshenv"
         ]
+      },
+      {
+        "from": "scripts/update-macos.sh",
+        "to": "update-macos.sh"
       }
     ],
     "directories": {
@@ -113,6 +125,7 @@
       "output": "dist"
     },
     "mac": {
+      "bundleVersion": "0.4.20.1",
       "entitlements": "build/entitlements.mac.plist",
       "extendInfo": {
         "NSMicrophoneUsageDescription": "EBARTNET-UI potrzebuje mikrofonu do funkcji głosowych programów uruchamianych w terminalu."

@@ -35,7 +35,8 @@ class WorkspaceChat {
     const attachment = this.attachment;
     return {
       chatId: this.chatId, providerId: this.providerId, model: this.model,
-      cwd: this.cwd, state: this.state, message: this.message || '', busy: Boolean(this.turn),
+      cwd: this.cwd, conversationId: this.conversationId || this.threadId || null,
+      state: this.state, message: this.message || '', busy: Boolean(this.turn),
       cancelling: Boolean(this.turn?.cancelling), rows: this.transcript(),
       approvals: [...this.approvals.values()].map(({ key, label, detail, canAccept, permission }) => ({ key, label, detail, canAccept, permission })),
       attachment: attachment && { id: attachment.id, url: attachment.url, ...(includePreview && { preview: attachment.preview }) }

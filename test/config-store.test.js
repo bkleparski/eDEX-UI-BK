@@ -288,3 +288,13 @@ test('chat provider choices survive reopening the config, including disabling al
     assert.deepEqual(new ConfigStore(directory, options).get().chatProviders, chatProviders);
   }
 });
+
+test('workspace config removes Claude from stored choices and rejects it in updates', t => {
+  const directory = temporaryDirectory(t);
+  const filePath = path.join(directory, 'config.json');
+  fs.writeFileSync(filePath, JSON.stringify({ version: 1, chatProviders: ['claude', 'codex', 'agy'] }));
+  const store = new ConfigStore(directory);
+  assert.deepEqual(store.get().chatProviders, ['codex', 'agy']);
+  assert.throws(() => store.update({ chatProviders: ['claude'] }), /Invalid chat providers/);
+  assert.deepEqual(store.get().chatProviders, ['codex', 'agy']);
+});

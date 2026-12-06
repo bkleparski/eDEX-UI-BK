@@ -3,6 +3,7 @@
 /* exported
   PROCESS_LIST_LIMIT, formatCapacity, formatConnectionLabel, formatConnectionState,
   formatPercent, formatProcessValue, formatRate, formatUptime, initializeMonitoring,
+  formatMonitoringTime, monitoringDisplayState,
   initializeProcessSort, initializeProcessView, lastConnections, lastProcesses, numeric,
   processSortKey, processViewKey, pushHistory, renderConnections, renderCoreLoads,
   renderMonitoring, renderProcesses, setMeter, setProcessSortKey, setProcessView,
@@ -19,6 +20,8 @@ const telemetryHistory = {
 // Mirrors PROCESS_LIST_LIMIT in src/main.js — the payload carries leaders of
 // every sortable column (up to ~3x this), so the renderer re-trims after sorting.
 const PROCESS_LIST_LIMIT = 14;
+const MONITORING_STALE_AFTER_MS = 10_000;
+let lastSuccessfulSampleAt = null;
 let processSortKey = 'cpuPercent';
 let lastProcesses = [];
 let processViewKey = 'process';
@@ -81,6 +84,20 @@ function formatUptime(totalSeconds) {
   const hours = Math.floor((totalMinutes % 1440) / 60);
   const minutes = totalMinutes % 60;
   return `${days}D ${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`;
+}
+
+function formatMonitoringTime(timestamp) {
+  const date = new Date(timestamp);
+  if (!Number.isFinite(date.getTime())) return 'BRAK PRÓBKI';
+  return `OST. POMIAR ${date.toLocaleTimeString('pl-PL', { hour12: false })}`;
+}
+
+function monitoringDisplayState({ sampleAt = null, status = 'waiting', now = Date.now(), staleAfterMs = MONITORING_STALE_AFTER_MS } = {}) {
+  if (status === 'offline') return 'OFFLINE';
+  if (sampleAt === null || !Number.isFinite(Number(sampleAt))) return 'WAITING';
+  if (now - Number(sampleAt) >= staleAfterMs) return 'STALE';
+  if (status === 'partial') return 'PARTIAL';
+  return 'LIVE';
 }
 
 function pushHistory(history, value, limit = 42) {
@@ -307,7 +324,16 @@ function renderMonitoring(sample) {
   if (!sample || typeof sample !== 'object') return;
   document.body.dataset.monitoringReady = 'true';
   document.body.dataset.monitoringSamples = String((Number(document.body.dataset.monitoringSamples) || 0) + 1);
-  document.getElementById('monitoringStatusText').textContent = sample.status === 'ok' ? 'LIVE' : sample.status === 'partial' ? 'PARTIAL' : 'OFFLINE';
+  if (sample.status === 'ok' || sample.status === 'partial') {
+    lastSuccessfulSampleAt = Number.isFinite(Number(sample.timestamp)) ? Number(sample.timestamp) : Date.now();
+    document.body.dataset.monitoringLastSampleAt = String(lastSuccessfulSampleAt);
+    document.getElementById('monitoringLastSample').textContent = formatMonitoringTime(lastSuccessfulSampleAt);
+    document.getElementById('monitoringLastSample').dateTime = new Date(lastSuccessfulSampleAt).toISOString();
+  }
+  document.getElementById('monitoringStatusText').textContent = monitoringDisplayState({
+    sampleAt: lastSuccessfulSampleAt,
+    status: sample.status === 'error' ? 'offline' : sample.status
+  });
   document.getElementById('hudHostname').textContent = sample.session?.hostname || 'LOCALHOST';
   document.getElementById('uptimeValue').textContent = formatUptime(sample.session?.uptimeSeconds);
 
@@ -366,16 +392,18 @@ function renderMonitoring(sample) {
   document.getElementById('networkUpSparkline').setAttribute('points', sparklinePoints(telemetryHistory.networkUp, 28, networkMaximum));
 
   const online = sample.connectivity?.state === 'online';
-  document.body.dataset.networkState = online ? 'online' : 'offline';
+  const networkStateValue = !sample.connectivity ? 'waiting' : online ? 'online' : 'offline';
+  document.body.dataset.networkState = networkStateValue;
   document.getElementById('networkLan').textContent = online && sample.connectivity?.lanIpv4 ? sample.connectivity.lanIpv4 : '—';
   document.getElementById('networkPublic').textContent = online && sample.connectivity?.publicIpv4 ? sample.connectivity.publicIpv4 : '—';
   document.getElementById('networkPing').textContent = online && numeric(sample.connectivity?.latencyMs) !== null
     ? `${Math.round(sample.connectivity.latencyMs)}ms`
     : '—';
   const networkState = document.getElementById('networkState');
-  networkState.lastChild.textContent = online ? 'ONLINE' : 'OFFLINE';
+  networkState.lastChild.textContent = networkStateValue.toUpperCase();
   networkState.classList.toggle('is-online', online);
-  networkState.classList.toggle('is-offline', !online);
+  networkState.classList.toggle('is-offline', networkStateValue === 'offline');
+  networkState.classList.toggle('is-waiting', networkStateValue === 'waiting');
 
   document.getElementById('diskValue').textContent = formatPercent(sample.disk?.usePercent, 0);
   document.getElementById('diskUsed').textContent = formatCapacity(sample.disk?.usedBytes);
@@ -436,6 +464,12 @@ function initializeMonitoring() {
     document.getElementById('networkError').hidden = false;
     console.error('Monitoring initialization failed:', error);
   });
+  setInterval(() => {
+    const status = document.getElementById('monitoringStatusText');
+    const current = status.textContent;
+    const next = monitoringDisplayState({ sampleAt: lastSuccessfulSampleAt, status: current === 'OFFLINE' ? 'offline' : current === 'PARTIAL' ? 'partial' : 'ok' });
+    if (next !== current) status.textContent = next;
+  }, 1000);
 }
 
 function updateClock() {
@@ -462,6 +496,8 @@ if (typeof module !== 'undefined' && module.exports) {
     formatCapacity,
     formatRate,
     formatUptime,
+    formatMonitoringTime,
+    monitoringDisplayState,
     sparklinePoints,
     pushHistory,
     sortProcesses,

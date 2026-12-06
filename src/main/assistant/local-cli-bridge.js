@@ -112,6 +112,16 @@ class LocalCliBridge {
 
   async handle(request, response) {
     response.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    if (request.method === 'POST' && request.url === '/browser') {
+      try {
+        const { browserCommand } = require('../browser-grants');
+        const result = await browserCommand(request.headers['x-edex-browser-session'], JSON.parse(await readRequestBody(request)));
+        response.end(JSON.stringify(result) + '\n');
+      } catch (error) {
+        response.writeHead(403).end(sanitizeTerminalText(error.message) + '\n');
+      }
+      return;
+    }
     if (!secureTokenMatches(request.headers.authorization, this.token)) {
       response.writeHead(401).end('CLI bridge authorization failed.\n');
       return;

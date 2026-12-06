@@ -10,6 +10,7 @@
     <link rel="stylesheet" href="styles.css">
     <link rel="stylesheet" href="theme-signal.css">
     <link rel="stylesheet" href="workspace-tools.css">
+    <link rel="stylesheet" href="windows-tasks.css">
     <link rel="stylesheet" href="subscription-usage.css">
   </head>
   <body class="booting">
@@ -50,6 +51,15 @@
                 </svg>
                 <span>—</span>
               </button>
+              <button class="subscription-badge" type="button" data-usage-provider="opencode"
+                aria-label="OpenCode Go · Pozostały limit tygodniowy: brak danych"
+                aria-haspopup="dialog" aria-controls="subscriptionUsage" aria-expanded="false">
+                <svg viewBox="0 0 16 16" aria-hidden="true" fill="currentColor">
+                  <path fill-rule="evenodd" d="M2 1h12v14H2zm3 3v8h6V4z"/>
+                  <path opacity=".45" d="M5 8h6v4H5z"/>
+                </svg>
+                <span>—</span>
+              </button>
             </div>
             <button class="top-action hud-label" id="sshToggle" type="button" aria-controls="sshDialog" aria-expanded="false" title="Szybkie połączenie SSH (⇧⌘H)">SSH</button>
             <button class="top-action hud-label" id="settingsToggle" type="button" aria-controls="settingsDialog" aria-expanded="false">SETTINGS</button>
@@ -82,9 +92,10 @@
               <section class="data-section system-section" aria-labelledby="systemPanelTitle">
               <header class="section-heading">
                 <h2 class="hud-title" id="systemPanelTitle">SYSTEM</h2>
-                <span class="hud-label" id="monitoringStatusText">SYNCING</span>
+                <span class="hud-label" id="monitoringStatusText" role="status" aria-live="polite">WAITING</span>
+                <time class="hud-label" id="monitoringLastSample" aria-label="Ostatni udany pomiar">BRAK PRÓBKI</time>
               </header>
-              <div class="section-body" aria-live="polite">
+              <div class="section-body" aria-live="off">
                 <div class="metric-block cpu-block" aria-labelledby="cpuMetricTitle">
                   <div class="metric-heading">
                     <span class="hud-label" id="cpuMetricTitle">CPU LOAD</span>
@@ -176,7 +187,7 @@
                 <h2 class="hud-title" id="networkPanelTitle">NETWORK</h2>
                 <span class="hud-label" id="networkInterface">INTERFACE --</span>
               </header>
-              <div class="section-body" aria-live="polite">
+              <div class="section-body" aria-live="off">
                 <div class="network-status-grid">
                   <div class="network-status-item">
                     <span class="hud-label">LAN</span>
@@ -188,7 +199,7 @@
                   </div>
                   <div class="network-status-item">
                     <span class="hud-label">STATE</span>
-                    <strong class="network-state is-offline" id="networkState"><span aria-hidden="true"></span>OFFLINE</strong>
+                    <strong class="network-state is-waiting" id="networkState"><span aria-hidden="true"></span>WAITING</strong>
                   </div>
                   <div class="network-status-item">
                     <span class="hud-label">PING</span>
@@ -261,7 +272,9 @@
               <header class="workspace-chat-header">
                 <strong id="workspaceChatTitle">Nowy czat</strong>
                 <span id="workspaceChatCwd" class="workspace-chat-cwd"></span>
-                <button id="workspaceChatHide" type="button" aria-label="Wróć do terminala" title="Wróć do terminala">×</button>
+                <button id="workspaceChatResume" type="button" title="Wznów wybraną rozmowę CLI">Z historii CLI</button>
+                <button id="workspaceChatTerminal" type="button" title="Kontynuuj w nowym terminalu">Terminal</button>
+                <button id="workspaceChatHide" type="button" aria-label="Wróć do terminala" title="Wróć do terminala">←</button>
               </header>
               <div class="workspace-chat-body">
                 <div id="workspaceEmpty" class="workspace-empty" hidden>
@@ -277,6 +290,7 @@
                 <div id="workspaceAttachment" class="workspace-attachment" hidden>
                   <img id="workspaceAttachmentImage" alt="Zrzut strony do wysłania">
                   <div>
+                    <span id="workspaceAttachmentTarget"></span>
                     <span id="workspaceAttachmentUrl"></span>
                     <button id="workspaceAttachmentRemove" type="button">Usuń zrzut</button>
                   </div>
@@ -296,6 +310,20 @@
                 </div>
               </form>
             </section>
+            <dialog class="workspace-conversation-dialog" id="workspaceConversationDialog">
+              <form id="workspaceConversationForm">
+                <h2>Wznów rozmowę CLI</h2>
+                <label for="workspaceConversationProvider">Dostawca</label>
+                <select id="workspaceConversationProvider"></select>
+                <label for="workspaceConversationSelect">Wybierz konkretną rozmowę</label>
+                <select id="workspaceConversationSelect" size="7"></select>
+                <p id="workspaceConversationStatus" role="status"></p>
+                <div class="workspace-conversation-actions">
+                  <button id="workspaceConversationCancel" type="button">Anuluj</button>
+                  <button id="workspaceConversationOpen" type="submit" disabled>Wznów</button>
+                </div>
+              </form>
+            </dialog>
             <div class="workspace-browser-divider" id="workspaceBrowserDivider" role="separator"
               aria-orientation="vertical" aria-label="Szerokość przeglądarki"
               title="Przeciągnij lub użyj strzałek, dwuklik przywraca domyślną szerokość" tabindex="0" hidden></div>
@@ -304,22 +332,50 @@
                 <button class="wb-button" id="workspaceBrowserBack" type="button" aria-label="Wstecz" title="Wstecz"><svg class="wb-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg></button>
                 <button class="wb-button" id="workspaceBrowserForward" type="button" aria-label="Dalej" title="Dalej"><svg class="wb-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></button>
                 <button class="wb-button" id="workspaceBrowserReload" type="button" aria-label="Odśwież" title="Odśwież"><svg class="wb-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg></button>
-                <label class="workspace-address-field">
-                  <svg class="wb-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>
+                <div class="workspace-address-field">
+                  <button class="workspace-home" id="workspaceBrowserHome" type="button" aria-label="Strony startowe" title="Strony startowe" aria-controls="workspaceBrowserBlank"><svg class="wb-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 10 9-7 9 7M5 9v11h5v-6h4v6h5V9"/></svg></button>
                   <input id="workspaceAddress" type="text" inputmode="url" autocomplete="off" spellcheck="false"
                     aria-label="Adres strony" placeholder="Wpisz adres lub host">
                   <button class="workspace-address-go" type="submit" aria-label="Przejdź" title="Przejdź (Enter)"><svg class="wb-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></button>
-                </label>
+                </div>
                 <button class="wb-button" id="workspacePageFocus" type="button" aria-label="Fokus strony" title="Fokus strony (F6 wraca do paska adresu)"><svg class="wb-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M14 4.1 12 6"/><path d="m5.1 8-2.9-.8"/><path d="m6 12-1.9 2"/><path d="M7.2 2.2 8 5.1"/><path d="M9.037 9.69a.498.498 0 0 1 .653-.653l11 4.5a.5.5 0 0 1-.074.949l-4.349 1.041a1 1 0 0 0-.74.739l-1.04 4.35a.5.5 0 0 1-.95.074z"/></svg></button>
+                <button class="wb-button" id="workspaceBrowserGrant" type="button" aria-label="Udostępnij CLI" aria-pressed="false" title="Udostępnij CLI"><span class="wb-share-cli" aria-hidden="true"></span></button>
                 <button class="wb-button" id="workspaceCapture" type="button" aria-label="Zrzut do czatu" title="Zrzut do czatu"><svg class="wb-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M13.997 4a2 2 0 0 1 1.76 1.05l.486.9A2 2 0 0 0 18.003 7H20a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h1.997a2 2 0 0 0 1.759-1.048l.489-.904A2 2 0 0 1 10.004 4z"/><circle cx="12" cy="13" r="3"/></svg></button>
+                <button class="wb-button" id="workspaceBrowserFullscreen" type="button" aria-label="Pełny ekran przeglądarki" title="Pełny ekran przeglądarki (Esc wraca)"><svg class="wb-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></svg></button>
                 <button class="wb-button" id="workspaceBrowserClose" type="button" aria-label="Zamknij przeglądarkę" title="Zamknij przeglądarkę"><svg class="wb-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
               </form>
+              <details class="workspace-credentials" id="workspaceCredentials" hidden>
+                <summary>Poświadczenia dla tej strony</summary>
+                <form id="workspaceCredentialsForm">
+                  <label for="workspaceCredentialUsername">Login</label>
+                  <input id="workspaceCredentialUsername" type="text" autocomplete="username" maxlength="320">
+                  <label for="workspaceCredentialPassword">Hasło</label>
+                  <input id="workspaceCredentialPassword" type="password" autocomplete="new-password" maxlength="4096">
+                  <div class="workspace-credentials-actions">
+                    <button id="workspaceCredentialSave" type="submit">Zapisz poświadczenie</button>
+                    <button id="workspaceCredentialFill" type="button" hidden>Wypełnij formularz</button>
+                    <button id="workspaceCredentialDelete" type="button" hidden>Usuń zapisane</button>
+                  </div>
+                  <span id="workspaceCredentialStatus" role="status"></span>
+                  <small>Wpisy trafiają do systemowego magazynu szyfrowania. Wypełnienie nie wysyła formularza i nie obsługuje kodów MFA.</small>
+                </form>
+              </details>
               <div id="workspaceBrowserStatus" class="workspace-browser-status" role="status" hidden></div>
               <div class="workspace-browser-viewport" id="workspaceViewport">
                 <div class="workspace-browser-blank" id="workspaceBrowserBlank">
-                  <svg class="wb-icon" viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>
-                  <h2>Przeglądaj sieć</h2>
-                  <p>Wpisz adres powyżej, np. <code>localhost:3000</code> lub <code>example.com</code>.</p>
+                  <div class="workspace-home-card">
+                    <h2>Strony startowe</h2>
+                    <ul id="workspaceHomeList" class="workspace-home-list"></ul>
+                    <details id="workspaceHomeEditor">
+                      <summary>Dodaj stronę</summary>
+                      <form id="workspaceHomeForm">
+                        <label>Nazwa<input id="workspaceHomeName" required maxlength="80" placeholder="np. Helpdesk"></label>
+                        <label>Adres URL<input id="workspaceHomeUrl" required type="url" maxlength="8192" placeholder="https://" spellcheck="false"></label>
+                        <button type="submit">Zapisz stronę</button>
+                      </form>
+                    </details>
+                    <p id="workspaceHomeError" role="alert" hidden></p>
+                  </div>
                 </div>
               </div>
             </section>
@@ -351,6 +407,7 @@
               <button class="view-mode-btn hud-label" type="button" data-view-mode="tiles" aria-pressed="false" title="KAFELKI">TILES</button>
             </div>
             <div class="file-toolbar__actions">
+              <button class="view-mode-btn hud-label" id="filePasteHere" type="button" hidden>WKLEJ TUTAJ</button>
               <button class="view-mode-btn hud-label" id="fileNewFolder" type="button" title="NOWY FOLDER (⇧⌘N)">NEW</button>
               <button class="view-mode-btn hud-label" id="fileFilterToggle" type="button" aria-pressed="false" title="FILTRUJ (⌘F)">FIND</button>
             </div>
@@ -376,6 +433,7 @@
           <div class="file-statusbar hud-label" id="fileStatusBar">
             <span id="fileStatusSelection">NIC NIE ZAZNACZONO</span>
             <span id="fileStatusClipboard"></span>
+            <span id="fileStatusOperation" role="status" aria-live="polite"></span>
           </div>
         </aside>
       </main>
@@ -384,6 +442,7 @@
         <button class="tty-context-menu__item hud-label" id="workspaceAddTerminal" type="button">Nowy terminal</button>
         <button class="tty-context-menu__item hud-label" id="workspaceAddChat" type="button">Nowy czat</button>
         <button class="tty-context-menu__item hud-label" id="workspaceAddBrowser" type="button">Nowa przeglądarka</button>
+        <button class="tty-context-menu__item hud-label" id="workspaceAddWindows" type="button" hidden>Zadania Windows</button>
       </div>
 
       <div class="tty-context-menu hud-frame" id="ttyContextMenu" role="menu"
@@ -478,96 +537,14 @@
             <span><kbd>⌘1</kbd> SYS</span>
             <span><kbd>⌘2</kbd> FILES</span>
             <span><kbd>⇧⌘L</kbd> SCAN</span>
-            <span><kbd>⇧⌘S</kbd> AUDIO</span>
             <span><kbd>⌘T</kbd> TTY</span>
             <span><kbd>⇧⌘H</kbd> SSH</span>
-            <span><kbd>⇧⌘K</kbd> KEYS</span>
             <span><kbd>⇧⌘P</kbd> PALETA</span>
           </div>
           <div class="status-chips" aria-label="Stan interfejsu">
             <button class="status-chip hud-label is-on" id="systemGroupToggle" type="button" aria-pressed="true">SYSTEM <span id="systemGroupState">ON</span></button>
             <button class="status-chip hud-label" id="filesGroupToggle" type="button" aria-controls="filesPanel" aria-expanded="false" aria-pressed="false">FILES <span id="filesGroupState">OFF</span></button>
             <button class="status-chip hud-label" id="scanlinesToggle" type="button" aria-pressed="false">SCANLINES <span id="scanlinesState">OFF</span></button>
-            <button class="status-chip hud-label" id="soundToggle" type="button" aria-pressed="false">SOUND <span id="soundState">OFF</span></button>
-            <button class="status-chip hud-label" id="keyboardToggle" type="button" aria-controls="onscreenKeyboard" aria-expanded="false" aria-pressed="false">KEYBOARD <span id="keyboardState">OFF</span></button>
-          </div>
-        </div>
-        <div class="onscreen-keyboard" id="onscreenKeyboard" aria-hidden="true" hidden>
-          <div class="kb-row">
-            <span class="kb-key" data-code="Backquote">`</span>
-            <span class="kb-key" data-code="Digit1">1</span>
-            <span class="kb-key" data-code="Digit2">2</span>
-            <span class="kb-key" data-code="Digit3">3</span>
-            <span class="kb-key" data-code="Digit4">4</span>
-            <span class="kb-key" data-code="Digit5">5</span>
-            <span class="kb-key" data-code="Digit6">6</span>
-            <span class="kb-key" data-code="Digit7">7</span>
-            <span class="kb-key" data-code="Digit8">8</span>
-            <span class="kb-key" data-code="Digit9">9</span>
-            <span class="kb-key" data-code="Digit0">0</span>
-            <span class="kb-key" data-code="Minus">-</span>
-            <span class="kb-key" data-code="Equal">=</span>
-            <span class="kb-key kb-key--wide" data-code="Backspace">⌫</span>
-          </div>
-          <div class="kb-row">
-            <span class="kb-key kb-key--wide" data-code="Tab">tab</span>
-            <span class="kb-key" data-code="KeyQ">Q</span>
-            <span class="kb-key" data-code="KeyW">W</span>
-            <span class="kb-key" data-code="KeyE">E</span>
-            <span class="kb-key" data-code="KeyR">R</span>
-            <span class="kb-key" data-code="KeyT">T</span>
-            <span class="kb-key" data-code="KeyY">Y</span>
-            <span class="kb-key" data-code="KeyU">U</span>
-            <span class="kb-key" data-code="KeyI">I</span>
-            <span class="kb-key" data-code="KeyO">O</span>
-            <span class="kb-key" data-code="KeyP">P</span>
-            <span class="kb-key" data-code="BracketLeft">[</span>
-            <span class="kb-key" data-code="BracketRight">]</span>
-            <span class="kb-key kb-key--wide" data-code="Backslash">\</span>
-          </div>
-          <div class="kb-row">
-            <span class="kb-key kb-key--wide" data-code="CapsLock">caps</span>
-            <span class="kb-key" data-code="KeyA">A</span>
-            <span class="kb-key" data-code="KeyS">S</span>
-            <span class="kb-key" data-code="KeyD">D</span>
-            <span class="kb-key" data-code="KeyF">F</span>
-            <span class="kb-key" data-code="KeyG">G</span>
-            <span class="kb-key" data-code="KeyH">H</span>
-            <span class="kb-key" data-code="KeyJ">J</span>
-            <span class="kb-key" data-code="KeyK">K</span>
-            <span class="kb-key" data-code="KeyL">L</span>
-            <span class="kb-key" data-code="Semicolon">;</span>
-            <span class="kb-key" data-code="Quote">'</span>
-            <span class="kb-key kb-key--enter" data-code="Enter">return</span>
-          </div>
-          <div class="kb-row">
-            <span class="kb-key kb-key--shift" data-code="ShiftLeft">shift</span>
-            <span class="kb-key" data-code="KeyZ">Z</span>
-            <span class="kb-key" data-code="KeyX">X</span>
-            <span class="kb-key" data-code="KeyC">C</span>
-            <span class="kb-key" data-code="KeyV">V</span>
-            <span class="kb-key" data-code="KeyB">B</span>
-            <span class="kb-key" data-code="KeyN">N</span>
-            <span class="kb-key" data-code="KeyM">M</span>
-            <span class="kb-key" data-code="Comma">,</span>
-            <span class="kb-key" data-code="Period">.</span>
-            <span class="kb-key" data-code="Slash">/</span>
-            <span class="kb-key kb-key--shift" data-code="ShiftRight">shift</span>
-          </div>
-          <div class="kb-row kb-row--mods">
-            <span class="kb-key kb-key--mod" data-code="Fn">fn</span>
-            <span class="kb-key kb-key--mod" data-code="ControlLeft">ctrl</span>
-            <span class="kb-key kb-key--mod" data-code="AltLeft">opt</span>
-            <span class="kb-key kb-key--mod" data-code="MetaLeft">⌘</span>
-            <span class="kb-key kb-key--space" data-code="Space"></span>
-            <span class="kb-key kb-key--mod" data-code="MetaRight">⌘</span>
-            <span class="kb-key kb-key--mod" data-code="AltRight">opt</span>
-            <span class="kb-key kb-key--arrow" data-code="ArrowLeft">←</span>
-            <span class="kb-arrow-stack">
-              <span class="kb-key kb-key--arrow-half" data-code="ArrowUp">↑</span>
-              <span class="kb-key kb-key--arrow-half" data-code="ArrowDown">↓</span>
-            </span>
-            <span class="kb-key kb-key--arrow" data-code="ArrowRight">→</span>
           </div>
         </div>
       </footer>
@@ -694,6 +671,43 @@
       </div>
     </div>
 
+    <dialog id="windowsTasksDialog" class="wt-dialog" aria-labelledby="wtTitle">
+      <div class="wt-head">
+        <h2 id="wtTitle">Zadania Windows</h2>
+        <button type="button" id="wtClose" class="wt-btn">Zamknij</button>
+      </div>
+      <form id="wtForm" class="wt-form">
+        <p id="wtTarget" class="wt-msg" aria-live="polite">win11-cti</p>
+        <div class="wt-row">
+          <label for="wtEngine">Silnik</label>
+          <select id="wtEngine" name="engine">
+            <option value="powershell">Windows PowerShell 5.1</option>
+            <option value="pwsh">PowerShell 7</option>
+          </select>
+          <button type="submit" id="wtRun" class="wt-btn wt-primary">Uruchom</button>
+        </div>
+        <label for="wtScript">Skrypt</label>
+        <textarea id="wtScript" name="script" rows="4" required spellcheck="false"></textarea>
+        <p id="wtFormMsg" class="wt-msg" aria-live="polite"></p>
+      </form>
+      <div class="wt-picker">
+        <label for="wtTaskSelect">Zadanie</label>
+        <select id="wtTaskSelect"></select>
+      </div>
+      <form class="wt-picker" id="wtLookup">
+        <label for="wtTaskId">ID z CLI</label>
+        <input id="wtTaskId" type="text" required autocomplete="off" spellcheck="false">
+        <button type="submit" class="wt-btn">Otwórz</button>
+      </form>
+      <p id="wtStatus" class="wt-status" aria-live="polite">Brak zadań</p>
+      <div class="wt-grid">
+        <section><h3>Wyjście</h3><pre id="wtStdout" class="wt-pre"></pre></section>
+        <section><h3>Błędy</h3><pre id="wtStderr" class="wt-pre"></pre></section>
+        <section><h3>Skrypt zadania</h3><pre id="wtOrigScript" class="wt-pre"></pre></section>
+        <section><h3>Zdarzenia</h3><pre id="wtEvents" class="wt-pre"></pre></section>
+      </div>
+    </dialog>
+
     <script src="platform-utils.js"></script>
     <script src="agent-names.js"></script>
     <script src="agent-status.js"></script>
@@ -715,6 +729,7 @@
     <script src="file-browser.js"></script>
     <script src="renderer.js"></script>
     <script src="chat-format.js"></script>
+    <script src="windows-tasks.js"></script>
     <script src="workspace-tools.js"></script>
     <script src="provider-settings.js"></script>
     <script src="subscription-usage.js"></script>

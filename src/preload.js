@@ -24,6 +24,7 @@ if (process.platform === 'darwin') {
 }
 
 contextBridge.exposeInMainWorld('appApi', Object.freeze({
+  hudReady: () => ipcRenderer.send('window:hud-ready'),
   getVersion: () => ipcRenderer.invoke('app:get-version')
 }));
 
@@ -42,6 +43,7 @@ function subscribe(channel, callback) {
 }
 
 contextBridge.exposeInMainWorld('terminalApi', Object.freeze({
+  changeDirectory: (sessionId, directoryPath) => ipcRenderer.invoke('terminal:change-directory', { sessionId, directoryPath }),
   openLink: (url) => ipcRenderer.invoke('terminal:open-link', { url }),
   start: (sessionId, dimensions) => ipcRenderer.invoke('terminal:start', { sessionId, ...dimensions }),
   write: (sessionId, data) => ipcRenderer.send('terminal:write', { sessionId, data }),
@@ -69,6 +71,16 @@ contextBridge.exposeInMainWorld('clipboardApi', Object.freeze({
 contextBridge.exposeInMainWorld('sshApi', Object.freeze({
   listHosts: () => ipcRenderer.invoke('ssh:list-hosts')
 }));
+
+if (process.platform === 'darwin') {
+  contextBridge.exposeInMainWorld('windowsTasksApi', Object.freeze({
+    listTargets: () => ipcRenderer.invoke('windows-tasks:listTargets'),
+    create: input => ipcRenderer.invoke('windows-tasks:create', input),
+    list: () => ipcRenderer.invoke('windows-tasks:list'),
+    get: id => ipcRenderer.invoke('windows-tasks:get', id),
+    acknowledge: id => ipcRenderer.invoke('windows-tasks:acknowledge', id)
+  }));
+}
 
 contextBridge.exposeInMainWorld('monitoringApi', Object.freeze({
   start: () => ipcRenderer.invoke('monitoring:start'),
@@ -145,8 +157,18 @@ contextBridge.exposeInMainWorld('workspaceToolsApi', Object.freeze({
   listProviders: (workspace, refresh = false) => workspaceInvoke('providers-list', workspace, { refresh }),
   listProviderSettings: workspace => workspaceInvoke('providers-settings', workspace),
   enableProvider: (workspace, providerId, enabled) => workspaceInvoke('provider-enable', workspace, { providerId, enabled }),
-  openChat: (workspace, sessionId, { providerId, model, chatId } = {}) => (
-    workspaceInvoke('chat-open', workspace, { sessionId, providerId, model, chatId })
+  openChat: (workspace, sessionId, { providerId, model, chatId, conversationId } = {}) => (
+    workspaceInvoke('chat-open', workspace, { sessionId, providerId, model, chatId, conversationId })
+  ),
+  listConversations: (workspace, sessionId, providerId, chatId) => (
+    workspaceInvoke('conversation-list', workspace, { sessionId, providerId, chatId })
+  ),
+  resumeConversation: (workspace, sessionId, chatId, providerId, conversationId) => (
+    workspaceInvoke('conversation-resume', workspace, { sessionId, chatId, providerId, conversationId })
+  ),
+  suspendChat: (workspace, chatId) => workspaceInvoke('chat-suspend', workspace, { chatId }),
+  resumeChatHandoff: (workspace, chatId, handoffToken) => (
+    workspaceInvoke('chat-resume-handoff', workspace, { chatId, handoffToken })
   ),
   switchChat: (workspace, { chatId, providerId, model }) => (
     workspaceInvoke('chat-switch', workspace, { chatId, providerId, model })
@@ -156,10 +178,14 @@ contextBridge.exposeInMainWorld('workspaceToolsApi', Object.freeze({
   cancel: (workspace, chatId) => workspaceInvoke('chat-cancel', workspace, { chatId }),
   decide: (workspace, key, allow, chatId) => workspaceInvoke('chat-decide', workspace, { key, allow, chatId }),
   removeAttachment: (workspace, id, chatId) => workspaceInvoke('chat-remove', workspace, { id, chatId }),
-  openBrowser: workspace => workspaceInvoke('browser-open', workspace),
+  openBrowser: (workspace, profileId) => workspaceInvoke('browser-open', workspace, { profileId }),
   closeBrowser: workspace => workspaceInvoke('browser-close', workspace),
   layoutBrowser: (workspace, bounds) => workspaceInvoke('browser-layout', workspace, { bounds }),
-  controlBrowser: (workspace, action, url) => workspaceInvoke('browser-action', workspace, { action, url }),
+  controlBrowser: (workspace, action, url, sessionId, grantedTerminal) => workspaceInvoke('browser-action', workspace, { action, url, sessionId, grantedTerminal }),
+  getBrowserCredential: (workspace, origin) => workspaceInvoke('browser-credentials-get', workspace, { origin }),
+  saveBrowserCredential: (workspace, origin, username, password) => workspaceInvoke('browser-credentials-save', workspace, { origin, username, password }),
+  fillBrowserCredential: (workspace, origin) => workspaceInvoke('browser-credentials-fill', workspace, { origin }),
+  deleteBrowserCredential: (workspace, origin) => workspaceInvoke('browser-credentials-delete', workspace, { origin }),
   capture: (workspace, sessionId, chatId) => workspaceInvoke('capture', workspace, { sessionId, chatId }),
   onEvent: callback => subscribe('workspace-tools:event', callback)
 }));

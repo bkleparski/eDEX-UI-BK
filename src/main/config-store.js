@@ -61,7 +61,7 @@ function normalizeConfig(input) {
   }
   const config = structuredClone(defaults);
   if (Array.isArray(input.chatProviders)) {
-    config.chatProviders = ['codex', 'claude', 'agy'].filter(id => input.chatProviders.includes(id));
+    config.chatProviders = ['codex', 'agy'].filter(id => input.chatProviders.includes(id));
   }
   if (['light', 'dark'].includes(input.windowTheme)) config.windowTheme = input.windowTheme;
   for (const key of SECRET_KEYS) config.secrets[key] = cleanString(input.secrets?.[key], 4_096);
@@ -167,7 +167,7 @@ class ConfigStore {
   update(patch = {}) {
     const next = this.load();
     if (patch.chatProviders !== undefined) {
-      if (!Array.isArray(patch.chatProviders) || patch.chatProviders.some(id => !['codex', 'claude', 'agy'].includes(id))) {
+      if (!Array.isArray(patch.chatProviders) || patch.chatProviders.some(id => !['codex', 'agy'].includes(id))) {
         throw new TypeError('Invalid chat providers.');
       }
       next.chatProviders = patch.chatProviders;

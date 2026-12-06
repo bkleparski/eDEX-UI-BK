@@ -4,7 +4,6 @@ const assert = require('node:assert/strict');
 const { EventEmitter, once } = require('node:events');
 const { PassThrough } = require('node:stream');
 const { test } = require('node:test');
-const { ClaudeChat } = require('../src/main/claude-chat');
 const { AgyChat } = require('../src/main/agy-chat');
 const { WorkspaceProviders } = require('../src/main/workspace-providers');
 
@@ -20,18 +19,6 @@ function fakeCli(onCall) {
     onCall(message, send);
   });
   return { child, calls, send };
-}
-
-function claudeFixture() {
-  return fakeCli((message, send) => {
-    if (message.request?.subtype === 'initialize') send({
-      type: 'control_response', response: {
-        request_id: message.request_id, subtype: 'success',
-        response: { models: [{ value: 'default', displayName: 'Account default' }, { value: 'sonnet', displayName: 'Sonnet' }],
-          account: { email: 'private@example.test' } }
-      }
-    });
-  });
 }
 
 function codexFixture() {
@@ -50,7 +37,6 @@ function codexFixture() {
 }
 
 test('discovery returns CLI-reported model names and auth status with no model turn', async () => {
-  let loggedIn = true;
   let agyInstalled = true;
   let invocations = 0;
   let agyLoggedIn = true;
@@ -58,11 +44,10 @@ test('discovery returns CLI-reported model names and auth status with no model t
     version: 'test',
     resolve: id => id === 'agy' && !agyInstalled ? null : '/fixture/' + id,
     launchCodex: () => codexFixture().child,
-    launch: () => claudeFixture().child,
     run: async (id, args) => {
       invocations++;
       if (args[0] === '--version') return { code: 0, output: 'fixture 1.2.3' };
-      if (id === 'claude') return { code: loggedIn ? 0 : 1, output: JSON.stringify({ loggedIn, email: 'private@example.test' }) };
+      assert.equal(id, 'agy');
       assert.deepEqual(args, ['models']);
       return agyLoggedIn
         ? { code: 0, output: 'neon-low\tNeon (Low)\nneon-high\tNeon (High)\n' }
@@ -76,67 +61,22 @@ test('discovery returns CLI-reported model names and auth status with no model t
   const result = await registry.list();
   assert.deepEqual(result.map(({ id, version, status, defaultModel }) => ({ id, version, status, defaultModel })), [
     { id: 'codex', version: '1.2.3', status: 'ready', defaultModel: 'codex-default' },
-    { id: 'claude', version: '1.2.3', status: 'ready', defaultModel: 'default' },
     { id: 'agy', version: '1.2.3', status: 'ready', defaultModel: null }
   ]);
   assert.deepEqual(result.map(provider => provider.models.map(model => model.name)), [
-    ['Default', 'Alternate'], ['Account default', 'Sonnet'], ['Neon (Low)', 'Neon (High)']
+    ['Default', 'Alternate'], ['Neon (Low)', 'Neon (High)']
   ]);
-  assert(!JSON.stringify(result).includes('private@example.test'));
+  assert.deepEqual(result.map(provider => provider.id), ['codex', 'agy']);
   await registry.list();
   assert.equal(registry.localStatus('codex').version, '1.2.3');
   assert.equal(registry.localStatus('codex').status, 'ready');
-  assert.equal(invocations, 5);
-  loggedIn = agyLoggedIn = false;
-  assert.deepEqual((await registry.list(true)).map(provider => provider.status), ['ready', 'login-required', 'login-required']);
+  assert.equal(invocations, 3);
+  agyLoggedIn = false;
+  assert.deepEqual((await registry.list(true)).map(provider => provider.status), ['ready', 'login-required']);
+  assert.equal(invocations, 6);
   agyInstalled = false;
   assert.equal(registry.localStatus('agy').status, 'missing');
   assert.equal((await registry.inspect('agy', true)).status, 'missing');
-});
-
-test('Claude connects without a turn, routes selected model and image, and cancels in isolation', async t => {
-  const first = claudeFixture();
-  const second = claudeFixture();
-  const argsByChat = new Map();
-  const make = (chatId, fixture) => new ClaudeChat({
-    cwd: '/fixture', publish() {}, chatId, model: 'sonnet',
-    launch(id, args) {
-      assert.equal(id, 'claude');
-      argsByChat.set(chatId, args);
-      return fixture.child;
-    }
-  });
-  const a = make('a', first);
-  const b = make('b', second);
-  t.after(() => { a.dispose(); b.dispose(); });
-  await Promise.all([a.connect(), b.connect()]);
-  assert.deepEqual(argsByChat.get('a').slice(-2), ['--model', 'sonnet']);
-  assert(argsByChat.get('a').includes('--restricted'));
-  assert.equal(first.calls.length, 1);
-  a.attach({ png: Buffer.from('local fixture'), url: 'http://localhost/' });
-  const id = a.snapshot().attachment.id;
-  assert.throws(() => b.submit('This belongs to a', id), /Załącznik uległ zmianie/);
-  a.submit('Synthetic image', id);
-  const blocks = first.calls.at(-1).message.content;
-  assert.match(blocks[0].text, /http:\/\/localhost\//);
-  assert.equal(Buffer.from(blocks[1].source.data, 'base64').toString(), 'local fixture');
-  first.send({ type: 'system', subtype: 'init', model: 'claude-sonnet-synthetic' });
-  first.send({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'Partial' } } });
-  assert.equal(a.snapshot().rows.at(-1).text, 'Partial');
-  a.cancel();
-  const interrupt = first.calls.at(-1);
-  assert.equal(interrupt.request.subtype, 'interrupt');
-  first.send({ type: 'control_response', response: { request_id: interrupt.request_id, subtype: 'success' } });
-  first.send({ type: 'result', is_error: true, subtype: 'error_during_execution' });
-  assert.equal(a.snapshot().state, 'ready');
-  assert.match(a.snapshot().message, /zatrzymana/);
-  assert.equal(b.snapshot().state, 'ready');
-  assert.equal(b.snapshot().rows.length, 0);
-  b.submit('Second chat', null);
-  second.send({ type: 'result', subtype: 'success', result: 'Fixture answer' });
-  assert.equal(b.snapshot().rows.at(-1).text, 'Fixture answer');
-  assert.equal(b.snapshot().busy, false);
-  assert.equal(a.snapshot().model, 'claude-sonnet-synthetic');
 });
 
 test('Antigravity routes model and image through ACP, requires one-time permissions, and interrupts the turn', async t => {

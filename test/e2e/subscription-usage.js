@@ -17,6 +17,7 @@ app.commandLine.appendSwitch('use-mock-keychain');
 
 if (!live) {
   const resetsAt = Date.now() + 60 * 60_000;
+  usage.readOpenCodeUsage = async () => [{ name: 'OpenCode Go', weekly: { remaining: 78, resetsAt }, monthly: { remaining: 95, resetsAt } }];
   usage.readCodexUsage = async () => [{ name: 'Codex', weekly: { remaining: 96, resetsAt } }];
   usage.readAgyUsage = async () => [
     { name: 'Gemini Models', gemini: true, weekly: { remaining: 0, resetsAt }, fiveHour: { disabled: true } },
@@ -58,6 +59,12 @@ async function run() {
       assert.equal(await js(`${badge('agy')}.querySelector('span').textContent`), '0%');
     }
     assert.match(await js(`${badge('agy')}.getAttribute('aria-label')`), /Antigravity · Gemini · Pozostały limit tygodniowy/);
+
+    await wait(`${badge('opencode')}.textContent.includes('%')`, 'Tygodniowy limit OpenCode Go');
+    if (!live) assert.equal(await js(`${badge('opencode')}.querySelector('span').textContent`), '78%');
+    await js(`${badge('opencode')}.click()`);
+    assert.match(await js(`${agyContent}.textContent`), /Pozostało w miesiącu[0-9]+%/);
+    await js(`${el('subscriptionClose')}.click()`);
 
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     const fixtureUrl = 'http://127.0.0.1:' + server.address().port;

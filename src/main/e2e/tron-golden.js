@@ -108,7 +108,6 @@ const TRON_SELECTORS = Object.freeze([
   '.scanlines',
   '#settingsDialog .settings-panel',
   '#sshDialog',
-  '#onscreenKeyboard .kb-key',
   '#ttyContextMenu',
   '#terminalSearchBar'
 ]);

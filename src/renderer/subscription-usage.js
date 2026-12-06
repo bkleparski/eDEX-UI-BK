@@ -9,7 +9,12 @@
   const status = document.getElementById('subscriptionStatus');
   const closeButton = document.getElementById('subscriptionClose');
   const badges = [...document.querySelectorAll('[data-usage-provider]')];
-  const providers = { codex: 'Codex', agy: 'Antigravity' };
+  const providers = { codex: 'Codex', agy: 'Antigravity', opencode: 'OpenCode Go' };
+  const accountMessages = {
+    unconfigured: 'Nie skonfigurowano klucza OpenCode Go.',
+    'invalid-key': 'OpenCode odrzucił klucz konta.',
+    'no-entitlement': 'Ten klucz nie ma dostępu do subskrypcji Go.'
+  };
   const labels = { 'Gemini Models': 'Gemini', 'Claude and GPT models': 'Claude i GPT' };
   const date = new Intl.DateTimeFormat('pl-PL', { dateStyle: 'medium', timeStyle: 'short' });
   const snapshots = new Map();
@@ -30,10 +35,10 @@
   function updateBadge(button) {
     const provider = button.dataset.usageProvider;
     const snapshot = snapshots.get(provider);
-    const group = snapshot?.groups.find(group => provider === 'codex' || group.gemini);
+    const group = snapshot?.groups.find(group => provider !== 'agy' || group.gemini);
     const amount = percent(group?.weekly);
     const name = providers[provider] + (provider === 'agy' ? ' · Gemini' : '');
-    const reading = amount === '—' ? 'brak danych' : amount;
+    const reading = accountMessages[group?.account] || (amount === '—' ? 'brak danych' : amount);
     const stale = snapshot?.stale ? ` · Ostatni odczyt: ${date.format(snapshot.readAt)}` : '';
     const label = `${name} · Pozostały limit tygodniowy: ${reading}${stale}`;
     button.querySelector('span').textContent = amount;
@@ -65,10 +70,14 @@
     if (!selected) return;
     const provider = selected.dataset.usageProvider;
     const snapshot = snapshots.get(provider);
-    const heading = provider === 'agy' ? 'Antigravity · limity Gemini i pozostałych grup' : 'Codex · limity subskrypcji';
+    const heading = provider === 'agy' ? 'Antigravity · limity Gemini i pozostałych grup' : providers[provider] + ' · limity subskrypcji';
     title.textContent = heading;
     content.replaceChildren();
     for (const group of snapshot?.groups ?? []) {
+      if (group.account && accountMessages[group.account]) {
+        content.append(element('p', 'subscription-group', accountMessages[group.account]));
+        continue;
+      }
       const name = Object.hasOwn(labels, group.name) ? labels[group.name] : group.name;
       const section = element('section', 'subscription-group');
       section.append(
@@ -76,6 +85,7 @@
         quotaRow('Pozostało w tygodniu', group.weekly, name),
         quotaRow('Pozostało w oknie 5 h', group.fiveHour, name)
       );
+      if (provider === 'opencode') section.append(quotaRow('Pozostało w miesiącu', group.monthly, name));
       content.append(section);
     }
     if (snapshot) {

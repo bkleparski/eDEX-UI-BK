@@ -9,6 +9,7 @@ for (const stream of [process.stdout, process.stderr]) {
 }
 
 const { sanitizePtyEnv } = require('./main/pty-env');
+const { createZshNavigation } = require('./main/zsh-navigation');
 const { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, safeStorage, shell } = require('electron');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -17,6 +18,7 @@ const url = require('node:url');
 const pty = require('node-pty');
 const { AssistantService } = require('./main/assistant/assistant-service');
 const { LMStudioProvider } = require('./main/assistant/lmstudio-provider');
+const browserGrants = require('./main/browser-grants');
 const { LocalCliBridge } = require('./main/assistant/local-cli-bridge');
 const { OllamaProvider } = require('./main/assistant/ollama-provider');
 const { configureCloudProviders, requireConfiguredCloudProvider } = require('./main/assistant/orchestration');
@@ -37,8 +39,9 @@ const {
 const { BACKGROUND_CONCURRENCY, mapWithConcurrency, selectBackgroundSessions } = require('./main/metadata-scheduler');
 const { ensureThemesDirectory, readCustomThemes } = require('./main/themes');
 const { registerWorkspaceTools } = require('./main/workspace-tools');
+const { createClient: createWindowsTasksClient } = require('./main/windows-tasks/client');
 const { installMicrophoneMenu } = require('./main/microphone-access');
-const { createUsageReader, readAgyUsage, readCodexUsage } = require('./main/subscription-usage');
+const { createUsageReader, readAgyUsage, readCodexUsage, readOpenCodeUsage } = require('./main/subscription-usage');
 
 const isSmokeTest = process.env.EDEX_SMOKE_TEST === '1';
 // EDEX_VISUAL_TEST: '1' = pełny test wizualny; 'compare' / 'update-golden' =
@@ -64,6 +67,7 @@ const visualBrowserFile = path.join(visualBrowserRoot, "O'Brien phase 11.txt");
 const visualBrowserImage = path.join(visualBrowserChild, 'preview.svg');
 const visualBrowserLargeImage = path.join(visualBrowserChild, 'too-large.png');
 const terminals = new Map();
+const shellNavigation = new WeakMap();
 const terminalMetadataSessions = new Map();
 const monitoringSessions = new Map();
 const fileWatchers = new Map();
@@ -149,6 +153,7 @@ function disposeTerminal(webContentsId, sessionId = null) {
   for (const [targetSessionId, terminal] of targets) {
     if (!terminal) continue;
     clientTerminals.delete(targetSessionId);
+    shellNavigation.get(terminal)?.close();
     try {
       terminal.kill();
     } catch {
@@ -343,19 +348,36 @@ function registerTerminalIpc() {
       }
     }
     if (!startupCwd) startupCwd = workspaceTestCwd || defaultStartupCwd();
-    const terminal = pty.spawn(shell, spawnArgs, {
+    const browserSession = browserGrants.registerTerminal(event.sender.id, sessionId);
+    const navigation = createZshNavigation(shell, resourcesRoot);
+    const spawnOptions = {
       name: 'xterm-256color',
       cols,
       rows,
       cwd: startupCwd,
       env: {
         ...sanitizePtyEnv(process.env),
+        EDEX_BROWSER_SESSION: browserSession,
         SHELL: shell,
         TERM: 'xterm-256color',
         COLORTERM: 'truecolor',
-        ...localCliBridge?.environment(assistantBinPath)
+        ...(process.platform === 'darwin' && {
+          PATH: assistantBinPath + path.delimiter + (process.env.PATH || '/usr/bin:/bin'),
+          ...(!app.isPackaged && { EDEX_TASK_ELECTRON: process.execPath })
+        }),
+        ...localCliBridge?.environment(assistantBinPath),
+        ...navigation?.env
       }
-    });
+    };
+    let terminal;
+    try {
+      terminal = pty.spawn(shell, spawnArgs, spawnOptions);
+    } catch (error) {
+      navigation?.close();
+      browserGrants.unregisterTerminal(browserSession);
+      throw error;
+    }
+    if (navigation) shellNavigation.set(terminal, navigation);
 
     clientTerminals.set(sessionId, terminal);
     ensureTerminalMetadataSession(event.sender, sessionId).states.set(sessionId, {
@@ -369,6 +391,8 @@ function registerTerminalIpc() {
     });
 
     terminal.onExit(({ exitCode, signal }) => {
+      navigation?.close();
+      browserGrants.unregisterTerminal(browserSession);
       clientTerminals.delete(sessionId);
       const metadataSession = terminalMetadataSessions.get(event.sender.id);
       metadataSession?.states.delete(sessionId);
@@ -383,6 +407,21 @@ function registerTerminalIpc() {
     });
 
     return { started: true, sessionId, pid: terminal.pid, shell, shellName: shellDisplayName(shell) };
+  });
+
+  ipcMain.handle('terminal:change-directory', async (event, payload = {}) => {
+    requireTrustedSender(event);
+    const sessionId = validSessionId(payload.sessionId);
+    const destination = validDirectoryPath(payload.directoryPath);
+    const metadata = terminalMetadataSessions.get(event.sender.id);
+    if (!destination || sessionId !== metadata?.activeSessionId) return;
+    const terminal = terminals.get(event.sender.id)?.get(sessionId);
+    const state = metadata.states.get(sessionId);
+    if (state && await shellNavigation.get(terminal)?.changeDirectory(destination)) {
+      // Changing directory inside ZLE does not run the usual precmd/OSC 7 hook.
+      state.cwdSource = null;
+      state.cwdCheckedAt = 0;
+    }
   });
 
   ipcMain.on('terminal:write', (event, payload) => {
@@ -732,6 +771,22 @@ function registerFilesIpc() {
   });
 }
 
+function registerWindowsTasksIpc() {
+  const client = createWindowsTasksClient({
+    ...(isAutomatedTest && { directory: path.join(app.getPath('userData'), 'windows-tasks') })
+  });
+  for (const method of ['listTargets', 'create', 'list', 'get', 'acknowledge']) {
+    ipcMain.handle('windows-tasks:' + method, (event, argument) => {
+      requireTrustedSender(event);
+      if (event.senderFrame !== event.sender.mainFrame) {
+        throw new Error('Żądanie zadania Windows musi pochodzić z głównej ramki aplikacji.');
+      }
+      return client[method](argument);
+    });
+  }
+  client.wake().catch(error => console.error('Nie udało się wznowić zadań Windows:', error.message));
+}
+
 function themesDirectory() {
   return path.join(app.getPath('userData'), THEMES_DIR_NAME);
 }
@@ -743,7 +798,7 @@ function registerThemesIpc() {
   });
 }
 
-function registerSettingsIpc() {
+function registerSettingsIpc(usageReaders) {
   ipcMain.handle('settings:get', (event) => {
     requireTrustedSender(event);
     return configStore.getPublic();
@@ -752,6 +807,9 @@ function registerSettingsIpc() {
   ipcMain.handle('settings:update', (event, patch) => {
     requireTrustedSender(event);
     const updated = configStore.update(patch);
+    if (patch.secrets && Object.hasOwn(patch.secrets, 'openCodeGoApiKey')) {
+      usageReaders.set('opencode', createUsageReader(() => readOpenCodeUsage(configStore.get().secrets.openCodeGoApiKey)));
+    }
     configureCloudProviders(configStore, providerRegistry);
     return updated;
   });
@@ -810,7 +868,7 @@ function createWindow() {
     // is a no-op everywhere else anyway) — Linux gets the platform's own
     // window chrome instead of an empty gap where the lights would be.
     ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 27, y: 36 } } : {}),
-    show: !isAutomatedTest,
+    show: false,
     backgroundColor,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -829,12 +887,39 @@ function createWindow() {
   window.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   window.webContents.session.setPermissionCheckHandler(() => false);
 
-  window.loadFile(
+  const firstPaint = new Promise(resolve => window.once('ready-to-show', resolve));
+  const hudReady = new Promise(resolve => {
+    window.webContents.ipc.on('window:hud-ready', event => {
+      if (isTrustedSender(event)) resolve();
+    });
+  });
+  const loading = window.loadFile(
     path.join(__dirname, 'renderer', 'index.html'),
     isAutomatedTest
       ? { query: { test: isWorkspaceToolsTest ? 'workspace-tools' : isSmokeTest ? 'smoke' : isFilesTest ? 'files' : isPanesTest ? 'panes' : isShortcutsTest ? 'shortcuts' : 'visual' } }
       : undefined
   );
+
+  if (!isAutomatedTest) {
+    const updates = require('./main/release-updates');
+    const postUpdate = updates.hasInstalledUpdateNotice(app);
+    // Keep the normal boot animation. On the first launch after installation
+    // the first visible frame must already contain the HUD behind the sheet.
+    Promise.all([loading, firstPaint, postUpdate && hudReady]).then(async () => {
+      if (window.isDestroyed()) return;
+      window.show();
+      await hudReady;
+      if (window.isDestroyed() || process.platform !== 'darwin') return;
+      const stopUpdates = updates.createReleaseUpdateController({
+        app, dialog, browserWindow: window, spawn: require('node:child_process').spawn
+      });
+      if (stopUpdates) window.once('closed', stopUpdates);
+    }).catch(() => {
+      if (window.isDestroyed() || gracefulShutdownStarted) return;
+      dialog.showErrorBox('EBARTNET-UI', 'Nie udało się wczytać interfejsu aplikacji.');
+      window.close();
+    });
+  }
 
   if (isSmokeTest) {
     smokeClipboardBackup = clipboard.readText();
@@ -913,12 +998,16 @@ app.whenReady().then(async () => {
     console.error(`Local assistant CLI bridge unavailable: ${error.message}`);
   }
   registerTerminalIpc();
+  if (process.platform === 'darwin') registerWindowsTasksIpc();
   if (isWorkspaceToolsTest) {
     const fixture = require('./main/e2e/workspace-tools-test');
     workspaceTestCwd = fixture.setupWorkspaceToolsTest(app.getPath('userData'));
     workspaceTestOwner = registerWorkspaceTools({
       requireTrustedSender, activeProjectCwd, launch: fixture.launchFakeCodex,
-      launchAgent: fixture.launchFakeAgent, providers: fixture.fixtureProviders()
+      launchAgent: fixture.launchFakeAgent, providers: fixture.fixtureProviders(),
+      configStore: { get: () => ({ chatProviders: ['codex', 'agy'] }), update() {} },
+      credentials: fixture.createTestBrowserCredentials(app.getPath('userData')),
+      handoffCommandOverride: () => ({ executable: 'read', args: ['-r', 'fixtureReply'] })
     });
   } else {
     registerWorkspaceTools({ requireTrustedSender, activeProjectCwd, configStore });
@@ -939,7 +1028,8 @@ app.whenReady().then(async () => {
   });
   const usageReaders = new Map([
     ['codex', createUsageReader(() => readCodexUsage(app.getVersion()))],
-    ['agy', createUsageReader(readAgyUsage)]
+    ['agy', createUsageReader(readAgyUsage)],
+    ['opencode', createUsageReader(() => readOpenCodeUsage(configStore.get().secrets.openCodeGoApiKey))]
   ]);
   ipcMain.handle('subscription-usage:read', (event, provider) => {
     requireTrustedSender(event);
@@ -949,7 +1039,7 @@ app.whenReady().then(async () => {
   });
   registerFilesIpc();
   registerMonitoringIpc();
-  registerSettingsIpc();
+  registerSettingsIpc(usageReaders);
   registerThemesIpc();
   createWindow();
 

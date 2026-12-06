@@ -3,10 +3,9 @@
 const { homedir } = require('node:os');
 const { CodexTransport, launchCodex } = require('./codex-transport');
 const { initializeCodex } = require('./codex-chat');
-const { initializeClaude, openClaude } = require('./claude-chat');
-const { launchCli, resolveCli, runCli } = require('./local-agent-process');
+const { resolveCli, runCli } = require('./local-agent-process');
 
-const PROVIDERS = Object.freeze({ codex: 'Codex', claude: 'Claude Code', agy: 'Antigravity' });
+const PROVIDERS = Object.freeze({ codex: 'Codex', agy: 'Antigravity' });
 const MODEL_ID = /^[a-zA-Z0-9][a-zA-Z0-9._:/+@-]{0,127}$/;
 const CACHE_MS = 60_000;
 
@@ -46,22 +45,6 @@ async function codexCatalog(cwd, version, launch) {
   } finally { transport.close(); }
 }
 
-async function claudeCatalog(cwd, executable, run, launch = launchCli) {
-  const auth = await run('claude', ['auth', 'status'], cwd, executable);
-  const { loggedIn } = JSON.parse(auth.output);
-  if (loggedIn === false) return { status: 'login-required' };
-  if (loggedIn !== true || auth.code !== 0) return { status: 'unavailable' };
-  const transport = openClaude(cwd, null, () => {}, () => {}, (id, args, dir) => launch(id, args, dir, executable));
-  try {
-    const result = await initializeClaude(transport);
-    if (!Array.isArray(result?.models)) return { status: 'unavailable' };
-    return {
-      status: 'ready',
-      ...catalog(result.models, item => ({ id: item.value, name: item.displayName, isDefault: item.value === 'default' }))
-    };
-  } finally { transport.close(); }
-}
-
 async function agyCatalog(cwd, executable, run) {
   const { code, output, errorOutput } = await run('agy', ['models'], cwd, executable);
   if (code !== 0) return {
@@ -76,8 +59,8 @@ async function agyCatalog(cwd, executable, run) {
 }
 
 class WorkspaceProviders {
-  constructor({ version, resolve = resolveCli, run = runCli, launchCodex: codex = launchCodex, launch } = {}) {
-    Object.assign(this, { version, resolve, run, codex, launch });
+  constructor({ version, resolve = resolveCli, run = runCli, launchCodex: codex = launchCodex } = {}) {
+    Object.assign(this, { version, resolve, run, codex });
     this.cache = new Map();
     this.pending = new Map();
   }
@@ -108,8 +91,7 @@ class WorkspaceProviders {
       if (code !== 0) return record;
       record.version = output.match(/\b\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?\b/)?.[0] || null;
       const detected = id === 'codex' ? await codexCatalog(cwd, this.version, this.codex)
-        : id === 'claude' ? await claudeCatalog(cwd, executable, this.run, this.launch)
-          : await agyCatalog(cwd, executable, this.run);
+        : await agyCatalog(cwd, executable, this.run);
       return { ...record, ...detected };
     } catch { return record; }
   }

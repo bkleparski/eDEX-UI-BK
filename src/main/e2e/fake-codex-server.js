@@ -6,7 +6,8 @@ const { createInterface } = require('node:readline');
 
 const printable = message => process.stdout.write(JSON.stringify(message) + '\n');
 const reply = (id, result) => printable({ id, result });
-const threadId = 'synthetic-thread';
+const threadId = '019c0000-0000-7000-8000-000000000001';
+const externalThreadId = '019c0000-0000-7000-8000-000000000002';
 const notify = (method, params) => printable({ method, params: { threadId, ...params } });
 let negotiate = 0;
 let approval;
@@ -41,6 +42,20 @@ createInterface({ input: process.stdin }).on('line', line => {
       assert.equal(params.refreshToken, false);
       reply(id, { requiresOpenaiAuth: true, account: { type: 'chatgpt' } });
       break;
+    case 'thread/list':
+      reply(id, { data: [{
+        id: externalThreadId, sessionId: externalThreadId, name: 'Syntetyczna rozmowa CLI',
+        preview: 'Wiadomość z lokalnego Codex CLI', cwd: params.cwd, updatedAt: 1_798_000_000,
+        ephemeral: false, status: { type: 'notLoaded' }, source: 'cli'
+      }], nextCursor: null, backwardsCursor: null });
+      break;
+    case 'thread/resume':
+      assert.equal(params.cwd, process.cwd());
+      reply(id, { model: 'fixture-model', thread: { id: params.threadId, turns: [{ items: [
+        { id: 'external-user', type: 'userMessage', content: [{ type: 'text', text: 'Wiadomość z lokalnego Codex CLI' }] },
+        { id: 'external-agent', type: 'agentMessage', text: 'Odpowiedź z lokalnego Codex CLI' }
+      ] }] } });
+      break;
     case 'thread/start':
       assert.equal(negotiate, 3);
       assert.equal(threadStarted, false);
@@ -74,6 +89,10 @@ createInterface({ input: process.stdin }).on('line', line => {
 
       assert.equal(image, undefined);
       if (text.text === 'SYNTETYCZNE ANULOWANIE') return;
+      if (text.text === 'Szkic istniejącego czatu') {
+        setTimeout(() => completed('completed', 'Codex: fixture-model / ' + text.text), 500);
+        return;
+      }
 
       assert.equal(text.text, 'SYNTETYCZNE DYKTOWANIE\ndruga linia\n');
       const command = 'printf fixture';

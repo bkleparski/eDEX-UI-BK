@@ -1,0 +1,15 @@
+#!/usr/bin/env node
+'use strict';
+const http = require('node:http');
+const args = process.argv.slice(2);
+if (!process.env.EDEX_AI_SOCKET || !process.env.EDEX_BROWSER_SESSION || !['read','click','fill'].includes(args[0])) {
+  console.error('eb-browser read | click "selektor CSS" | fill "selektor CSS" "wartość" (terminal EBARTNET-UI)');
+  process.exit(2);
+}
+const request = http.request({ socketPath: process.env.EDEX_AI_SOCKET, path:'/browser', method:'POST',
+  headers:{ 'x-edex-browser-session':process.env.EDEX_BROWSER_SESSION } }, response => {
+  if (response.statusCode !== 200) process.exitCode = 1;
+  response.pipe(response.statusCode === 200 ? process.stdout : process.stderr);
+});
+request.on('error', error => { console.error(error.message); process.exitCode = 1; });
+request.end(JSON.stringify(args));

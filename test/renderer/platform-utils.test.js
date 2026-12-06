@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const {
-  isDarwinPlatform, primaryModifier, secondaryPlatformModifier, modifierComboText, superKeyGlyph,
+  isDarwinPlatform, primaryModifier, secondaryPlatformModifier, modifierComboText,
   quoteShellPath
 } = require('../../src/renderer/platform-utils.js');
 
@@ -85,13 +85,6 @@ test('modifierComboText compact mode is a no-op on darwin, same as the spelled-o
   withPlatform('darwin', () => {
     assert.equal(modifierComboText('⇧⌘L', true), '⇧⌘L');
   });
-});
-
-test('superKeyGlyph distinguishes darwin, win32 and the Linux default', () => {
-  withPlatform('darwin', () => assert.equal(superKeyGlyph(), '⌘'));
-  withPlatform('win32', () => assert.equal(superKeyGlyph(), 'Win'));
-  withPlatform('linux', () => assert.equal(superKeyGlyph(), 'Super'));
-  withPlatform('other', () => assert.equal(superKeyGlyph(), 'Super'));
 });
 
 test('quoteShellPath uses POSIX close-and-reopen quoting off win32', () => {

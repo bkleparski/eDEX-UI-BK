@@ -1,31 +1,37 @@
 'use strict';
 
 /* exported
-  applyTerminalAppearance, audioContext, bootActive, bootTimer,
+  applyTerminalAppearance, bootActive, bootTimer,
   SMOKE_CLIPBOARD_BASE64, clearFileDropTarget, clipboardToastTimer, clipboardWriteCount, createTerminalSession,
   dropTestMarker, dropTestMime,
-  dropTestOutput, droppedFilePaths, ensureAudioContext, fileDragDepth, finishBoot,
+  dropTestOutput, droppedFilePaths, fileDragDepth, finishBoot,
   fitActiveTerminal, fitSession, focusTerminal, handleBootClick, handleBootInput,
-  handleCommandCompleted, handleOsc52Clipboard, hasFileDrag, initializeAudio, initializeBoot,
+  handleCommandCompleted, handleOsc52Clipboard, hasFileDrag, initializeBoot,
   initializeControls, initializeFileDrop, initializeTerminal, insertDroppedPaths,
   internalFilePathMime, isSmokeTest, isTypingInForeignInput, isVisualTest, loadWebglAddon,
   paneResizeObserver,
-  panelDropTestMarker, playCommandCompleteSound, playInputSound, readSetting,
+  panelDropTestMarker, readSetting,
   recordSystemVisibilityState, removeBootListeners, runSmokeClipboardCheck,
   setFileDropTarget, setSystemGroupVisible, showClipboardToast, smokeCompleted, smokeMarker, smokeOutput,
-  soundEnabled, storageKeys,
+  storageKeys, discardLegacyKeyboardSetting,
   terminalFitFrame, terminalFocusRequested, terminalTheme,
-  testMode, themedTerminalPalette, toggleScanlines, toggleSound, toggleSystemGroup,
-  updateScanlines, updateSound, updateTerminalMetadata,
+  testMode, themedTerminalPalette, toggleScanlines, toggleSystemGroup,
+  updateScanlines, updateTerminalMetadata,
   withAlpha, writeSetting
 */
 
 const storageKeys = Object.freeze({
   skipBoot: 'edex-ui-bk.skipBoot',
   scanlines: 'edex-ui-bk.scanlines',
-  sound: 'edex-ui-bk.sound',
-  keyboard: 'edex-ui-bk.keyboard'
 });
+
+function discardLegacyKeyboardSetting() {
+  try {
+    window.localStorage.removeItem('edex-ui-bk.keyboard');
+  } catch {
+    // A previous release may have left this setting behind.
+  }
+}
 
 // How long the OSC 52 clipboard toast stays up in the terminal heading.
 const CLIPBOARD_TOAST_MS = 2_600;
@@ -67,8 +73,6 @@ let bootTimer;
 let bootActive = false;
 let smokeOutput = '';
 let smokeCompleted = false;
-let audioContext = null;
-let soundEnabled = false;
 let fileDragDepth = 0;
 let dropTestOutput = '';
 
@@ -163,104 +167,6 @@ function writeSetting(key, enabled) {
   } catch {
     // The interface remains functional if storage is unavailable.
   }
-}
-
-function ensureAudioContext() {
-  if (!audioContext) {
-    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-    if (!AudioContextClass) return null;
-    audioContext = new AudioContextClass();
-  }
-  if (audioContext.state === 'suspended') audioContext.resume().catch(() => {});
-  return audioContext;
-}
-
-function playInputSound(data) {
-  if (!soundEnabled || typeof data !== 'string' || data.length === 0) return;
-  const context = ensureAudioContext();
-  if (!context || context.state === 'closed') return;
-
-  const enter = data === '\r' || data === '\n';
-  const now = context.currentTime;
-  const duration = enter ? 0.07 : 0.03 + Math.random() * 0.02;
-  const baseFrequency = enter ? 1_200 : 2_100 * (0.95 + Math.random() * 0.1);
-  const attack = enter ? 0.003 : 0.0025;
-  const volume = enter ? 0.07 : 0.05 + Math.random() * 0.02;
-  const main = context.createOscillator();
-  const harmonic = context.createOscillator();
-  const mainGain = context.createGain();
-  const harmonicGain = context.createGain();
-
-  main.type = enter ? 'sine' : 'triangle';
-  harmonic.type = 'sine';
-  main.frequency.setValueAtTime(baseFrequency, now);
-  harmonic.frequency.setValueAtTime(baseFrequency * 2, now);
-  mainGain.gain.setValueAtTime(0.0001, now);
-  mainGain.gain.exponentialRampToValueAtTime(volume, now + attack);
-  mainGain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
-  harmonicGain.gain.setValueAtTime(0.0001, now);
-  harmonicGain.gain.exponentialRampToValueAtTime(volume * 0.25, now + attack);
-  harmonicGain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
-  main.connect(mainGain).connect(context.destination);
-  harmonic.connect(harmonicGain).connect(context.destination);
-  main.start(now);
-  harmonic.start(now);
-  main.stop(now + duration + 0.01);
-  harmonic.stop(now + duration + 0.01);
-}
-
-// A two-note rising chime — distinct from the keystroke clicks so it reads
-// as "something finished", not more typing noise.
-function playCommandCompleteSound() {
-  if (!soundEnabled) return;
-  const context = ensureAudioContext();
-  if (!context || context.state === 'closed') return;
-  const now = context.currentTime;
-  [[880, 0], [1_320, 0.09]].forEach(([frequency, delay]) => {
-    const start = now + delay;
-    const duration = 0.16;
-    const oscillator = context.createOscillator();
-    const gain = context.createGain();
-    oscillator.type = 'sine';
-    oscillator.frequency.setValueAtTime(frequency, start);
-    gain.gain.setValueAtTime(0.0001, start);
-    gain.gain.exponentialRampToValueAtTime(0.09, start + 0.008);
-    gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
-    oscillator.connect(gain).connect(context.destination);
-    oscillator.start(start);
-    oscillator.stop(start + duration + 0.01);
-  });
-}
-
-function updateSound(enabled, activateAudio = true) {
-  soundEnabled = enabled;
-  document.body.dataset.soundToggleCount = String((Number(document.body.dataset.soundToggleCount) || 0) + 1);
-  document.body.dataset.soundEnabled = String(enabled);
-  document.getElementById('soundState').textContent = enabled ? 'ON' : 'OFF';
-  const toggle = document.getElementById('soundToggle');
-  toggle.setAttribute('aria-pressed', String(enabled));
-  toggle.classList.toggle('is-on', enabled);
-  writeSetting(storageKeys.sound, enabled);
-  if (enabled && activateAudio) ensureAudioContext();
-}
-
-function toggleSound() {
-  updateSound(!soundEnabled);
-  focusTerminal();
-}
-
-function initializeAudio() {
-  soundEnabled = readSetting(storageKeys.sound);
-  const unlock = () => {
-    if (soundEnabled) ensureAudioContext();
-    document.removeEventListener('pointerdown', unlock, true);
-    document.removeEventListener('keydown', unlock, true);
-  };
-  document.addEventListener('pointerdown', unlock, { capture: true, once: true });
-  document.addEventListener('keydown', unlock, { capture: true, once: true });
-  window.addEventListener('beforeunload', () => {
-    if (audioContext && audioContext.state !== 'closed') audioContext.close().catch(() => {});
-  }, { once: true });
 }
 
 let terminalFitFrame = null;
@@ -422,6 +328,12 @@ function removeBootListeners() {
   document.getElementById('bootOverlay').removeEventListener('click', handleBootClick);
 }
 
+function reportHudPaint() {
+  if (window.appApi?.hudReady) {
+    requestAnimationFrame(() => requestAnimationFrame(() => window.appApi.hudReady()));
+  }
+}
+
 function finishBoot() {
   if (!bootActive) return;
   bootActive = false;
@@ -431,6 +343,7 @@ function finishBoot() {
   document.body.classList.add('boot-complete');
   document.getElementById('bootOverlay').hidden = true;
   focusTerminal();
+  reportHudPaint();
 }
 
 function handleBootInput(event) {
@@ -453,6 +366,7 @@ function initializeBoot() {
     document.body.classList.remove('booting');
     document.body.classList.add('boot-complete');
     document.getElementById('bootOverlay').hidden = true;
+    reportHudPaint();
     return;
   }
 
@@ -474,65 +388,6 @@ function updateScanlines(enabled) {
 
 function toggleScanlines() {
   updateScanlines(!document.body.classList.contains('scanlines-on'));
-  focusTerminal();
-}
-
-const keyClearTimers = new Map();
-
-function setKeyVisualPressed(code, pressed) {
-  const keyElement = document.querySelector(`#onscreenKeyboard [data-code="${code}"]`);
-  if (keyElement) keyElement.classList.toggle('is-pressed', pressed);
-}
-
-function clearAllKeyVisuals() {
-  for (const timer of keyClearTimers.values()) clearTimeout(timer);
-  keyClearTimers.clear();
-  document.querySelectorAll('#onscreenKeyboard .kb-key.is-pressed').forEach((keyElement) => {
-    keyElement.classList.remove('is-pressed');
-  });
-}
-
-// Purely visual — never reads event.key/preventDefault/stopPropagation, so it
-// can't intercept or alter a single keystroke elsewhere in the app. macOS
-// can drop the keyup for a key chorded with ⌘ (the app never sees it), so
-// every lit key also gets a ~1s safety-net timer as a second way to clear.
-function handleKeyboardVisualizerKeydown(event) {
-  if (!document.body.classList.contains('keyboard-on') || !event.code) return;
-  setKeyVisualPressed(event.code, true);
-  clearTimeout(keyClearTimers.get(event.code));
-  keyClearTimers.set(event.code, setTimeout(() => {
-    setKeyVisualPressed(event.code, false);
-    keyClearTimers.delete(event.code);
-  }, 1_000));
-}
-
-function handleKeyboardVisualizerKeyup(event) {
-  if (!event.code) return;
-  clearTimeout(keyClearTimers.get(event.code));
-  keyClearTimers.delete(event.code);
-  setKeyVisualPressed(event.code, false);
-}
-
-function updateKeyboard(enabled) {
-  document.body.dataset.keyboardToggleCount = String((Number(document.body.dataset.keyboardToggleCount) || 0) + 1);
-  document.body.classList.toggle('keyboard-on', enabled);
-  document.getElementById('onscreenKeyboard').hidden = !enabled;
-  document.getElementById('onscreenKeyboard').setAttribute('aria-hidden', String(!enabled));
-  document.getElementById('keyboardState').textContent = enabled ? 'ON' : 'OFF';
-  const toggle = document.getElementById('keyboardToggle');
-  toggle.setAttribute('aria-pressed', String(enabled));
-  toggle.setAttribute('aria-expanded', String(enabled));
-  toggle.classList.toggle('is-on', enabled);
-  writeSetting(storageKeys.keyboard, enabled);
-  if (!enabled) clearAllKeyVisuals();
-  // The footer's grid row height changes (40px <-> auto), which reshapes the
-  // terminal panel beneath it — refit explicitly rather than trust the pane
-  // ResizeObserver to catch a grid-track change on the very next frame.
-  fitActiveTerminal();
-}
-
-function toggleKeyboard() {
-  updateKeyboard(!document.body.classList.contains('keyboard-on'));
   focusTerminal();
 }
 
@@ -559,6 +414,9 @@ function recordSystemVisibilityState(visible) {
 }
 
 function setSystemGroupVisible(visible) {
+  if (visible && !document.getElementById('filesPanel').hidden) {
+    document.getElementById('filesClose').click();
+  }
   document.body.classList.toggle('system-group-hidden', !visible);
   document.body.classList.toggle('telemetry-panel-hidden', !visible);
   const button = document.getElementById('systemGroupToggle');
@@ -567,6 +425,7 @@ function setSystemGroupVisible(visible) {
   button.setAttribute('aria-pressed', String(visible));
   state.textContent = visible ? 'ON' : 'OFF';
   document.body.dataset.systemToggleCount = String((Number(document.body.dataset.systemToggleCount) || 0) + 1);
+  writeSetting('edex.sidebar.systemHidden.v1', !visible);
   recordSystemVisibilityState(visible);
   // Showing the telemetry column shrinks the space the side panels may occupy,
   // so let their resizers re-clamp a stored width that no longer fits.
@@ -579,16 +438,10 @@ function toggleSystemGroup() {
 }
 
 function initializeControls() {
+  discardLegacyKeyboardSetting();
   updateScanlines(readSetting(storageKeys.scanlines));
-  updateSound(soundEnabled, false);
-  updateKeyboard(readSetting(storageKeys.keyboard));
   document.getElementById('scanlinesToggle').addEventListener('click', toggleScanlines);
-  document.getElementById('soundToggle').addEventListener('click', toggleSound);
-  document.getElementById('keyboardToggle').addEventListener('click', toggleKeyboard);
   document.getElementById('systemGroupToggle').addEventListener('click', toggleSystemGroup);
-  document.addEventListener('keydown', handleKeyboardVisualizerKeydown, true);
-  document.addEventListener('keyup', handleKeyboardVisualizerKeyup, true);
-  window.addEventListener('blur', clearAllKeyVisuals);
   initializeProcessSort();
   initializeProcessView();
   initializeTerminalSearch();
@@ -653,13 +506,10 @@ function registerShortcutActions() {
     when: notTypingInForeignInput,
     run: () => window.tabsApi.activeSession()?.terminal.clear()
   });
-  // ⌘D dzieli obok siebie, ⇧⌘D układa jeden pod drugim - jak w iTerm2.
-  register({ id: 'pane.split-right', title: 'Pane: podziel obok siebie', defaultKeys: ['Mod+KeyD'], run: split('row') });
+  register({ id: 'pane.split-right', title: 'Pane: dodaj kolejny terminal w układzie 2×2', defaultKeys: ['Mod+KeyD'], run: split('cycle') });
   register({ id: 'pane.split-down', title: 'Pane: podziel jeden pod drugim', defaultKeys: ['Mod+Shift+KeyD'], run: split('column') });
   register({ id: 'pane.close', title: 'Pane: zamknij', defaultKeys: ['Mod+Shift+KeyW'], run: closeActivePane });
   register({ id: 'view.toggle-scanlines', title: 'Widok: scanlines', defaultKeys: ['Mod+Shift+KeyL'], run: toggleScanlines });
-  register({ id: 'view.toggle-sound', title: 'Widok: dźwięk', defaultKeys: ['Mod+Shift+KeyS'], run: toggleSound });
-  register({ id: 'view.toggle-keyboard', title: 'Widok: klawiatura ekranowa', defaultKeys: ['Mod+Shift+KeyK'], run: toggleKeyboard });
   register({
     id: 'files.toggle-dotfiles',
     title: 'FILES: pliki ukryte',
@@ -720,7 +570,6 @@ function handleCommandCompleted(session, completedCommand) {
   session.completedCommandBadge = true;
   renderTabLabel(session.tabId);
   document.body.dataset.commandCompletedCount = String((Number(document.body.dataset.commandCompletedCount) || 0) + 1);
-  playCommandCompleteSound();
   console.info(`Background command finished in ${paneLabel(session)}: ${completedCommand.name} (${Math.round(completedCommand.durationMs / 1000)}s)`);
 }
 
@@ -1012,7 +861,6 @@ async function createTerminalSession({
   });
   renderTabLabel(tab.id);
   terminal.onData((data) => {
-    playInputSound(data);
     window.terminalApi.write(sessionId, data);
   });
   terminal.onResize(({ cols, rows }) => window.terminalApi.resize(sessionId, cols, rows));
@@ -1037,7 +885,7 @@ async function createTerminalSession({
       const shellLabel = document.getElementById('terminalShellLabel');
       if (shellLabel) shellLabel.textContent = `INTERACTIVE ${startResult.shellName}`;
     }
-    if (activate) {
+    if (activate && window.tabsApi.activeSessionId === sessionId) {
       window.terminalApi.setActive(sessionId);
       window.tabsApi.updateShellStatus();
       focusTerminal();
@@ -1136,7 +984,6 @@ async function initializeAppVersion() {
 
 initializeAppVersion();
 applyPlatformShortcutGlyphs();
-initializeAudio();
 initializeBoot();
 initializeControls();
 initializeTTYContextMenu();

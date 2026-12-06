@@ -1,18 +1,24 @@
 'use strict';
 
+const { randomUUID } = require('node:crypto');
 const { CodexTransport } = require('./codex-transport');
 const { WorkspaceChat } = require('./workspace-chat');
 const { launchCli } = require('./local-agent-process');
+const {
+  claudeResumeCommand, listClaudeConversations, readClaudeConversationRows, validateClaudeConversationId
+} = require('./claude-conversations');
 
-function openClaude(cwd, model, onEvent, onClose, launch = launchCli) {
+function openClaude(cwd, model, onEvent, onClose, launch = launchCli, conversationId = randomUUID(), resuming = false) {
   // Start without a prompt. The initialize control request exposes CLI model
   // labels without a turn. In-app conversations allow text and images only.
   const args = [
     '--print', '--input-format', 'stream-json', '--output-format', 'stream-json',
-    '--verbose', '--include-partial-messages', '--no-session-persistence',
+    '--verbose', '--include-partial-messages',
     '--safe-mode', '--restricted', '--strict-mcp-config', '--disable-slash-commands',
     '--no-chrome', '--tools', '', '--permission-mode', 'dontAsk', '--permission-prompts', 'none'
   ];
+  if (!validateClaudeConversationId(conversationId)) throw Error('Nieprawidłowy identyfikator rozmowy Claude.');
+  args.push(resuming ? '--resume' : '--session-id', conversationId);
   if (model && model !== 'default') args.push('--model', model);
   return new CodexTransport(launch('claude', args, cwd), ({ params }) => onEvent(params), onClose, {
     label: 'Claude Code',
@@ -32,22 +38,25 @@ function initializeClaude(transport) {
 }
 
 class ClaudeChat extends WorkspaceChat {
-  constructor({ launch, ...options }) {
+  constructor({ launch, conversationId, ...options }) {
     super({ ...options, providerId: 'claude' });
     this.launch = launch;
+    this.conversationId = conversationId || randomUUID();
+    this.resumeConversation = Boolean(conversationId);
     this.requestedModel = this.model;
   }
 
   async initialize() {
+    this.suspended = false;
     try {
       const transport = openClaude(this.cwd, this.requestedModel, event => this.receive(event), reason => {
-        if (this.disposed) return;
+        if (this.disposed || this.suspended) return;
         const cancelling = this.turn?.cancelling;
         this.finishTurn();
         this.state = 'disconnected';
         this.message = cancelling ? 'Odpowiedź zatrzymana. Kolejna wiadomość rozpocznie nową rozmowę.' : reason;
         this.emit();
-      }, this.launch);
+      }, this.launch, this.conversationId, this.resumeConversation);
       this.transport = transport;
       const init = await initializeClaude(transport);
       if (transport.closed) throw Error('Połączenie z Claude Code zostało zamknięte.');
@@ -55,6 +64,10 @@ class ClaudeChat extends WorkspaceChat {
         ? init.models.find(item => item?.value === (this.requestedModel || 'default'))
         : null;
       this.model = typeof entry?.resolvedModel === 'string' ? entry.resolvedModel : this.requestedModel;
+      if (this.resumeConversation) {
+        this.rows.clear();
+        for (const row of await readClaudeConversationRows(this.cwd, this.conversationId)) this.addRow(row);
+      }
       this.state = 'ready';
       this.emit();
     } catch (error) {
@@ -77,9 +90,10 @@ class ClaudeChat extends WorkspaceChat {
     });
     try {
       this.transport.write({
-        type: 'user', session_id: '', parent_tool_use_id: null,
+        type: 'user', session_id: this.conversationId, parent_tool_use_id: null,
         message: { role: 'user', content: blocks }
       });
+      this.resumeConversation = true;
       this.attachment = null;
     } catch (error) {
       this.rows.delete(turn.userRowId);
@@ -121,9 +135,26 @@ class ClaudeChat extends WorkspaceChat {
     this.emit();
   }
 
+  suspend() {
+    if (this.turn) throw Error('Czekaj na zakończenie odpowiedzi Claude przed wznowieniem w terminalu.');
+    if (!this.resumeConversation) throw Error('Wyślij pierwszą wiadomość, aby zapisać tę rozmowę przed wznowieniem.');
+    this.suspended = true;
+    this.resumeConversation = true;
+    this.state = 'suspended';
+    this.transport?.close();
+    this.transport = null;
+    this.emit();
+    return { conversationId: this.conversationId, cwd: this.cwd };
+  }
+
   decide() {
     throw Error('Claude Code w tym czacie działa bez narzędzi.');
   }
 }
 
-module.exports = { ClaudeChat, openClaude, initializeClaude };
+module.exports = {
+  ClaudeChat, openClaude, initializeClaude,
+  listConversations: listClaudeConversations,
+  resumeCommand: claudeResumeCommand,
+  validateConversationId: validateClaudeConversationId
+};

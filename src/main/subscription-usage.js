@@ -1,6 +1,7 @@
 'use strict';
 
 const { execFile } = require('node:child_process');
+const { readFile } = require('node:fs/promises');
 const { homedir } = require('node:os');
 const path = require('node:path');
 const { promisify } = require('node:util');
@@ -115,6 +116,49 @@ async function readAgyUsage() {
   return parseAgyUsage(JSON.parse(stdout));
 }
 
+function parseOpenCodeUsage(result) {
+  const group = { name: 'OpenCode Go' };
+  for (const [source, target] of [['rolling', 'fiveHour'], ['weekly', 'weekly'], ['monthly', 'monthly']]) {
+    const meter = result?.usage?.[source];
+    if (!validPercent(meter?.percent)) continue;
+    group[target] = {
+      remaining: meter.status === 'rate-limited' ? 0 : 100 - meter.percent,
+      resetsAt: resetTimestamp(Date.parse(meter.resetsAt))
+    };
+  }
+  return group.weekly || group.fiveHour || group.monthly ? [group] : [];
+}
+
+async function cliGoKey() {
+  const dataRoot = process.env.XDG_DATA_HOME || path.join(homedir(), '.local', 'share');
+  try {
+    const auth = JSON.parse(process.env.OPENCODE_AUTH_CONTENT || await readFile(path.join(dataRoot, 'opencode', 'auth.json'), 'utf8'));
+    const entry = auth?.['opencode-go'];
+    if (entry?.type === 'api' && entry.key) return entry.key;
+  } catch { /* The CLI can also take its key from the environment. */ }
+  return process.env.OPENCODE_API_KEY;
+}
+
+function fetchGoUsage(key) {
+  return fetch('https://opencode.ai/inference/go/v1/usage', {
+    headers: { Authorization: 'Bearer ' + key }, redirect: 'error', signal: AbortSignal.timeout(10000)
+  });
+}
+
+async function readOpenCodeUsage(configuredKey) {
+  const key = configuredKey || await cliGoKey();
+  if (!key) return [{ name: 'OpenCode Go', account: 'unconfigured' }];
+  let response = await fetchGoUsage(key);
+  if (configuredKey && response.status === 401) {
+    const fallback = await cliGoKey();
+    if (fallback && fallback !== key) response = await fetchGoUsage(fallback);
+  }
+  if (response.status === 401) return [{ name: 'OpenCode Go', account: 'invalid-key' }];
+  if (response.status === 403) return [{ name: 'OpenCode Go', account: 'no-entitlement' }];
+  if (!response.ok) return [];
+  return parseOpenCodeUsage(await response.json());
+}
+
 function createUsageReader(read, now = Date.now) {
   let lastAttempt = -Infinity;
   let cache = null;
@@ -123,7 +167,7 @@ function createUsageReader(read, now = Date.now) {
 
   function snapshot() {
     if (!cache) return null;
-    const expired = cache.groups.some(group => [group.weekly, group.fiveHour].some(
+    const expired = cache.groups.some(group => [group.weekly, group.fiveHour, group.monthly].some(
       limit => limit?.resetsAt && limit.resetsAt <= now()
     ));
     return { ...cache, stale: failed || expired || now() - cache.readAt >= STALE_AFTER_MS };
@@ -147,4 +191,4 @@ function createUsageReader(read, now = Date.now) {
   };
 }
 
-module.exports = { createUsageReader, parseAgyUsage, parseCodexUsage, readAgyUsage, readCodexUsage };
+module.exports = { createUsageReader, parseAgyUsage, parseCodexUsage, parseOpenCodeUsage, readAgyUsage, readCodexUsage, readOpenCodeUsage };

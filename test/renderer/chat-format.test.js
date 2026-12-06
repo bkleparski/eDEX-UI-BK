@@ -74,19 +74,18 @@ test('titleFromText falls back and truncates', () => {
 
 const providers = [
   { id: 'codex', name: 'Codex', installed: true, enabled: true, status: 'ready', defaultModel: null, models: [{ id: 'm1', name: 'Model 1' }] },
-  { id: 'claude', name: 'Claude', installed: true, enabled: false, status: 'ready', defaultModel: 'c1', models: [{ id: 'c1', name: 'C 1' }] },
-  { id: 'agy', name: 'AGY', installed: false, enabled: false, status: 'missing', defaultModel: null, models: [] }
+  { id: 'agy', name: 'AGY', installed: true, enabled: false, status: 'ready', defaultModel: 'a1', models: [{ id: 'a1', name: 'A 1' }] }
 ];
 
 test('provider helpers: usable, candidates, defaults and honest model names', () => {
   assert.deepEqual(fmt.usableProviders(providers).map(p => p.id), ['codex']);
-  assert.deepEqual(fmt.candidateProviders(providers).map(p => p.id), ['claude']);
+  assert.deepEqual(fmt.candidateProviders(providers).map(p => p.id), ['agy']);
   assert.deepEqual(fmt.defaultChoice(providers), { providerId: 'codex', model: null });
   assert.deepEqual(fmt.defaultChoice(providers, { providerId: 'codex', model: 'm1' }), { providerId: 'codex', model: 'm1' });
   assert.deepEqual(fmt.defaultChoice(providers, { providerId: 'codex', model: 'gone' }), { providerId: 'codex', model: null });
   assert.equal(fmt.defaultChoice([]), null);
   assert.equal(fmt.modelName(providers[0], null), '');
   assert.equal(fmt.modelName(providers[0], 'unknown-id'), 'unknown-id');
-  assert.equal(fmt.statusLabel(providers[2]), 'Nie zainstalowano');
+  assert.equal(fmt.statusLabel(providers[1]), 'Gotowy');
   assert.equal(fmt.usable({ installed: true, enabled: true, status: 'login-required' }), false);
 });
