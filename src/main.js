@@ -1202,7 +1202,10 @@ function migrateLegacyUserData() {
 }
 
 app.whenReady().then(async () => {
-  if (!isAutomatedTest) installMicrophoneMenu(require('electron'));
+  if (!isAutomatedTest) {
+    if (process.platform === 'darwin') require('eb-macos-quit-hold')();
+    installMicrophoneMenu(require('electron'));
+  }
   if (isStorageTest) {
     try {
       await require('./main/e2e/storage-test').runStorageTest({ app, safeStorage });

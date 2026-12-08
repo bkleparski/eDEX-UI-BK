@@ -1,3 +1,4 @@
+macOS: przytrzymaj ⌘Q przez 1,5 sekundy, aby zakończyć aplikację. Wcześniejsze puszczenie skrótu chowa pasek „CMD+Q ZAMYKANIE”.
 Czat: filtry widoczności modeli w menu wyboru (ukrywanie dostawców i pojedynczych modeli).
 Ustawienia: boczna nawigacja i podglądy trybu jasnego i ciemnego. Obszary robocze: avatar właściciela repozytorium GitHub.
 Panel obszarów roboczych pokazuje otwarte czaty i pozwala wrócić do rozmowy.

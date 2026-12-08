@@ -1,0 +1,7 @@
+{
+  "name": "eb-macos-quit-hold",
+  "version": "1.0.0",
+  "os": ["darwin"],
+  "main": "build/Release/quit_hold.node",
+  "gypfile": true
+}
