@@ -273,10 +273,11 @@ function createWorkspacesUi(options = {}) {
       card.append(button, dragHandle, more, menu);
       item.append(card);
       const browsers = win.workbenchUi?.browserEntries(workspace.id) || [];
-      if (sessions.length || browsers.length) {
+      const chats = win.workbenchUi?.chatEntries?.(workspace.id) || [];
+      if (sessions.length || chats.length || browsers.length) {
         const children = doc.createElement('ul');
         children.className = 'wsx-terminals';
-        children.setAttribute('aria-label', 'Terminale i przeglądarki obszaru ' + workspace.name);
+        children.setAttribute('aria-label', 'Terminale, czaty i przeglądarki obszaru ' + workspace.name);
         for (const [index, session] of sessions.entries()) {
           const child = doc.createElement('li');
           const terminal = doc.createElement('button');
@@ -284,7 +285,7 @@ function createWorkspacesUi(options = {}) {
           terminal.className = 'wsx-terminal';
           terminal.dataset.sessionId = session.id;
           terminal.textContent = tabs.workspaceSessionName(workspace.id, session) || 'Terminal ' + (index + 1);
-          if (workspace.id === library.state.activeId && session.id === tabs.activeSessionId && !browsers.some(browser => browser.selected)) {
+          if (workspace.id === library.state.activeId && session.id === tabs.activeSessionId && !chats.some(chat => chat.selected) && !browsers.some(browser => browser.selected)) {
             terminal.setAttribute('aria-current', 'true');
           }
           terminal.addEventListener('click', async () => {
@@ -303,6 +304,21 @@ function createWorkspacesUi(options = {}) {
             win.showTTYContextMenu(session.id, event.clientX, event.clientY, scope);
           });
           child.append(terminal);
+          children.append(child);
+        }
+        for (const chat of chats) {
+          const child = doc.createElement('li');
+          const entry = doc.createElement('button');
+          entry.type = 'button';
+          entry.className = 'wsx-terminal wsx-chat';
+          entry.textContent = chat.title;
+          entry.title = chat.title;
+          if (chat.selected) entry.setAttribute('aria-current', 'true');
+          entry.addEventListener('click', async () => {
+            if (workspace.id !== library.state.activeId && !await switchTo(workspace.id)) return;
+            win.workbenchUi.selectChat(chat.key);
+          });
+          child.append(entry);
           children.append(child);
         }
         for (const browser of browsers) {

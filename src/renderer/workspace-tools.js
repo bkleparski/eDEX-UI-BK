@@ -254,6 +254,7 @@
     ])]);
     if (key === tabsKey) return syncTabSelection(state);
     tabsKey = key;
+    window.workspacesUi?.render();
     const focused = document.activeElement?.closest?.('#workspaceTabs [data-key]')?.dataset.key;
     const container = $('Tabs');
     container.replaceChildren(...state.tabs.map(tab => {
@@ -546,11 +547,20 @@
   }
 
   const EFFORT_LABELS = {
-    minimal: 'Minimalny', low: 'Niski', medium: 'Średni', high: 'Wysoki', xhigh: 'Bardzo wysoki'
+    none: 'Wyłączony', minimal: 'Minimalny', low: 'Niski', medium: 'Średni', high: 'Wysoki', xhigh: 'Bardzo wysoki', max: 'Maksymalny'
   };
+
+  function agyVariants(provider, id) {
+    const family = id?.match(/^(.*)-(low|medium|high|xhigh|max|minimal)$/i)?.[1];
+    if (!family) return [];
+    return format.modelList(provider).filter(model =>
+      model.id.match(/^(.*)-(low|medium|high|xhigh|max|minimal)$/i)?.[1] === family);
+  }
 
   function effortOptions(own, tab) {
     const modelId = tab.model || own?.defaultModel;
+    if (own?.id === 'agy') return agyVariants(own, modelId).map(model => ({ id: model.id.split('-').pop() }));
+    if (own?.id === 'opencode') return tab.chat?.providerId === 'opencode' ? tab.chat.efforts || [] : [];
     const model = format.modelList(own).find(item => item.id === modelId);
     return Array.isArray(model?.efforts) ? model.efforts : [];
   }
@@ -559,13 +569,18 @@
   function renderEffort(show, own, tab, locked) {
     const select = $('Effort');
     const efforts = effortOptions(own, tab);
-    if (!efforts.some(item => item.id === tab.effort)) tab.effort = '';
+    const variants = own?.id === 'agy' && efforts.length > 0;
+    if (!efforts.some(item => item.id === tab.effort)) {
+      tab.effort = variants ? (tab.model || own.defaultModel).split('-').pop() : '';
+    }
+    $('LoadEffort').hidden = !show || own?.id !== 'opencode' || (tab.chat?.providerId === 'opencode' && Array.isArray(tab.chat.efforts));
+    $('LoadEffort').disabled = locked || Boolean(tab.opening);
     const key = JSON.stringify([tab.key, tab.model, tab.effort, efforts]);
     select.hidden = !show || !efforts.length;
     select.disabled = locked;
     if (key === effortKey) return;
     effortKey = key;
-    select.replaceChildren(option('', 'Domyślny'), ...efforts.map(item =>
+    select.replaceChildren(...(variants ? [] : [option('', 'Domyślny')]), ...efforts.map(item =>
       option(item.id, EFFORT_LABELS[item.id] || item.id, item.description || '')));
     select.value = tab.effort || '';
   }
@@ -584,7 +599,7 @@
     const choices = own && !usable.includes(own) ? [own, ...usable] : usable;
     const show = multi && choices.length > 0;
     const locked = pickerLocked(state, tab);
-    const key = JSON.stringify([show, locked, tab.key, tab.providerId, tab.model, choices.map(provider => [
+    const key = JSON.stringify([show, locked, tab.key, tab.providerId, tab.model, tab.chat?.efforts, choices.map(provider => [
       provider.id, provider.name, provider.enabled, usable.includes(provider), provider.defaultModel, format.modelList(provider)
     ])]);
     $('Provider').hidden = !show;
@@ -621,24 +636,136 @@
   function renderModelPick(model) {
     modelMenuEntries = [...model.options].map(item => [item.value, item.text]);
     const pick = $('ModelPick');
-    pick.hidden = model.hidden;
-    pick.disabled = model.disabled;
-    const label = model.selectedOptions[0]?.text || 'Model';
-    $('ModelPickLabel').textContent = label;
+    pick.hidden = $('Provider').hidden;
+    pick.disabled = $('Provider').disabled;
+    const label = model.selectedOptions[0]?.text || $('Provider').selectedOptions[0]?.text || 'Wybierz model';
+    const providerId = $('Provider').value;
+    let short = label;
+    if (providerId === 'opencode' && label.includes('/')) short = label.split('/').pop();
+    if (providerId === 'agy') short = label.replace(/\s+\((?:low|medium|high|xhigh|max|minimal)\)$/i, '');
+    $('ModelPickLabel').textContent = short;
+    pick.title = label;
     if (pick.hidden) closeModelMenu();
   }
 
-  function filteredModelEntries() {
-    const query = $('ModelSearch').value.trim().toLowerCase();
-    if (!query) return modelMenuEntries;
-    return modelMenuEntries.filter(([id, label]) =>
-      id.toLowerCase().includes(query) || label.toLowerCase().includes(query));
+  // ---- widoczność modeli w menu (filtry trwałe) ------------------------
+  // Użytkownik decyduje, których dostawców modeli i pojedynczych modeli nie
+  // widzi w menu. Wybór zapamiętywany w localStorage.
+
+  const MODEL_VISIBILITY_KEY = 'edex-ui-bk.chatModelVisibility.v1';
+  let modelVisibility = readModelVisibility();
+
+  function readModelVisibility() {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(MODEL_VISIBILITY_KEY));
+      return {
+        hiddenProviders: Array.isArray(parsed?.hiddenProviders)
+          ? parsed.hiddenProviders.filter(item => typeof item === 'string').slice(0, 64) : [],
+        hiddenModels: Array.isArray(parsed?.hiddenModels)
+          ? parsed.hiddenModels.filter(item => typeof item === 'string').slice(0, 256) : []
+      };
+    } catch { return { hiddenProviders: [], hiddenModels: [] }; }
   }
 
-  const modelMenu = { active: 0 };
+  function saveModelVisibility() {
+    try { localStorage.setItem(MODEL_VISIBILITY_KEY, JSON.stringify(modelVisibility)); } catch { /* tryb prywatny */ }
+  }
+
+  const modelProviderOf = id => (id.includes('/') ? id.split('/')[0].toLowerCase() : '');
+
+  function visibleModelEntries() {
+    const query = $('ModelSearch').value.trim().toLowerCase();
+    return modelMenuEntries.filter(([id, label]) => {
+      if (id) {
+        if (modelVisibility.hiddenModels.includes(id)) return false;
+        const provider = modelProviderOf(id);
+        if (provider && modelVisibility.hiddenProviders.includes(provider)) return false;
+      }
+      return !query || id.toLowerCase().includes(query) || label.toLowerCase().includes(query);
+    });
+  }
+
+  function toggleModelProvider(provider) {
+    modelVisibility.hiddenProviders = modelVisibility.hiddenProviders.includes(provider)
+      ? modelVisibility.hiddenProviders.filter(item => item !== provider)
+      : [...modelVisibility.hiddenProviders, provider];
+    saveModelVisibility();
+    buildModelChips();
+    buildModelOptions();
+  }
+
+  function hideModel(id) {
+    if (!modelVisibility.hiddenModels.includes(id)) modelVisibility.hiddenModels.push(id);
+    saveModelVisibility();
+    buildModelChips();
+    buildModelOptions();
+  }
+
+  function resetModelVisibility() {
+    modelVisibility = { hiddenProviders: [], hiddenModels: [] };
+    saveModelVisibility();
+    buildModelChips();
+    buildModelOptions();
+  }
+
+  function buildModelChips() {
+    const wrap = $('ModelChips');
+    const providers = [...new Set(modelMenuEntries.map(([id]) => modelProviderOf(id)).filter(Boolean))].sort();
+    const hiddenCount = modelVisibility.hiddenProviders.length + modelVisibility.hiddenModels.length;
+    const chips = providers.map(provider => {
+      const off = modelVisibility.hiddenProviders.includes(provider);
+      const chip = element('button', provider, 'workspace-model-chip');
+      chip.type = 'button';
+      chip.classList.toggle('is-off', off);
+      chip.setAttribute('aria-pressed', String(!off));
+      chip.title = (off ? 'Pokaż modele ' : 'Ukryj modele ') + provider;
+      chip.addEventListener('click', () => toggleModelProvider(provider));
+      return chip;
+    });
+    if (hiddenCount) {
+      const reset = element('button', '↺ Przywróć (' + hiddenCount + ')', 'workspace-model-chip workspace-model-reset');
+      reset.type = 'button';
+      reset.title = 'Przywróć ukrytych dostawców i modele';
+      reset.addEventListener('click', resetModelVisibility);
+      chips.push(reset);
+    }
+    wrap.replaceChildren(...chips);
+    wrap.hidden = !chips.length;
+  }
+
+  const modelMenu = { active: 0, providerId: '' };
+
+  function browseProvider(id) {
+    modelMenu.providerId = id;
+    modelMenu.active = 0;
+    const provider = providerOf({ providerId: id });
+    modelMenuEntries = format.modelList(provider).map(model => [model.id, model.name || model.id]);
+    if (id === $('Provider').value) modelMenuEntries = [...$('Model').options].map(item => [item.value, item.text]);
+    if (!modelMenuEntries.length && provider) modelMenuEntries.push(['', 'Domyślny']);
+    $('ModelProviders').replaceChildren(...[...$('Provider').options].filter(item => item.value).map(item => {
+      const row = element('button', '', 'workspace-provider-choice');
+      row.type = 'button';
+      row.disabled = item.disabled;
+      row.setAttribute('aria-pressed', String(item.value === id));
+      const icons = window.agentIcons;
+      row.innerHTML = icons.svg(icons.forProvider(item.value), 18);
+      const source = providerOf({ providerId: item.value });
+      row.title = item.text;
+      row.append(element('span', source?.name || item.text), element('small', String(format.modelList(source).length)));
+      row.addEventListener('click', () => { browseProvider(item.value); $('ModelSearch').focus(); });
+      return row;
+    }));
+    $('ModelSearch').value = '';
+    buildModelChips();
+    buildModelOptions();
+  }
 
   function chooseModelOption(value) {
     closeModelMenu(true);
+    if (modelMenu.providerId !== $('Provider').value) {
+      changeChoice(providerOf({ providerId: modelMenu.providerId }), value || null);
+      return;
+    }
     const model = $('Model');
     if ((model.value || '') === value) return;
     model.value = value;
@@ -647,19 +774,31 @@
 
   function buildModelOptions() {
     const list = $('ModelOptions');
-    const entries = filteredModelEntries();
+    const entries = visibleModelEntries();
     const selected = $('Model').value || '';
+    if (modelMenu.active >= entries.length) modelMenu.active = Math.max(0, entries.length - 1);
     list.replaceChildren(...entries.map(([id, label], index) => {
-      const button = element('button', '', 'workspace-model-option');
-      button.type = 'button';
-      button.setAttribute('role', 'option');
-      button.dataset.value = id;
-      button.title = id && id !== label ? label + ' — ' + id : label;
-      button.setAttribute('aria-selected', String(id === selected));
-      if (index === modelMenu.active) button.classList.add('is-active');
-      button.textContent = label;
-      button.addEventListener('click', () => chooseModelOption(id));
-      return button;
+      const row = element('div', '', 'workspace-model-option');
+      row.setAttribute('role', 'option');
+      row.dataset.value = id;
+      row.title = id && id !== label ? label + ' — ' + id : label;
+      row.setAttribute('aria-selected', String(modelMenu.providerId === $('Provider').value && id === selected));
+      if (index === modelMenu.active) row.classList.add('is-active');
+      const caption = element('span', label, 'workspace-model-option-label');
+      if (id && id !== label) caption.append(element('small', id, 'workspace-model-id'));
+      row.append(caption);
+      if (id) {
+        const hide = element('button', '×', 'workspace-model-hide');
+        hide.type = 'button';
+        hide.title = 'Ukryj ten model';
+        hide.addEventListener('click', event => {
+          event.stopPropagation();
+          hideModel(id);
+        });
+        row.append(hide);
+      }
+      row.addEventListener('click', () => chooseModelOption(id));
+      return row;
     }));
     if (!entries.length) list.append(element('div', 'Brak wyników', 'workspace-model-empty'));
     list.querySelector('.workspace-model-option.is-active')?.scrollIntoView({ block: 'nearest' });
@@ -671,8 +810,7 @@
     menu.hidden = false;
     modelMenu.active = 0;
     $('ModelPick').setAttribute('aria-expanded', 'true');
-    $('ModelSearch').value = '';
-    buildModelOptions();
+    browseProvider($('Provider').value || [...$('Provider').options].find(item => item.value && !item.disabled)?.value);
     $('ModelSearch').focus();
   }
 
@@ -684,13 +822,16 @@
     if (focusPick) $('ModelPick').focus();
   }
 
+  $('ModelMenu').addEventListener('keydown', event => {
+    if (event.key === 'Escape') { event.stopPropagation(); closeModelMenu(true); }
+  });
   $('ModelPick').addEventListener('click', openModelMenu);
   $('ModelSearch').addEventListener('input', () => {
     modelMenu.active = 0;
     buildModelOptions();
   });
   $('ModelSearch').addEventListener('keydown', event => {
-    const entries = filteredModelEntries();
+    const entries = visibleModelEntries();
     if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();
@@ -1588,6 +1729,7 @@
       }
       tab.providerId = provider.id;
       tab.model = model;
+      tab.effort = '';
       saveChoice(tab);
     } catch (error) { chatError(tab, error); }
     finally {
@@ -1603,6 +1745,16 @@
   });
   $('Model').addEventListener('change', () => {
     changeChoice(providerOf(activeChat(current())), $('Model').value || null);
+  });
+  $('LoadEffort').addEventListener('click', async () => {
+    const state = current();
+    const tab = activeChat(state);
+    if (!tab || pickerLocked(state, tab)) return;
+    try {
+      await ensureOpen(state, tab);
+      if (!tab.chat?.efforts?.length) { tab.error = 'Model nie udostępnia regulacji wysiłku.'; render(); }
+      else $('Effort').focus();
+    } catch { /* ensureOpen displays the connection error. */ }
   });
   $('Effort').addEventListener('change', () => {
     const state = current();
@@ -1811,7 +1963,7 @@
       try { nextOrigin = new URL(value.url || '').origin; } catch { /* no page */ }
       if (previousOrigin !== nextOrigin || state.credentialProfile !== value.profileId) refreshBrowserCredential(state);
     }
-    if (type === 'browser') window.workspacesUi?.render();
+    if (type === 'browser' || (type === 'chat' && state !== current())) window.workspacesUi?.render();
     if (state !== current()) return;
     if (type === 'browser-focus') return markBrowser(true);
     if (type === 'address-focus') {
@@ -1831,6 +1983,19 @@
   for (const overlay of document.querySelectorAll('dialog, .settings-backdrop, .tty-rename-popover, .tty-context-menu, #ttyContextMenu, #workspaceBrowserContextMenu')) {
     overlays.observe(overlay, { attributes: true, attributeFilter: ['hidden', 'open'] });
   }
+  function chatEntries(id) {
+    const state = workspaces.get(id);
+    return state ? chatTabs(state).map(tab => ({
+      key: tab.key, title: tabLabel(tab),
+      selected: id === active && !state.browserSelected && activeChat(state) === tab
+    })) : [];
+  }
+
+  function selectChat(key) {
+    const tab = chatTabs(current()).find(item => item.key === key);
+    if (tab) showChat(tab);
+  }
+
   function browserEntries(id) {
     const state = workspaces.get(id);
     if (!state?.browserOpened) return [];
@@ -1859,6 +2024,6 @@
   window.tabsApi.onChange(() => syncTabSelection(current()));
   $('Chat').addEventListener('focusin', () => markBrowser(false));
   terminals.addEventListener('focusin', () => markBrowser(false));
-  window.workbenchUi = Object.freeze({ showTerminal, syncWorkspace, openBrowser, browserEntries, selectBrowser, showBrowserContextMenu });
+  window.workbenchUi = Object.freeze({ showTerminal, syncWorkspace, openBrowser, chatEntries, selectChat, browserEntries, selectBrowser, showBrowserContextMenu });
   syncWorkspace();
 })();

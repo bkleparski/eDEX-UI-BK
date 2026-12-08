@@ -5,6 +5,21 @@
   const dialog = document.getElementById('settingsDialog');
   const close = document.getElementById('settingsClose');
   const shell = document.getElementById('appShell');
+  const nav = dialog.querySelector('.preferences-nav');
+  const pages = [...nav.querySelectorAll('button')];
+  function selectPage(selected) {
+    for (const page of pages) {
+      if (page === selected) page.setAttribute('aria-current', 'page');
+      else page.removeAttribute('aria-current');
+    }
+    for (const section of dialog.querySelectorAll('[data-category]')) {
+      section.classList.toggle('preferences-inactive', section.dataset.category !== selected.dataset.page);
+    }
+    document.getElementById('preferencesTitle').textContent = selected.textContent;
+    dialog.querySelector('.settings-body').scrollTop = 0;
+  }
+  for (const page of pages) page.addEventListener('click', () => selectPage(page));
+  selectPage(pages[0]);
   let returnFocus;
 
   function openSettings() {
@@ -13,7 +28,7 @@
     dialog.hidden = false;
     dialog.setAttribute('aria-hidden', 'false');
     toggle.setAttribute('aria-expanded', 'true');
-    document.getElementById('themeStyle').focus();
+    nav.querySelector('[aria-current]').focus();
     shell.inert = true;
   }
 

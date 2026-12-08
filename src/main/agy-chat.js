@@ -40,7 +40,18 @@ class AgyChat extends WorkspaceChat {
     await this.transport.request('session/set_model', { sessionId: this.sessionId, modelId });
   }
 
+  async applyEffort(effort) {
+    const variant = this.model?.match(/^(.*)-(low|medium|high|xhigh|max|minimal)$/);
+    if (!effort || !variant) return;
+    const target = variant[1] + '-' + effort;
+    if (target !== (this.activeVariant || this.model)) {
+      await this.setModel(target);
+      this.activeVariant = target;
+    }
+  }
+
   async initialize() {
+    this.activeVariant = null;
     this.suspended = false;
     const previousRows = this.rows;
     try {
@@ -71,7 +82,7 @@ class AgyChat extends WorkspaceChat {
       if (session?.sessionId && session.sessionId !== this.sessionId) {
         throw Error(`${this.agentName} wznowił inną rozmowę niż wybrana.`);
       }
-      await this.configureSession();
+      await this.configureSession(session);
       if (transport.closed) throw Error(`Połączenie z ${this.agentName} zostało zamknięte.`);
       this.model = this.requestedModel || session.models?.currentModelId || null;
       this.loadingHistory = false;
@@ -103,11 +114,15 @@ class AgyChat extends WorkspaceChat {
     for (const image of content.images) prompt.push({ type: 'image', mimeType: image.mimeType, data: image.data });
     this.attachment = null;
     this.emit();
-    this.runPrompt(turn, prompt, attachment);
+    this.runPrompt(turn, prompt, attachment, effort);
   }
 
-  async runPrompt(turn, prompt, attachment) {
+  async runPrompt(turn, prompt, attachment, effort) {
     try {
+      if (effort || (this.currentEffort && this.currentEffort !== this.defaultEffort)) {
+        await this.applyEffort(effort);
+      }
+      if (this.turn !== turn || turn.cancelling) return;
       const result = await this.transport.request('session/prompt', { sessionId: this.sessionId, prompt }, 600_000);
       if (this.turn !== turn) return;
       if (turn.cancelling || result?.stopReason === 'cancelled') this.message = 'Odpowiedź zatrzymana.';

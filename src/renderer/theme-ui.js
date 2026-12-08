@@ -37,6 +37,9 @@
     themeLabelSpacing: ['labelSpacing', value => `${(value / 100).toFixed(2)} em`],
     themeTitleSpacing: ['titleSpacing', value => `${(value / 100).toFixed(2)} em`]
   };
+  for (const button of document.querySelectorAll('.mode-gallery button')) {
+    button.addEventListener('click', () => themeApi.set({ mode: button.dataset.mode }));
+  }
   const SELECTS = {
     themeStyle: 'style', themeMode: 'mode', themeUiFont: 'uiFont', themeProseFont: 'proseFont',
     themeDisplayFont: 'displayFont', themeCodeFont: 'codeFont', themeFont: 'terminalFont',
@@ -143,6 +146,10 @@
       document.getElementById(`${id}Value`).textContent = format(theme[key]);
     }
     elements.themeMode.disabled = theme.style !== 'signal';
+    for (const button of document.querySelectorAll('.mode-gallery button')) {
+      button.disabled = elements.themeMode.disabled;
+      button.setAttribute('aria-pressed', String(button.dataset.mode === (button.disabled ? 'dark' : theme.mode)));
+    }
     if (themeApi.presets.some(preset => preset.id === theme.accent)) elements.themePreset.value = theme.accent;
     else elements.themePreset.value = '';
 

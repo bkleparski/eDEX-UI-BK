@@ -447,4 +447,36 @@ body.telemetry-panel-hidden .workspace:has(#workspacesPanel:not([hidden])):has(#
 .wsx-terminal:hover, .wsx-terminal:focus-visible { background: var(--surface-hover); }
 .wsx-terminal[aria-current="true"] { background: var(--surface-active); color: var(--text-bright); font-weight: 600; }
 
+.wsx-chat::before { content: '◌'; }
 .wsx-browser::before { content: '◎'; }
+
+#settingsDialog .settings-panel {
+  width: min(1060px,100%); height: min(760px,calc(100dvh - 48px)); padding: 0;
+  display: grid; grid-template: "nav head" auto "nav body" minmax(0,1fr) / clamp(148px,20vw,212px) minmax(0,1fr);
+  overflow: hidden;
+}
+.preferences-nav { grid-area: nav; display: flex; flex-direction: column; gap: 5px; padding: 22px 12px; border-right: 1px solid var(--border-subtle); }
+.preferences-nav button, .mode-gallery button {
+  color: var(--text-primary); background: transparent; font: inherit; border: 1px solid transparent; border-radius: 8px; cursor: pointer;
+}
+.preferences-nav button { text-align: left; padding: 11px 12px; }
+.preferences-nav button:hover, .preferences-nav button[aria-current] { background: var(--surface-active); color: var(--text-bright); }
+.preferences-nav button[aria-current] { box-shadow: inset 2px 0 var(--accent); }
+#settingsDialog .settings-heading { grid-area: head; margin: 0; padding: 14px 22px; border-bottom: 1px solid var(--border-subtle); }
+#settingsTitle span { opacity: .5; padding: 0 5px; }
+#settingsDialog .settings-body { grid-area: body; padding: 8px clamp(14px,3vw,36px) 28px; }
+#settingsDialog .preferences-inactive { display: none; }
+#settingsDialog .settings-section h3 { font: 600 18px var(--font-ui); color: var(--text-bright); letter-spacing: normal; }
+#settingsDialog .theme-grid { border: 1px solid var(--border-subtle); border-radius: 10px; padding: 14px; }
+.mode-gallery { display: flex; gap: 12px; margin: 14px 0 18px; }
+.mode-gallery button { flex: 1; padding: 9px; border-color: var(--border-subtle); }
+.mode-gallery button[aria-pressed=true] { border-color: var(--accent); }
+.mode-gallery button:disabled { cursor: default; }
+.mode-gallery i { display: block; position: relative; margin-bottom: 6px; border-radius: 5px; height: 54px; background: linear-gradient(90deg,#ebebef 24%,#fff 24%); }
+.mode-gallery [data-mode=dark] i { background: linear-gradient(90deg,#22222a 24%,#101014 24%); }
+.mode-gallery i::after { content: ''; position: absolute; top: 13px; left: 32%; width: 42%; height: 4px; background: #858591; box-shadow: 0 10px #777781,0 20px #666672; border-radius: 3px; }
+@media (max-width: 650px) {
+  #settingsDialog .settings-panel { grid-template: "head" auto "nav" auto "body" minmax(0,1fr) / minmax(0,1fr); }
+  .preferences-nav { flex-direction: row; overflow-x: auto; padding: 6px; }
+  .preferences-nav button { padding: 7px; }
+}

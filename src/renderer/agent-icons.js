@@ -8,27 +8,19 @@
     + `aria-hidden="true" focusable="false">${body}</svg>`;
 
   const SHAPES = {
-    // Codex: sześciokąt z wewnętrznym węzłem (uproszczony znak OpenAI).
-    codex: '<path d="M12 2.6 20 7.2v9.6L12 21.4 4 16.8V7.2z"/>'
-      + '<path d="M12 8.4a3.6 3.6 0 1 0 0 7.2"/>'
-      + '<path d="M9.1 10.2a3.6 3.6 0 0 1 5.8-1.2"/>'
-      + '<path d="M14.9 13.8a3.6 3.6 0 0 1-5.8 1.2"/>',
-    // Antigravity: orbita wokół jądra.
-    agy: '<circle cx="12" cy="12" r="2.6" fill="currentColor" stroke="none"/>'
-      + '<ellipse cx="12" cy="12" rx="9.4" ry="4.4" transform="rotate(-28 12 12)"/>'
-      + '<path d="M4.6 16.2c2.4 2.9 6 4.3 9.6 3.6"/>',
+    codex: '<path fill="currentColor" stroke="none" d="M7 3h7a5 5 0 0 1 4.8 3.5A5.4 5.4 0 0 1 21 16a5.5 5.5 0 0 1-5.5 4.5H8A6 6 0 0 1 2.5 15 5.3 5.3 0 0 1 3 6.7 4.5 4.5 0 0 1 7 3Z"/>'
+      + '<path stroke="var(--surface-elevated)" d="m7 9 2.5 3L7 15m5.5 0h4"/>',
+    agy: '<path d="M2 21 8.6 5q3.4-7 6.8 0L22 21l-4.2-2-5.9-10.4-5.6 10.3Z" fill="#528cf5" stroke="none"/>'
+      + '<path d="m8.6 5 3.3 3.6-5.6 10.3L2 21Z" fill="#47bb9e" stroke="none"/>'
+      + '<path d="M8.6 5q3.4-7 6.8 0l1 2.6-4.5 1Z" fill="#ed956e" stroke="none"/>',
     // Pi: litera π.
     pi: '<path d="M6.5 7.2h11"/>'
       + '<path d="M12 7.2v10.4"/>'
       + '<path d="M12 7.2c1.7-1 3.4-1.2 5-.6"/>'
       + '<path d="M8.4 17.6c1.5.6 2.6.4 3.6-.8"/>',
-    // OpenCode: nawiasy kodu z ukośnikiem.
-    opencode: '<path d="M8.6 7.6 4.2 12l4.4 4.4"/>'
-      + '<path d="M15.4 7.6 19.8 12l-4.4 4.4"/>'
-      + '<path d="M13.4 5.4 10.6 18.6"/>',
-    claude: '<path d="M12 3.5v17"/>'
-      + '<path d="M6.2 6.2l11.6 11.6"/>'
-      + '<path d="M17.8 6.2 6.2 17.8"/>',
+    opencode: '<path fill="currentColor" fill-rule="evenodd" stroke="none" d="M4 3h16v18H4z M8 7v10h8V7z"/>'
+      + '<path fill="currentColor" opacity=".45" stroke="none" d="M8 11h8v6H8z"/>',
+    claude: '<path fill="#de8866" stroke="none" fill-rule="evenodd" d="M5 5h14v5h3v5h-3v3h-2v3h-2v-3h-2v3h-2v-3H9v3H7v-3H5v-3H2v-5h3z M8 8v3h2V8z M15 8v3h2V8z"/>',
     gemini: '<path d="M12 3.2c.7 4.6 4.2 8.1 8.8 8.8-4.6.7-8.1 4.2-8.8 8.8-.7-4.6-4.2-8.1-8.8-8.8 4.6-.7 8.1-4.2 8.8-8.8z"/>',
     // Zapasowa: punkt w okręgu.
     default: '<circle cx="12" cy="12" r="8.2"/>'

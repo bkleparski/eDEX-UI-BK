@@ -1,1 +1,5 @@
-Obszary robocze: lokalny projekt z GitHub pokazuje avatar właściciela repozytorium obok nazwy.
+Czat: filtry widoczności modeli w menu wyboru (ukrywanie dostawców i pojedynczych modeli).
+Ustawienia: boczna nawigacja i podglądy trybu jasnego i ciemnego. Obszary robocze: avatar właściciela repozytorium GitHub.
+Panel obszarów roboczych pokazuje otwarte czaty i pozwala wrócić do rozmowy.
+Czat: dwukolumnowe menu dostawców i modeli z ikonami oraz wybór poziomu rozumowania.
+Krótsze nazwy modeli i wybór poziomu rozumowania w Antigravity oraz OpenCode.

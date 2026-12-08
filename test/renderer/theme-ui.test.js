@@ -30,12 +30,20 @@ class Element {
 
 function loadUi(theme, apiOverrides = {}) {
   const elements = new Map();
+  // Atrapy przycisków galerii trybów (.mode-gallery button) — theme-ui wiąże
+  // je na starcie i odświeża ich stan w render().
+  const modeButtons = [new Element('button'), new Element('button')];
+  modeButtons[0].dataset.mode = 'dark';
+  modeButtons[1].dataset.mode = 'light';
   const document = {
     getElementById(id) {
       if (!elements.has(id)) elements.set(id, new Element());
       return elements.get(id);
     },
-    createElement: tag => new Element(tag)
+    createElement: tag => new Element(tag),
+    querySelectorAll(selector) {
+      return selector === '.mode-gallery button' ? modeButtons : [];
+    }
   };
   const changes = [];
   const api = {
@@ -59,7 +67,7 @@ function loadUi(theme, apiOverrides = {}) {
   };
   const source = fs.readFileSync(path.join(__dirname, '../../src/renderer/theme-ui.js'), 'utf8');
   vm.runInNewContext(source, context);
-  return { elements, changes, api };
+  return { elements, changes, api, modeButtons };
 }
 
 function completeTheme() {

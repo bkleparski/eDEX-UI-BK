@@ -23,14 +23,39 @@ class OpenCodeChat extends AgyChat {
     return openOpenCode(this.cwd, onMessage, onClose, this.launch);
   }
 
-  async configureSession() {
+  async configureSession(session) {
+    this.readEffort(session);
     if (this.requestedModel) await this.setModel(this.requestedModel);
   }
 
   async setModel(modelId) {
-    await this.transport.request('session/set_config_option', {
+    const result = await this.transport.request('session/set_config_option', {
       sessionId: this.sessionId, configId: 'model', value: modelId
     });
+    this.readEffort(result);
+  }
+
+  readEffort(result) {
+    const field = result?.configOptions?.find(item => item.category === 'thought_level' || item.id === 'effort');
+    this.effortField = field?.type === 'select' ? field : null;
+    this.efforts = (this.effortField?.options || []).flatMap(group => group.options || group)
+      .filter(option => typeof option.value === 'string').map(option => ({ id: option.value }));
+    this.defaultEffort = this.efforts.some(item => item.id === 'default') ? 'default' : field?.currentValue;
+    this.currentEffort = field?.currentValue;
+  }
+
+  snapshot(includePreview = false) {
+    return { ...super.snapshot(includePreview), efforts: (this.efforts || []).filter(item => item.id !== 'default') };
+  }
+
+  async applyEffort(effort) {
+    const value = effort || this.defaultEffort;
+    if (!value || value === this.currentEffort) return;
+    if (!this.efforts?.some(item => item.id === value)) throw Error('Ten model nie obsługuje wybranego poziomu rozumowania.');
+    await this.transport.request('session/set_config_option', {
+      sessionId: this.sessionId, configId: this.effortField.id, value
+    });
+    this.currentEffort = value;
   }
 }
 
