@@ -71,6 +71,12 @@ function runVisualTest(window, context) {
     minimumVisualTerminalWidthWithFilesPanel, minimumVisualFileListHeight, forceOfflineTest
   } = context;
 
+  // Ten test mierzy dwukolumnowy układ; OBSZARY chowamy na czas e2e.
+  const hideWorkspaces = () => window.webContents.executeJavaScript(
+    "(() => { const p = document.getElementById('workspacesPanel'); if (p) p.hidden = true; })()"
+  ).catch(() => {});
+  window.webContents.on('did-finish-load', hideWorkspaces);
+
     window.webContents.once('did-finish-load', () => {
       setTimeout(() => {
         window.webContents.executeJavaScript(`(() => {
@@ -171,16 +177,15 @@ function runVisualTest(window, context) {
           };
           press('KeyT');
           press('Digit1');
-          setTimeout(() => press('Digit2'), 200);
-          setTimeout(() => press('Digit2'), 400);
-          setTimeout(() => press('Digit2'), 600);
-          setTimeout(() => press('Digit1'), 3_000);
+          // ⌘2 przełącza dziś OBSZARY; scenariusz FILES używa ukrytego,
+          // testowego przełącznika (brak go w interfejsie użytkownika).
+          setTimeout(() => document.getElementById('filesGroupToggle').click(), 200);
+          setTimeout(() => document.getElementById('filesGroupToggle').click(), 400);
+          setTimeout(() => document.getElementById('filesGroupToggle').click(), 600);
+
           if (document.body.classList.contains('scanlines-on')) press('KeyL', true);
           press('KeyL', true);
           press('KeyL', true);
-          if (document.body.dataset.soundEnabled === 'true') press('KeyS', true);
-          press('KeyS', true);
-          press('KeyS', true);
           // Every waitFor on the top level of this sequence starts polling at
           // the same instant, even though the steps are logically a cascade:
           // one step's action is what makes the next step's condition true. So
@@ -463,6 +468,7 @@ function runVisualTest(window, context) {
                                                             openRow(document.querySelector('#fileList .file-row--parent'));
                                                             waitFor(
                                                               () => document.getElementById('fileBrowserCwd').title === ${JSON.stringify(visualBrowserRoot)}
+                                                                && document.querySelector('#ttyTabs .tty-tab.is-active')?.textContent.trim().endsWith(${JSON.stringify(path.basename(visualBrowserRoot))})
                                                                 && [...document.querySelectorAll('#fileList .file-row')]
                                                                   .some((row) => row.dataset.name === 'Documents'),
                                                               () => {
@@ -631,8 +637,6 @@ function runVisualTest(window, context) {
             dataVisibilityStates: document.body.dataset.dataVisibilityStates || '',
             dataVisibilityGeometry: JSON.parse(document.body.dataset.dataVisibilityGeometry || '{}'),
             scanlinesToggleCount: Number(document.body.dataset.scanlinesToggleCount || 0),
-            soundEnabled: document.body.dataset.soundEnabled === 'true',
-            soundToggleCount: Number(document.body.dataset.soundToggleCount || 0),
             fileBrowserReady: document.body.dataset.fileBrowserReady === 'true',
             fileBrowserCwd: document.getElementById('fileBrowserCwd').textContent,
             fileBrowserCwdPath: document.getElementById('fileBrowserCwd').title,
@@ -724,19 +728,6 @@ function runVisualTest(window, context) {
             cspLocked: document.querySelector('meta[http-equiv="Content-Security-Policy"]').content.includes("connect-src 'none'"),
             cspImageDataOnly: document.querySelector('meta[http-equiv="Content-Security-Policy"]').content.includes("img-src 'self' data:"),
             gridColumns: getComputedStyle(document.querySelector('.workspace')).gridTemplateColumns,
-            telemetryGeometry: (() => {
-              const panel = document.getElementById('telemetryPanel').getBoundingClientRect();
-              const column = document.querySelector('.telemetry-column');
-              const diskDetails = document.querySelector('#diskSection .metric-pairs').getBoundingClientRect();
-              const networkHeading = document.querySelector('.network-section .section-heading').getBoundingClientRect();
-              return {
-                width: panel.width,
-                height: panel.height,
-                columnClientHeight: column.clientHeight,
-                columnScrollHeight: column.scrollHeight,
-                diskDetailsClearance: networkHeading.top - diskDetails.bottom
-              };
-            })(),
             filesPanelGeometry: (() => {
               const filesPanel = document.getElementById('filesPanel');
               const panel = filesPanel.getBoundingClientRect();
@@ -771,7 +762,7 @@ function runVisualTest(window, context) {
             throw new Error('Window did not start with the requested resizable macOS dimensions');
           }
           if (diagnostics.terminalSessionCount !== 1 || diagnostics.activeTerminal !== 'tty-03'
-            || !diagnostics.activeTerminalLabel.includes('03') || !diagnostics.activeTerminalLabel.includes('tmp')
+            || !diagnostics.activeTerminalLabel.includes('03') || !diagnostics.activeTerminalLabel.endsWith(path.basename(visualBrowserRoot))
             || !diagnostics.terminalTopObserved
             || diagnostics.terminalExitCount !== 2 || diagnostics.terminalRespawnCount !== 1
             || diagnostics.terminalOfflineMarker || diagnostics.shellStatus !== 'LINK ONLINE') {
@@ -804,10 +795,9 @@ function runVisualTest(window, context) {
             || !diagnostics.fileBrowserDragStarted) {
             throw new Error('FILE SYSTEM drag/drop did not use the shared shell-quoting and active-session route');
           }
-          if (!diagnostics.systemGroupOn || !diagnostics.filesGroupOn || diagnostics.shortcutCount !== 7
-            || diagnostics.systemToggleCount !== 2 || diagnostics.filesToggleCount !== 3
-            || diagnostics.scanlinesToggleCount < 3 || diagnostics.scanlinesEnabled
-            || diagnostics.soundToggleCount < 3 || diagnostics.soundEnabled) {
+          if (diagnostics.systemGroupOn || !diagnostics.filesGroupOn || diagnostics.shortcutCount !== 6
+            || diagnostics.systemToggleCount !== 1 || diagnostics.filesToggleCount !== 3
+            || diagnostics.scanlinesToggleCount < 3 || diagnostics.scanlinesEnabled) {
             throw new Error('HUD shortcut test did not restore the expected state');
           }
           const visibility = diagnostics.dataVisibilityGeometry;
@@ -817,7 +807,7 @@ function runVisualTest(window, context) {
             || visibility['system-hidden']?.panelVisible || visibility['system-hidden']?.systemVisible
             || visibility['system-hidden']?.terminalWidth < visibility['system-visible']?.terminalWidth + 250
             || visibility['system-hidden']?.terminalScreenWidth < visibility['system-visible']?.terminalScreenWidth + 250
-            || visibility['system-visible']?.visibleProcessCount < 3) {
+            || diagnostics.processCount < 3) {
             throw new Error('SYSTEM panel visibility toggle or terminal refit is invalid');
           }
           if (!diagnostics.fileBrowserReady || diagnostics.fileBrowserMode !== 'browsing'
@@ -877,6 +867,23 @@ function runVisualTest(window, context) {
             || (diagnostics.batteryPresent && !/^\d+%$/.test(diagnostics.batteryValue))) {
             throw new Error('Battery visibility does not match machine capabilities');
           }
+          // Measure SYS in its own turn in the shared left column.
+          diagnostics.telemetryGeometry = await window.webContents.executeJavaScript(`(() => {
+            document.getElementById('systemGroupToggle').click();
+            const panel = document.getElementById('telemetryPanel').getBoundingClientRect();
+            const column = document.querySelector('.telemetry-column');
+            const diskDetails = document.querySelector('#diskSection .metric-pairs').getBoundingClientRect();
+            const networkHeading = document.querySelector('.network-section .section-heading').getBoundingClientRect();
+            const geometry = {
+              width: panel.width,
+              height: panel.height,
+              columnClientHeight: column.clientHeight,
+              columnScrollHeight: column.scrollHeight,
+              diskDetailsClearance: networkHeading.top - diskDetails.bottom
+            };
+            document.getElementById('filesGroupToggle').click();
+            return geometry;
+          })()`);
           if (diagnostics.telemetryGeometry.width < 300 || diagnostics.telemetryGeometry.width > 340
             || diagnostics.telemetryGeometry.columnScrollHeight > diagnostics.telemetryGeometry.columnClientHeight + 2
             || diagnostics.telemetryGeometry.diskDetailsClearance < 6
@@ -918,80 +925,6 @@ function runVisualTest(window, context) {
             throw new Error('CONNECTIONS view toggle did not switch panels/title correctly or restore PROC view');
           }
 
-          // KEYBOARD toggle: the footer's grid row switches 40px -> auto to
-          // fit the on-screen keyboard, which shrinks the terminal panel by
-          // the same amount — check it grows, the terminal stays usable, and
-          // the toggle restores the original 40px footer on the way back off.
-          const keyboardToggleDiagnostics = await window.webContents.executeJavaScript(`(async () => {
-            const activeScreenRect = () => document.querySelector('.terminal-tab-view:not([hidden]) .terminal-instance.is-active-pane .xterm-screen').getBoundingClientRect();
-            const footerHeight = () => document.querySelector('.bottom-hud').getBoundingClientRect().height;
-            const result = { footerBefore: footerHeight() };
-            document.getElementById('keyboardToggle').click();
-            await new Promise((resolve) => setTimeout(resolve, 300));
-            result.footerAfter = footerHeight();
-            result.keyboardVisible = !document.getElementById('onscreenKeyboard').hidden;
-            const afterRect = activeScreenRect();
-            result.terminalAfterWidth = afterRect.width;
-            result.terminalAfterHeight = afterRect.height;
-
-            const isPressed = (code) => document.querySelector(\`#onscreenKeyboard [data-code="\${code}"]\`).classList.contains('is-pressed');
-            const dispatch = (type, code, metaKey = false) => document.dispatchEvent(new KeyboardEvent(type, { code, metaKey, bubbles: true, cancelable: true }));
-
-            // Plain keydown -> keyup: the key lights up, then clears immediately.
-            dispatch('keydown', 'KeyA');
-            result.keyAPressedAfterKeydown = isPressed('KeyA');
-
-            const keyboardRect = document.getElementById('onscreenKeyboard').getBoundingClientRect();
-            result.keyboardRect = {
-              x: Math.round(keyboardRect.left), y: Math.round(keyboardRect.top),
-              width: Math.round(keyboardRect.width), height: Math.round(keyboardRect.height)
-            };
-            return result;
-          })()`);
-          // Crop while KeyA is still lit — the most informative single frame:
-          // full row layout plus a live highlight, shot before the keyup
-          // below clears it.
-          if (keyboardToggleDiagnostics.keyboardVisible && keyboardToggleDiagnostics.keyboardRect) {
-            const keyboardShotPath = path.join(os.tmpdir(), 'edex-ui-bk-onscreen-keyboard.png');
-            fs.writeFileSync(keyboardShotPath, (await window.webContents.capturePage(keyboardToggleDiagnostics.keyboardRect)).toPNG());
-            console.log(`On-screen keyboard screenshot: ${keyboardShotPath}`);
-          }
-          const keyboardCloseDiagnostics = await window.webContents.executeJavaScript(`(async () => {
-            const isPressed = (code) => document.querySelector(\`#onscreenKeyboard [data-code="\${code}"]\`).classList.contains('is-pressed');
-            const dispatch = (type, code, metaKey = false) => document.dispatchEvent(new KeyboardEvent(type, { code, metaKey, bubbles: true, cancelable: true }));
-            const footerHeight = () => document.querySelector('.bottom-hud').getBoundingClientRect().height;
-            const result = {};
-
-            dispatch('keyup', 'KeyA');
-            result.keyAPressedAfterKeyup = isPressed('KeyA');
-
-            // Cmd+C with NO matching keyup — macOS can swallow it entirely for a
-            // chorded key, so the only way the highlight ever clears is the
-            // ~1s safety-net timer in handleKeyboardVisualizerKeydown.
-            dispatch('keydown', 'KeyC', true);
-            result.keyCPressedAfterChordedKeydown = isPressed('KeyC');
-            await new Promise((resolve) => setTimeout(resolve, 1_300));
-            result.keyCPressedAfterSafetyTimeout = isPressed('KeyC');
-
-            document.getElementById('keyboardToggle').click();
-            await new Promise((resolve) => setTimeout(resolve, 300));
-            result.footerRestored = footerHeight();
-            result.keyboardHiddenAfterRestore = document.getElementById('onscreenKeyboard').hidden;
-            return result;
-          })()`);
-          Object.assign(keyboardToggleDiagnostics, keyboardCloseDiagnostics);
-          if (!keyboardToggleDiagnostics.keyboardVisible
-            || keyboardToggleDiagnostics.footerAfter < keyboardToggleDiagnostics.footerBefore + 60
-            || keyboardToggleDiagnostics.terminalAfterWidth < minimumVisualTerminalWidthWithFilesPanel
-            || keyboardToggleDiagnostics.terminalAfterHeight < 100
-            || Math.abs(keyboardToggleDiagnostics.footerRestored - keyboardToggleDiagnostics.footerBefore) > 2
-            || !keyboardToggleDiagnostics.keyboardHiddenAfterRestore) {
-            throw new Error('Keyboard toggle did not grow the footer, keep the terminal usable, or restore cleanly');
-          }
-          if (!keyboardToggleDiagnostics.keyAPressedAfterKeydown || keyboardToggleDiagnostics.keyAPressedAfterKeyup
-            || !keyboardToggleDiagnostics.keyCPressedAfterChordedKeydown || keyboardToggleDiagnostics.keyCPressedAfterSafetyTimeout) {
-            throw new Error('Key highlight did not light on keydown, clear on keyup, or self-clear after a ⌘-chorded keydown with no keyup');
-          }
           const screenshotPath = path.join(
             os.tmpdir(),
             `edex-ui-bk-phase14-${visualTestWidth}x${visualTestHeight}${app.isPackaged ? '-packaged' : forceOfflineTest ? '-offline' : ''}.png`
@@ -1032,4 +965,4 @@ function runVisualTest(window, context) {
     });
 }
 
-module.exports = { setupFixtures, runVisualTest };
+module.exports = { setupFixtures, runVisualTest, waitForRendererCondition };

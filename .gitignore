@@ -2,6 +2,7 @@ node_modules/
 dist/
 out/
 build/*
+!build/entitlements.mac.plist
 !build/icon-draft.png
 !build/icon.icns
 !build/icon-512.png

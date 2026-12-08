@@ -7,9 +7,9 @@ const globals = require('globals');
 // modules) — see src/renderer/index.html. Six of them (theme.js,
 // telemetry-ui.js, terminal-panes.js, file-browser.js, panel-resizer.js,
 // renderer.js) declare top-level functions/consts that other renderer
-// scripts call as bare globals; the other three (assistant-ui.js,
-// filesystem-ui.js, theme-ui.js) wrap everything in an IIFE and only ever
-// *consume* those globals.
+// scripts call as bare globals; the others (settings-ui.js, filesystem-ui.js,
+// theme-ui.js, ssh-launcher.js, actions.js, tabs.js) wrap everything in an
+// IIFE and only ever *consume* those globals.
 //
 // This is the full cross-file surface. Each "owner" file below gets this
 // list MINUS its own names — for sourceType:'script', a file's top-level
@@ -29,15 +29,15 @@ const rendererSharedGlobals = {
   TERMINAL_COLORS: 'readonly',
   TERMINAL_FONTS: 'readonly',
   THEME_STORAGE_KEY: 'readonly',
+  WORKSPACE_SESSION_STORAGE_KEY: 'readonly',
+  WORKSPACE_SESSION_VERSION: 'readonly',
   accentById: 'readonly',
-  activeSessionId: 'readonly',
-  activeTabId: 'readonly',
   applyHudTokens: 'readonly',
+  isDarwinPlatform: 'readonly',
   applyPlatformShortcutGlyphs: 'readonly',
   applySelectionClasses: 'readonly',
   applyTerminalAppearance: 'readonly',
   applyTheme: 'readonly',
-  audioContext: 'readonly',
   beginFileRename: 'readonly',
   beginSplitterDrag: 'readonly',
   beginTTYRename: 'readonly',
@@ -62,14 +62,12 @@ const rendererSharedGlobals = {
   createPanelResizer: 'readonly',
   createSplitter: 'readonly',
   createTerminalSession: 'readonly',
-  createTerminalTab: 'readonly',
   currentDirectoryPath: 'readonly',
   currentTheme: 'readonly',
   dropTestMarker: 'readonly',
   dropTestMime: 'readonly',
   dropTestOutput: 'readonly',
   droppedFilePaths: 'readonly',
-  ensureAudioContext: 'readonly',
   enterPaneZoom: 'readonly',
   exitPaneZoom: 'readonly',
   fileBrowserBusy: 'readonly',
@@ -104,6 +102,7 @@ const rendererSharedGlobals = {
   formatRate: 'readonly',
   formatUptime: 'readonly',
   getFileBrowserMode: 'readonly',
+  getPasteWarningSessionId: 'readonly',
   getTerminalSearchSessionId: 'readonly',
   getTtyContextSessionId: 'readonly',
   getTtyRenameSessionId: 'readonly',
@@ -113,7 +112,6 @@ const rendererSharedGlobals = {
   handleCommandCompleted: 'readonly',
   handleFileBrowserKeydown: 'readonly',
   handleRowSelection: 'readonly',
-  handleTerminalExit: 'readonly',
   handleTerminalPasteCapture: 'readonly',
   hasFileDrag: 'readonly',
   hideFileContextMenu: 'readonly',
@@ -135,7 +133,6 @@ const rendererSharedGlobals = {
   imagePreviewPath: 'readonly',
   imagePreviewRequestToken: 'readonly',
   imagePreviewTimer: 'readonly',
-  initializeAudio: 'readonly',
   initializeBoot: 'readonly',
   initializeControls: 'readonly',
   initializeFileBrowser: 'readonly',
@@ -159,9 +156,6 @@ const rendererSharedGlobals = {
   listeners: 'readonly',
   loadWebglAddon: 'readonly',
   matchesFileFilter: 'readonly',
-  maxTerminalSessions: 'readonly',
-  nextSessionNumber: 'readonly',
-  nextTabNumber: 'readonly',
   normalizeTheme: 'readonly',
   numeric: 'readonly',
   openFileEntry: 'readonly',
@@ -172,11 +166,14 @@ const rendererSharedGlobals = {
   paneZoomPath: 'readonly',
   panelDropTestMarker: 'readonly',
   parseOsc7Cwd: 'readonly',
+  persistableTerminalCwd: 'readonly',
+  shouldPersistTerminalCwd: 'readonly',
   parseOsc52Clipboard: 'readonly',
+  createWorkspaceLibrary: 'readonly',
+  parseWorkspaceSession: 'readonly',
+  pasteClipboardImage: 'readonly',
   pasteWarningSessionId: 'readonly',
   pasteWarningText: 'readonly',
-  playCommandCompleteSound: 'readonly',
-  playInputSound: 'readonly',
   positionImagePreview: 'readonly',
   positionTTYOverlay: 'readonly',
   positionTerminalSearchBar: 'readonly',
@@ -191,9 +188,9 @@ const rendererSharedGlobals = {
   reconcileImagePreviewRow: 'readonly',
   recordSystemVisibilityState: 'readonly',
   refreshFileBrowser: 'readonly',
+  registerFileBrowserActions: 'readonly',
   removeBootListeners: 'readonly',
   removePaneContainer: 'readonly',
-  removeTerminalTab: 'readonly',
   renderConnections: 'readonly',
   renderCoreLoads: 'readonly',
   renderCurrentFileBrowserResult: 'readonly',
@@ -203,16 +200,17 @@ const rendererSharedGlobals = {
   renderProcesses: 'readonly',
   renderTabLabel: 'readonly',
   renderTerminalTabLabel: 'readonly',
-  rendererShuttingDown: 'readonly',
   resetTTYName: 'readonly',
   resumeLiveFileBrowser: 'readonly',
   runFileContextAction: 'readonly',
   runFileOperation: 'readonly',
   runTerminalSearch: 'readonly',
+  sanitizeWorkspaceSession: 'readonly',
   saveTheme: 'readonly',
   scheduleImagePreview: 'readonly',
   secondaryPlatformModifier: 'readonly',
   selectableEntries: 'readonly',
+  serializeWorkspaceSession: 'readonly',
   setFileDropTarget: 'readonly',
   setFileOperationStatus: 'readonly',
   setFileSelection: 'readonly',
@@ -222,6 +220,7 @@ const rendererSharedGlobals = {
   setStackedMeter: 'readonly',
   setSystemGroupVisible: 'readonly',
   setWarningState: 'readonly',
+  showClipboardToast: 'readonly',
   showFileContextMenu: 'readonly',
   showHiddenFiles: 'readonly',
   showImagePreviewImage: 'readonly',
@@ -233,7 +232,6 @@ const rendererSharedGlobals = {
   smokeOutput: 'readonly',
   sortFileEntries: 'readonly',
   sortProcesses: 'readonly',
-  soundEnabled: 'readonly',
   sparklinePoints: 'readonly',
   splitActivePane: 'readonly',
   splitPaneContainer: 'readonly',
@@ -241,9 +239,6 @@ const rendererSharedGlobals = {
   stopFileBrowserPolling: 'readonly',
   stopFileBrowserWatching: 'readonly',
   storageKeys: 'readonly',
-  switchTerminalSession: 'readonly',
-  switchTerminalTab: 'readonly',
-  tabSessions: 'readonly',
   telemetryHistory: 'readonly',
   terminalAppearance: 'readonly',
   terminalColorById: 'readonly',
@@ -253,8 +248,6 @@ const rendererSharedGlobals = {
   terminalSearchDecorations: 'readonly',
   terminalSearchOptions: 'readonly',
   terminalSearchSessionId: 'readonly',
-  terminalSessions: 'readonly',
-  terminalTabs: 'readonly',
   terminalTheme: 'readonly',
   testMode: 'readonly',
   themedTerminalPalette: 'readonly',
@@ -262,7 +255,6 @@ const rendererSharedGlobals = {
   toggleDotfiles: 'readonly',
   toggleFileFilter: 'readonly',
   toggleScanlines: 'readonly',
-  toggleSound: 'readonly',
   toggleSystemGroup: 'readonly',
   transferSelection: 'readonly',
   trashSelection: 'readonly',
@@ -273,12 +265,9 @@ const rendererSharedGlobals = {
   updateFileBrowserMode: 'readonly',
   updateFileStatusBar: 'readonly',
   updateScanlines: 'readonly',
-  updateShellStatus: 'readonly',
   updateSortIndicators: 'readonly',
-  updateSound: 'readonly',
   updateTerminalMetadata: 'readonly',
   updateTerminalSearchCount: 'readonly',
-  visibleSessions: 'readonly',
   writeSetting: 'readonly',
   zoomedSessionId: 'readonly'
 };
@@ -316,7 +305,7 @@ const rendererRules = {
 
 module.exports = [
   {
-    ignores: ['node_modules/**', 'dist/**', 'coverage/**']
+    ignores: ['node_modules/**', 'dist/**', 'coverage/**', 'src/renderer/editor.bundle.js']
   },
   js.configs.recommended,
   {
@@ -326,19 +315,28 @@ module.exports = [
       ecmaVersion: 'latest',
       globals: {
         ...rendererEnvGlobals,
-        ...withoutOwn('applyPlatformShortcutGlyphs', 'primaryModifier', 'quoteShellPath', 'secondaryPlatformModifier')
+        ...withoutOwn('isDarwinPlatform', 'applyPlatformShortcutGlyphs', 'primaryModifier', 'quoteShellPath', 'secondaryPlatformModifier')
       }
     },
     rules: rendererRules
   },
   {
-    files: ['src/renderer/osc7-cwd.js'],
+    files: ['src/renderer/herdr-workers.js'],
+    languageOptions: {
+      sourceType: 'script',
+      ecmaVersion: 'latest',
+      globals: { ...rendererEnvGlobals, ...withoutOwn('createHerdrWorkerRegistry', 'herdrWorkerLabel') }
+    },
+    rules: rendererRules
+  },
+  {
+    files: ['src/renderer/osc7-cwd.js', 'src/renderer/agent-status.js', 'src/renderer/agent-names.js', 'src/renderer/browser-split.js'],
     languageOptions: {
       sourceType: 'script',
       ecmaVersion: 'latest',
       globals: {
         ...rendererEnvGlobals,
-        ...withoutOwn('parseOsc7Cwd')
+        ...withoutOwn('parseOsc7Cwd', 'persistableTerminalCwd', 'shouldPersistTerminalCwd')
       }
     },
     rules: rendererRules
@@ -351,6 +349,21 @@ module.exports = [
       globals: {
         ...rendererEnvGlobals,
         ...withoutOwn('parseOsc52Clipboard')
+      }
+    },
+    rules: rendererRules
+  },
+  {
+    files: ['src/renderer/workspace-session.js'],
+    languageOptions: {
+      sourceType: 'script',
+      ecmaVersion: 'latest',
+      globals: {
+        ...rendererEnvGlobals,
+        ...withoutOwn(
+          'WORKSPACE_SESSION_STORAGE_KEY', 'WORKSPACE_SESSION_VERSION',
+          'createWorkspaceLibrary', 'parseWorkspaceSession', 'sanitizeWorkspaceSession', 'serializeWorkspaceSession'
+        )
       }
     },
     rules: rendererRules
@@ -403,11 +416,11 @@ module.exports = [
           'PASTE_PREVIEW_LINES', 'beginSplitterDrag', 'beginTTYRename', 'closeActivePane',
           'closeTTYSession', 'closeTerminalSearch', 'commitTTYRename', 'confirmPasteWarning',
           'createPaneChip', 'createSplitter', 'enterPaneZoom', 'exitPaneZoom', 'focusPaneInDirection',
-          'getTerminalSearchSessionId', 'getTtyContextSessionId', 'getTtyRenameSessionId',
+          'getPasteWarningSessionId', 'getTerminalSearchSessionId', 'getTtyContextSessionId', 'getTtyRenameSessionId',
           'getZoomedSessionId', 'handleTerminalPasteCapture', 'hidePasteWarning', 'hideTTYContextMenu',
           'hideTTYRename', 'initializePasteWarning', 'initializeTTYContextMenu',
           'initializeTerminalSearch', 'openTerminalSearch', 'paneLabel', 'paneZoomPath',
-          'pasteWarningSessionId', 'pasteWarningText', 'positionTTYOverlay',
+          'pasteClipboardImage', 'pasteWarningSessionId', 'pasteWarningText', 'positionTTYOverlay',
           'positionTerminalSearchBar', 'removePaneContainer', 'renderPaneChips', 'renderTabLabel',
           'renderTerminalTabLabel', 'resetTTYName', 'runTerminalSearch', 'showPasteWarning',
           'showTTYContextMenu', 'splitActivePane', 'splitPaneContainer', 'terminalSearchDecorations',
@@ -447,7 +460,7 @@ module.exports = [
           'setFileOperationStatus', 'setFileSelection', 'showFileContextMenu', 'showHiddenFiles',
           'showImagePreviewImage', 'showImagePreviewMessage', 'sortFileEntries',
           'startFileBrowserPolling', 'stopFileBrowserPolling', 'stopFileBrowserWatching',
-          'toggleDotfiles', 'toggleFileFilter',
+          'registerFileBrowserActions', 'toggleDotfiles', 'toggleFileFilter',
           'transferSelection', 'trashSelection', 'updateDotfilesState', 'updateFileBrowserMode',
           'updateFileStatusBar', 'updateSortIndicators'
         )
@@ -475,34 +488,36 @@ module.exports = [
       globals: {
         ...rendererEnvGlobals,
         ...withoutOwn(
-          'activeSessionId', 'activeTabId', 'applyTerminalAppearance', 'audioContext', 'bootActive',
-          'bootTimer', 'clearFileDropTarget', 'createTerminalSession', 'createTerminalTab',
-          'dropTestMarker', 'dropTestMime', 'dropTestOutput', 'droppedFilePaths', 'ensureAudioContext',
-          'fileDragDepth', 'finishBoot', 'fitActiveTerminal', 'fitSession', 'focusTerminal',
-          'handleBootClick', 'handleBootInput', 'handleCommandCompleted', 'handleTerminalExit',
-          'hasFileDrag', 'initializeAudio', 'initializeBoot', 'initializeControls',
-          'initializeFileDrop', 'initializeTerminal', 'insertDroppedPaths', 'internalFilePathMime',
-          'isSmokeTest', 'isTypingInForeignInput', 'isVisualTest', 'loadWebglAddon',
-          'maxTerminalSessions', 'nextSessionNumber', 'nextTabNumber', 'paneResizeObserver',
-          'panelDropTestMarker', 'playCommandCompleteSound', 'playInputSound',
-          'readSetting', 'recordSystemVisibilityState', 'removeBootListeners', 'removeTerminalTab',
-          'rendererShuttingDown', 'setFileDropTarget', 'setSystemGroupVisible', 'smokeCompleted',
-          'smokeMarker', 'smokeOutput', 'soundEnabled', 'storageKeys', 'switchTerminalSession',
-          'switchTerminalTab', 'tabSessions', 'terminalFitFrame', 'terminalFocusRequested',
-          'terminalSessions', 'terminalTabs', 'terminalTheme', 'testMode', 'themedTerminalPalette',
-          'toggleScanlines', 'toggleSound', 'toggleSystemGroup', 'updateScanlines',
-          'updateShellStatus', 'updateSound', 'updateTerminalMetadata', 'visibleSessions',
-          'writeSetting'
+          'applyTerminalAppearance', 'bootActive', 'bootTimer', 'clearFileDropTarget',
+          'createTerminalSession', 'dropTestMarker', 'dropTestMime', 'dropTestOutput',
+          'droppedFilePaths', 'fileDragDepth', 'finishBoot', 'fitActiveTerminal',
+          'fitSession', 'focusTerminal', 'handleBootClick', 'handleBootInput',
+          'handleCommandCompleted', 'hasFileDrag', 'initializeBoot',
+          'initializeControls', 'initializeFileDrop', 'initializeTerminal', 'insertDroppedPaths',
+          'internalFilePathMime', 'isSmokeTest', 'isTypingInForeignInput', 'isVisualTest',
+          'loadWebglAddon', 'paneResizeObserver', 'panelDropTestMarker', 'readSetting',
+          'recordSystemVisibilityState', 'removeBootListeners',
+          'setFileDropTarget', 'setSystemGroupVisible', 'showClipboardToast', 'smokeCompleted',
+          'smokeMarker', 'smokeOutput', 'storageKeys', 'terminalFitFrame',
+          'terminalFocusRequested', 'terminalTheme', 'testMode', 'themedTerminalPalette',
+          'toggleScanlines', 'toggleSystemGroup', 'updateScanlines',
+          'updateTerminalMetadata', 'writeSetting'
         )
       }
     },
     rules: rendererRules
   },
   {
-    // assistant-ui.js, filesystem-ui.js and theme-ui.js each wrap their whole
-    // body in an IIFE — they only ever *consume* the shared renderer
-    // globals, never declare any of them, so no filtering needed here.
-    files: ['src/renderer/assistant-ui.js', 'src/renderer/filesystem-ui.js', 'src/renderer/theme-ui.js'],
+    // settings-ui.js, filesystem-ui.js, theme-ui.js, ssh-launcher.js,
+    // actions.js and tabs.js each wrap their whole body in an IIFE — they only
+    // ever *consume* the shared renderer globals, never declare any of them, so
+    // no filtering needed here. actions.js / tabs.js expose window.actionsApi /
+    // window.tabsApi instead (like window.themeApi), so their former bare
+    // globals (terminalSessions, activeSessionId, ...) are no longer declared.
+    files: [
+      'src/renderer/settings-ui.js', 'src/renderer/agent-environment-settings.js', 'src/renderer/filesystem-ui.js', 'src/renderer/theme-ui.js', 'src/renderer/windows-tasks.js', 'src/renderer/pane-move.js',
+      'src/renderer/herdr-sessions.js', 'src/renderer/source-control.js', 'src/renderer/workspace-tools.js', 'src/renderer/provider-settings.js', 'src/renderer/chat-format.js', 'src/renderer/agent-icons.js', 'src/renderer/project-search.js', 'src/renderer/command-palette.js', 'src/renderer/ssh-launcher.js', 'src/renderer/actions.js', 'src/renderer/tabs.js', 'src/renderer/workspaces-ui.js'
+    ],
     languageOptions: {
       sourceType: 'script',
       ecmaVersion: 'latest',

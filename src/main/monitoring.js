@@ -2,8 +2,9 @@
 
 // System telemetry collection — CPU/RAM/disk/network/processes via
 // `systeminformation` (cross-platform) plus a few macOS-only CLI shell-outs
-// (ioreg for GPU, top for per-process energy impact; lsof for connections is
-// used on Linux too when it happens to be installed). Everything macOS-only
+// (ioreg for GPU, top for per-process energy impact, osascript for the
+// purgeable-aware volume capacity; lsof for connections is used on Linux too
+// when it happens to be installed). Everything macOS-only
 // degrades to "unavailable" on Linux (see IS_DARWIN/LSOF_PATH below) rather
 // than failing loudly — Phase E3 is what actually exercises that path, in
 // the Docker image (node:22-slim has none of ioreg/top/lsof). Pure Node, no
@@ -51,7 +52,43 @@ const PUBLIC_IP_CACHE_MS = 5 * 60 * 1_000;
 const PUBLIC_IP_TIMEOUT_MS = 3_000;
 const PUBLIC_IP_ENDPOINT = 'https://api.ipify.org';
 
+// macOS disagrees with `df` about the same volume: APFS local snapshots (Time
+// Machine) and other purgeable blocks are counted as used by `df`, while System
+// Settings / Control Center add them to the free side through
+// NSURLVolumeAvailableCapacityForImportantUsageKey. That key is the only way to
+// get macOS's own figure without a native module, so it is read through JXA
+// (~100 ms, mounted path passed as an argument — never interpolated into the
+// script). Purgeable space changes slowly, so one answer is shared by every
+// monitoring session for MAC_CAPACITY_CACHE_MS. Any failure (older macOS, a
+// non-APFS volume, a missing osascript) returns null and collectDiskMetric
+// falls back to the `df` numbers.
+const OSASCRIPT_PATH = '/usr/bin/osascript';
+const MAC_CAPACITY_CACHE_MS = 30_000;
+const MAC_CAPACITY_SCRIPT = [
+  'function run(argv) {',
+  '  ObjC.import("Foundation");',
+  '  var out = { total: -1, available: -1, important: -1 };',
+  '  try {',
+  '    var url = $.NSURL.fileURLWithPath(argv[0]);',
+  '    var keys = $(["NSURLVolumeTotalCapacityKey", "NSURLVolumeAvailableCapacityKey", "NSURLVolumeAvailableCapacityForImportantUsageKey"]);',
+  '    var error = Ref();',
+  '    var values = url.resourceValuesForKeysError(keys, error);',
+  '    if (values && !values.isNil()) {',
+  '      var read = function (key) {',
+  '        var value = values.objectForKey(key);',
+  '        return value && !value.isNil() ? value.doubleValue : -1;',
+  '      };',
+  '      out.total = read("NSURLVolumeTotalCapacityKey");',
+  '      out.available = read("NSURLVolumeAvailableCapacityKey");',
+  '      out.important = read("NSURLVolumeAvailableCapacityForImportantUsageKey");',
+  '    }',
+  '  } catch { }',
+  '  return JSON.stringify(out);',
+  '}'
+].join('\n');
+
 const publicIpCache = { value: null, expiresAt: 0, inFlight: null };
+const macCapacityCache = { mount: null, value: null, expiresAt: 0 };
 
 async function activeNetworkInterface() {
   const interfaces = await si.networkInterfaces();
@@ -157,9 +194,58 @@ function selectPrimaryDisk(fileSystems) {
   return fileSystems.find((disk) => disk.mount === '/') || fileSystems[0];
 }
 
+async function collectMacVolumeCapacity(mount) {
+  if (!IS_DARWIN || typeof mount !== 'string' || !mount.startsWith('/')) return null;
+  const now = Date.now();
+  if (macCapacityCache.value && macCapacityCache.mount === mount && macCapacityCache.expiresAt > now) {
+    return macCapacityCache.value;
+  }
+
+  const stdout = await runCommand(OSASCRIPT_PATH, ['-l', 'JavaScript', '-e', MAC_CAPACITY_SCRIPT, mount], 3_000);
+  let parsed;
+  try {
+    parsed = JSON.parse(stdout);
+  } catch {
+    return null;
+  }
+  const totalBytes = finiteNumber(parsed?.total, -1);
+  const availableBytes = finiteNumber(parsed?.available, -1);
+  const importantBytes = finiteNumber(parsed?.important, -1);
+  if (totalBytes <= 0 || importantBytes < 0) return null;
+
+  const value = { totalBytes, availableBytes: Math.max(availableBytes, 0), importantBytes };
+  macCapacityCache.mount = mount;
+  macCapacityCache.value = value;
+  macCapacityCache.expiresAt = now + MAC_CAPACITY_CACHE_MS;
+  return value;
+}
+
+// Shared shape for both sources: `used` is always derived from total −
+// available, so a percentage can never contradict the two byte figures the HUD
+// prints next to it.
+function diskMetric(mount, totalBytes, availableBytes) {
+  const total = Math.max(finiteNumber(totalBytes, 0), 0);
+  const available = Math.min(Math.max(finiteNumber(availableBytes, 0), 0), total);
+  const used = Math.max(total - available, 0);
+  return {
+    mount: safeLabel(mount, 'N/A', 32),
+    usedBytes: used,
+    availableBytes: available,
+    totalBytes: total,
+    usePercent: total > 0 ? clampPercent((used / total) * 100) : null
+  };
+}
+
 async function collectDiskMetric() {
   const disk = selectPrimaryDisk(await si.fsSize());
   if (!disk) throw new Error('No file system data');
+
+  const capacity = await collectMacVolumeCapacity(disk.mount).catch(() => null);
+  if (capacity) {
+    // Free space as macOS reports it (purgeable included); never less than
+    // what `df` already considers free.
+    return diskMetric(disk.mount, capacity.totalBytes, Math.max(capacity.importantBytes, capacity.availableBytes));
+  }
 
   return {
     mount: safeLabel(disk.mount, 'N/A', 32),
@@ -491,5 +577,7 @@ async function collectMonitoringSample(session) {
 module.exports = {
   MONITOR_INTERVAL_MS,
   createMonitoringSession,
-  collectMonitoringSample
+  collectMonitoringSample,
+  selectPrimaryDisk,
+  diskMetric
 };

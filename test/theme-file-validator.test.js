@@ -2,7 +2,7 @@
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { validateThemeFile, isRgbTriplet } = require('../src/main/theme-file-validator');
+const { validateThemeFile, isRgbTriplet, normalizeAppearance } = require('../src/main/theme-file-validator');
 
 const VALID_ACCENT = { cyan: [210, 20, 20], cyanBright: [255, 130, 110], cyanDim: [110, 10, 10] };
 
@@ -80,4 +80,29 @@ test('validateThemeFile rejects a malformed terminalColor block without touching
   assert.equal(validateThemeFile({
     name: 'X', accent: VALID_ACCENT, terminalColor: { foreground: [1, 2, 300], cursor: [1, 2, 3] }
   }), null);
+});
+
+test('appearance JSON keeps supported design tokens, clamps ranges and drops unknown CSS', () => {
+  assert.deepEqual(normalizeAppearance({
+    style: 'signal', uiFont: 'mona', proseFont: 'chakra', displayFont: 'orbitron',
+    codeFont: 'geist', terminalFont: 'jetbrains', panelRadius: 99, controlRadius: -4,
+    panelOpacity: 55.4, borderOpacity: 62, glowStrength: 0, labelCase: 'original',
+    grid: false, brackets: true, terminalScrollback: 50_000, unknown: 'url(evil.css)'
+  }), {
+    style: 'signal', uiFont: 'mona', proseFont: 'chakra', displayFont: 'orbitron',
+    codeFont: 'geist', terminalFont: 'jetbrains', panelRadius: 24, controlRadius: 0,
+    panelOpacity: 55, borderOpacity: 62, glowStrength: 0, labelCase: 'original',
+    grid: false, brackets: true, terminalScrollback: 50_000
+  });
+  assert.equal(normalizeAppearance(null), null);
+  assert.equal(normalizeAppearance([]), null);
+});
+
+test('validateThemeFile exposes a validated appearance preset', () => {
+  const result = validateThemeFile({
+    name: 'Soft', accent: VALID_ACCENT,
+    appearance: { style: 'signal', panelRadius: 14, controlRadius: 9, grid: false }
+  });
+  assert.deepEqual(result.appearance, { style: 'signal', panelRadius: 14, controlRadius: 9, grid: false });
+  assert.equal(validateThemeFile({ name: 'Bad', accent: VALID_ACCENT, appearance: [] }), null);
 });

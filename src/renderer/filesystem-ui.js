@@ -1,6 +1,7 @@
 'use strict';
 
 (() => {
+  const FILES_OPEN_KEY = 'edex.sidebar.filesOpen.v1';
   const FILES_WIDTH_KEY = 'edex.files.width.v1';
   const FILES_DEFAULT_WIDTH = 390;
   const FILES_MIN_WIDTH = 300;
@@ -22,7 +23,7 @@
 
   const elements = Object.fromEntries([
     'filesGroupToggle', 'filesGroupState', 'filesPanel', 'filesClose', 'filesResizer',
-    'assistantPanel', 'fileList', 'fileListColumns', 'fileViewSwitch'
+    'fileList', 'fileListColumns', 'fileViewSwitch'
   ].map((id) => [id, document.getElementById(id)]));
 
   if (!elements.filesPanel || !elements.filesResizer) return;
@@ -38,21 +39,18 @@
     panel: elements.filesPanel,
     resizer: elements.filesResizer,
     workspace: document.querySelector('.workspace'),
-    // Unlike the assistant panel, a hidden FILES panel must not reclaim
-    // width on a window resize while it's closed.
     skipResizeWhenHidden: true
   });
 
   function openFilesPanel() {
-    if (elements.assistantPanel && !elements.assistantPanel.hidden) {
-      document.getElementById('assistantClose')?.click();
-    }
+    if (!document.body.classList.contains('system-group-hidden')) setSystemGroupVisible(false);
     filesResizer.applyPreferredWidth();
     elements.filesPanel.hidden = false;
     elements.filesGroupToggle.setAttribute('aria-expanded', 'true');
     elements.filesGroupToggle.setAttribute('aria-pressed', 'true');
     elements.filesGroupToggle.classList.add('is-on');
     elements.filesGroupState.textContent = 'ON';
+    writeSetting(FILES_OPEN_KEY, true);
     document.body.dataset.filesPanelOpen = 'true';
     document.body.dataset.filesToggleCount = String((Number(document.body.dataset.filesToggleCount) || 0) + 1);
     requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
@@ -66,6 +64,7 @@
     elements.filesGroupToggle.setAttribute('aria-pressed', 'false');
     elements.filesGroupToggle.classList.remove('is-on');
     elements.filesGroupState.textContent = 'OFF';
+    writeSetting(FILES_OPEN_KEY, false);
     document.body.dataset.filesPanelOpen = 'false';
     document.body.dataset.filesToggleCount = String((Number(document.body.dataset.filesToggleCount) || 0) + 1);
     // No point holding an fs.watch open on a directory nobody's looking at.
@@ -79,12 +78,6 @@
 
   elements.filesGroupToggle.addEventListener('click', toggleFilesPanel);
   elements.filesClose?.addEventListener('click', closeFilesPanel);
-
-  if (elements.assistantPanel) {
-    new MutationObserver(() => {
-      if (!elements.assistantPanel.hidden && !elements.filesPanel.hidden) closeFilesPanel();
-    }).observe(elements.assistantPanel, { attributes: true, attributeFilter: ['hidden'] });
-  }
 
   function readViewMode() {
     try {
@@ -119,4 +112,11 @@
 
   applyViewMode(readViewMode());
   filesResizer.initialize();
+  // FILES nie jest już widokiem użytkownika (wariant A): zapisany stan
+  // otwartego panelu przywracamy wyłącznie w trybach e2e, które nadal
+  // testują file-browser.js. Na starcie zwykłej aplikacji panel zostaje
+  // ukryty, a ⌘2 przełącza OBSZARY.
+  const isAutomatedTest = new URLSearchParams(window.location.search).has('test');
+  if (isAutomatedTest && readSetting(FILES_OPEN_KEY)) openFilesPanel();
+  else if (readSetting('edex.sidebar.systemHidden.v1')) setSystemGroupVisible(false);
 })();

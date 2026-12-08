@@ -1,0 +1,41 @@
+#!/usr/bin/env node
+'use strict';
+const http = require('node:http');
+const args = process.argv.slice(2);
+const usage = 'eb-browser open URL | read | screenshot > obraz.png | click CSS | click-at X Y | scroll PIXELE [CSS] | key Enter | type TEKST | fill CSS WARTOŚĆ';
+const arity = new Map([['open', [1]], ['read', [0]], ['screenshot', [0]], ['click', [1]], ['click-at', [2]], ['scroll', [1, 2]], ['type', [1]], ['key', [1]], ['fill', [2]]]);
+if (args[0] === 'codex') {
+  if (!process.env.EDEX_AI_SOCKET || !process.env.EDEX_BROWSER_SESSION) {
+    console.error('Uruchom eb-browser codex w terminalu EBARTNET-UI.');
+    process.exit(2);
+  }
+  const server = require('node:path').join(__dirname, 'eb-browser-mcp');
+  const result = require('node:child_process').spawnSync('codex', [
+    '--no-daemon',
+    '-c', 'mcp_servers.eb_tab.command=' + JSON.stringify(server),
+    '-c', 'mcp_servers.eb_tab.env_vars=["EDEX_AI_SOCKET","EDEX_BROWSER_SESSION"]',
+    ...args.slice(1)
+  ], { stdio: 'inherit' });
+  if (result.error) console.error(result.error.message);
+  process.exit(result.status ?? 1);
+}
+if (args[0] === '--help') { console.log(usage + '\neb-browser codex [argumenty Codex] — uruchom Codex z narzędziami MCP karty'); process.exit(0); }
+if (!process.env.EDEX_AI_SOCKET || !process.env.EDEX_BROWSER_SESSION || !arity.get(args[0])?.includes(args.length - 1)) {
+  console.error(usage);
+  process.exit(2);
+}
+if (args[0] === 'scroll') args.splice(1, 2, args[2] || '', args[1]);
+const request = http.request({ socketPath: process.env.EDEX_AI_SOCKET, path:'/browser', method:'POST',
+  headers:{ 'x-edex-browser-session':process.env.EDEX_BROWSER_SESSION } }, response => {
+  if (response.statusCode !== 200) process.exitCode = 1;
+  if (response.statusCode === 200 && args[0] === 'screenshot') {
+    let encoded = '';
+    response.setEncoding('utf8');
+    response.on('data', chunk => { encoded += chunk; });
+    response.on('end', () => process.stdout.write(Buffer.from(JSON.parse(encoded), 'base64')));
+    return;
+  }
+  response.pipe(response.statusCode === 200 ? process.stdout : process.stderr);
+});
+request.on('error', error => { console.error(error.message); process.exitCode = 1; });
+request.end(JSON.stringify(args));

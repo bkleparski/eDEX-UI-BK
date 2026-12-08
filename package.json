@@ -1,9 +1,9 @@
 {
   "name": "ebartnet-ui",
-  "version": "0.4.0",
+  "version": "0.4.21",
   "private": true,
   "author": "Bartłomiej Kleparski",
-  "description": "EBARTNET-UI — a multi-platform (macOS, Linux, Windows) terminal with a Tron-inspired HUD, live telemetry, file browser and a multi-provider AI assistant.",
+  "description": "EBARTNET-UI — a macOS terminal workspace with split panes, project browsers, agent chats and live telemetry.",
   "keywords": [
     "terminal",
     "electron",
@@ -14,7 +14,7 @@
     "tron",
     "edex-ui",
     "hud",
-    "ai-assistant",
+    "local-ai",
     "ollama",
     "lm-studio",
     "openrouter"
@@ -36,20 +36,30 @@
     "start": "electron .",
     "web": "node src/server/index.js",
     "dist": "electron-builder --mac --arm64",
-    "install:app": "npm run dist && rm -rf /Applications/EBARTNET-UI.app && cp -R dist/mac-arm64/EBARTNET-UI.app /Applications/ && xattr -dr com.apple.quarantine /Applications/EBARTNET-UI.app && echo 'EBARTNET-UI zainstalowany w /Applications'",
-    "postinstall": "npm run rebuild:native",
+    "install:app": "bash scripts/update-macos.sh",
+    "publish:update:mac": "bash scripts/publish-update-macos.sh",
+    "postinstall": "node node_modules/electron/install.js && npm run rebuild:native",
     "rebuild:native": "electron-builder install-app-deps",
     "lint": "eslint .",
     "test": "npm run lint && npm run test:unit",
-    "test:unit": "node --test",
+    "test:unit": "node --test test/*.test.js test/renderer/*.test.js test/assistant/*.test.js",
     "test:providers:local": "node scripts/local-provider-check.js",
     "test:cli:local": "node scripts/local-cli-check.js",
     "test:providers:cloud": "node scripts/cloud-provider-check.js",
     "test:smoke": "EDEX_SMOKE_TEST=1 electron .",
     "test:visual": "EDEX_VISUAL_TEST=1 electron .",
-    "test:assistant-ui": "EDEX_ASSISTANT_VISUAL_TEST=1 electron .",
+    "test:tron-golden": "EDEX_VISUAL_TEST=compare electron .",
+    "test:tron-golden:update": "EDEX_VISUAL_TEST=update-golden electron .",
     "test:files": "EDEX_FILES_TEST=1 electron .",
-    "test:panes": "EDEX_PANES_TEST=1 electron ."
+    "test:panes": "EDEX_PANES_TEST=1 electron .",
+    "test:workspace-tools": "EDEX_WORKSPACE_TOOLS_TEST=1 electron .",
+    "test:workspaces": "node scripts/test-workspaces.js",
+    "test:browser-session": "node test/e2e/browser-session.js",
+    "test:update-startup": "electron test/e2e/update-startup.js",
+    "test:shortcuts": "EDEX_SHORTCUTS_TEST=1 electron .",
+    "test:storage": "EDEX_STORAGE_TEST=1 electron .",
+    "build:editor": "esbuild src/renderer/editor/preview.mjs --bundle --format=iife --global-name=filePreviewEditor --minify --legal-comments=inline --outfile=src/renderer/editor.bundle.js",
+    "test:project-preview": "node test/e2e/project-preview.js electron && node test/e2e/project-preview.js web"
   },
   "dependencies": {
     "@xterm/addon-fit": "^0.11.0",
@@ -58,14 +68,18 @@
     "@xterm/addon-webgl": "^0.19.0",
     "@xterm/xterm": "^6.0.0",
     "node-pty": "^1.1.0",
-    "systeminformation": "^5.33.1",
+    "systeminformation": "^5.33.19",
     "ws": "^8.21.3"
   },
   "devDependencies": {
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.2",
     "@eslint/js": "^10.0.1",
-    "electron": "^43.3.0",
-    "electron-builder": "^26.15.3",
-    "eslint": "^10.9.1",
+    "electron": "^43.8.6",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
+    "eslint": "^10.14.0",
     "globals": "^17.11.0"
   },
   "build": {
@@ -86,6 +100,14 @@
         "filter": [
           "ai",
           "search",
+          "eb-herdr*",
+          "eb-team",
+          "eb-delegate",
+          "eb-browser",
+          "eb-open",
+          "open",
+          "eb-browser-mcp",
+          "eb-task",
           "ai.cmd",
           "search.cmd"
         ]
@@ -94,8 +116,13 @@
         "from": "resources/shell-integration",
         "to": "shell-integration",
         "filter": [
-          "osc7-prompt.ps1"
+          "osc7-prompt.ps1",
+          "zsh/.zshenv"
         ]
+      },
+      {
+        "from": "scripts/update-macos.sh",
+        "to": "update-macos.sh"
       }
     ],
     "directories": {
@@ -103,6 +130,11 @@
       "output": "dist"
     },
     "mac": {
+      "bundleVersion": "0.4.21.41",
+      "entitlements": "build/entitlements.mac.plist",
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "EBARTNET-UI potrzebuje mikrofonu do funkcji głosowych programów uruchamianych w terminalu."
+      },
       "category": "public.app-category.developer-tools",
       "icon": "build/icon.icns",
       "identity": "-",

@@ -1,0 +1,51 @@
+.wt-dialog {
+  width: min(92vw, 760px);
+  margin: auto;
+  max-height: 90vh;
+  padding: 16px;
+  border: 1px solid color-mix(in srgb, var(--text-secondary, #888) 35%, transparent);
+  border-radius: 10px;
+  background: var(--surface-popover);
+  color: var(--text-bright, CanvasText);
+  font-family: var(--font-ui);
+  box-sizing: border-box;
+}
+.wt-dialog::backdrop { background: rgba(0, 0, 0, 0.5); }
+.wt-head, .wt-row, .wt-picker { display: flex; gap: 8px; align-items: center; }
+.wt-head { justify-content: space-between; margin-bottom: 12px; }
+.wt-head h2, .wt-grid h3 { margin: 0; font-size: 1rem; }
+.wt-grid h3 { font-size: 0.85rem; color: var(--text-secondary, GrayText); margin-bottom: 4px; }
+.wt-form { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+.wt-form label, .wt-picker label { font-size: 0.85rem; color: var(--text-secondary, GrayText); }
+.wt-dialog input, .wt-dialog select, .wt-dialog textarea {
+  font: inherit;
+  color: var(--text-bright, CanvasText);
+  background: color-mix(in srgb, var(--surface-popover) 88%, var(--text-bright, CanvasText) 12%);
+  border: 1px solid color-mix(in srgb, var(--text-secondary, #888) 40%, transparent);
+  border-radius: 6px;
+  padding: 6px 8px;
+}
+.wt-dialog textarea { width: 100%; resize: vertical; box-sizing: border-box; font-family: var(--font-mono); }
+.wt-picker { margin-bottom: 8px; }
+.wt-picker select, .wt-picker input { flex: 1; min-width: 0; }
+.wt-btn {
+  font: inherit;
+  padding: 6px 12px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--text-secondary, #888) 45%, transparent);
+  background: transparent;
+  color: var(--text-bright, CanvasText);
+  cursor: pointer;
+}
+.wt-primary { background: var(--surface-active); border-color: var(--accent); color: var(--text-bright); }
+.wt-btn:disabled { opacity: 0.55; cursor: default; }
+.wt-msg, .wt-status { margin: 0 0 8px; font-size: 0.85rem; color: var(--text-secondary, GrayText); }
+.wt-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.wt-pre {
+  margin: 0; padding: 8px; min-height: 72px; max-height: 180px; overflow: auto;
+  font: 12px/1.5 var(--font-mono); white-space: pre-wrap; word-break: break-word;
+  background: color-mix(in srgb, var(--surface-popover) 92%, var(--text-bright, CanvasText) 8%);
+  border: 1px solid color-mix(in srgb, var(--text-secondary, #888) 30%, transparent);
+  border-radius: 6px;
+}
+@media (max-width: 600px) { .wt-grid { grid-template-columns: 1fr; } }

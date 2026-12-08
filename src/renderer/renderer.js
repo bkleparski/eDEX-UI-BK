@@ -1,31 +1,37 @@
 'use strict';
 
 /* exported
-  activeSessionId, activeTabId, applyTerminalAppearance, audioContext, bootActive, bootTimer,
+  applyTerminalAppearance, bootActive, bootTimer,
   SMOKE_CLIPBOARD_BASE64, clearFileDropTarget, clipboardToastTimer, clipboardWriteCount, createTerminalSession,
-  createTerminalTab, dropTestMarker, dropTestMime,
-  dropTestOutput, droppedFilePaths, ensureAudioContext, fileDragDepth, finishBoot,
+  dropTestMarker, dropTestMime,
+  dropTestOutput, droppedFilePaths, fileDragDepth, finishBoot,
   fitActiveTerminal, fitSession, focusTerminal, handleBootClick, handleBootInput,
-  handleCommandCompleted, handleOsc52Clipboard, handleTerminalExit, hasFileDrag, initializeAudio, initializeBoot,
+  handleCommandCompleted, handleOsc52Clipboard, hasFileDrag, initializeBoot,
   initializeControls, initializeFileDrop, initializeTerminal, insertDroppedPaths,
   internalFilePathMime, isSmokeTest, isTypingInForeignInput, isVisualTest, loadWebglAddon,
-  maxTerminalSessions, nextSessionNumber, nextTabNumber, paneResizeObserver,
-  panelDropTestMarker, playCommandCompleteSound, playInputSound, readSetting,
-  recordSystemVisibilityState, removeBootListeners, removeTerminalTab, rendererShuttingDown, runSmokeClipboardCheck,
+  paneResizeObserver,
+  panelDropTestMarker, readSetting,
+  recordSystemVisibilityState, removeBootListeners, runSmokeClipboardCheck,
   setFileDropTarget, setSystemGroupVisible, showClipboardToast, smokeCompleted, smokeMarker, smokeOutput,
-  soundEnabled, storageKeys, switchTerminalSession, switchTerminalTab, tabSessions,
-  terminalFitFrame, terminalFocusRequested, terminalSessions, terminalTabs, terminalTheme,
-  testMode, themedTerminalPalette, toggleScanlines, toggleSound, toggleSystemGroup,
-  updateScanlines, updateShellStatus, updateSound, updateTerminalMetadata, visibleSessions,
-  writeSetting
+  storageKeys, discardLegacyKeyboardSetting,
+  terminalFitFrame, terminalFocusRequested, terminalTheme,
+  testMode, themedTerminalPalette, toggleScanlines, toggleSystemGroup,
+  updateScanlines, updateTerminalMetadata,
+  withAlpha, writeSetting
 */
 
 const storageKeys = Object.freeze({
   skipBoot: 'edex-ui-bk.skipBoot',
   scanlines: 'edex-ui-bk.scanlines',
-  sound: 'edex-ui-bk.sound',
-  keyboard: 'edex-ui-bk.keyboard'
 });
+
+function discardLegacyKeyboardSetting() {
+  try {
+    window.localStorage.removeItem('edex-ui-bk.keyboard');
+  } catch {
+    // A previous release may have left this setting behind.
+  }
+}
 
 // How long the OSC 52 clipboard toast stays up in the terminal heading.
 const CLIPBOARD_TOAST_MS = 2_600;
@@ -63,28 +69,59 @@ const panelDropTestMarker = "__EDEX_PANEL_DROP_OK__</private/tmp/edex-ui-bk-phas
 const dropTestMime = 'application/x-edex-ui-bk-test-paths';
 const internalFilePathMime = 'application/x-edex-ui-bk-file-path';
 
-const maxTerminalSessions = 8;
-// One entry per pty: a session is a *pane*, not a tab. Tabs own a layout tree
-// of panes, so several sessions can be visible side by side at once.
-const terminalSessions = new Map();
-const terminalTabs = new Map();
-let activeSessionId = null;
-let activeTabId = null;
-let nextSessionNumber = 1;
-let nextTabNumber = 1;
 let bootTimer;
 let bootActive = false;
 let smokeOutput = '';
 let smokeCompleted = false;
-let audioContext = null;
-let soundEnabled = false;
 let fileDragDepth = 0;
 let dropTestOutput = '';
-let rendererShuttingDown = false;
+
+// Dodaje kanał alfa do koloru #rrggbb (zwraca #rrggbbaa, zachowując 1:1
+// dotychczasowy format Trona) lub rgb(r, g, b) (zwraca rgba(r, g, b, a),
+// wymagane dla własnych motywów z theme-file-validator.js).
+function withAlpha(color, alpha) {
+  if (typeof color !== 'string' || typeof alpha !== 'number' || !Number.isFinite(alpha) || alpha < 0 || alpha > 1) {
+    return null;
+  }
+  const trimmed = color.trim();
+  if (/^#[0-9a-fA-F]{6}$/.test(trimmed)) {
+    const hexAlpha = Math.round(alpha * 255).toString(16).padStart(2, '0');
+    return `${trimmed}${hexAlpha}`;
+  }
+  const rgbMatch = trimmed.match(/^rgb\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)$/);
+  if (rgbMatch) {
+    const channels = rgbMatch.slice(1).map(Number);
+    if (channels.every((channel) => channel >= 0 && channel <= 255)) {
+      return `rgba(${channels[0]}, ${channels[1]}, ${channels[2]}, ${alpha})`;
+    }
+  }
+  return null;
+}
 
 // xterm.js paints to a canvas, so the appearance chosen in SETTINGS reaches it
 // through terminal options rather than CSS custom properties.
+const signalAnsi = {
+  light: {
+    black: '#18181c', red: '#a92b36', green: '#236337', yellow: '#81570b',
+    blue: '#344e99', magenta: '#763985', cyan: '#13616b', white: '#686874',
+    brightBlack: '#555562', brightRed: '#ad3343', brightGreen: '#276a39', brightYellow: '#835b0f',
+    brightBlue: '#3f56a0', brightMagenta: '#803d91', brightCyan: '#1b6874', brightWhite: '#4b4b55',
+  },
+  dark: {
+    black: '#242429', red: '#ff8585', green: '#92c68a', yellow: '#e1bc76',
+    blue: '#9db6ff', magenta: '#c8a6ef', cyan: '#80c6d1', white: '#d8d8df',
+    brightBlack: '#9696a2', brightRed: '#ffaaaa', brightGreen: '#b1dea9', brightYellow: '#f3d598',
+    brightBlue: '#bbcaff', brightMagenta: '#ddc3ff', brightCyan: '#a6e2eb', brightWhite: '#f7f7f9',
+  }
+};
+
 function themedTerminalPalette(appearance = {}) {
+  if (appearance.signalMode) {
+    const light = appearance.signalMode === 'light';
+    const background = appearance.background || (light ? '#ffffff' : '#111114');
+    return { ...signalAnsi[appearance.signalMode], foreground: appearance.foreground, cursor: appearance.cursor,
+      background, cursorAccent: background, selectionBackground: withAlpha(appearance.foreground, 0.15) };
+  }
   const foreground = appearance.foreground || terminalTheme.foreground;
   const cursor = appearance.cursor || terminalTheme.cursor;
   return {
@@ -92,17 +129,21 @@ function themedTerminalPalette(appearance = {}) {
     foreground,
     cursor,
     cursorAccent: terminalTheme.background,
-    selectionBackground: `${foreground}40`
+    selectionBackground: withAlpha(foreground, 0.25) || terminalTheme.selectionBackground
   };
 }
 
 function applyTerminalAppearance(appearance = window.themeApi?.appearance()) {
   if (!appearance) return;
   const palette = themedTerminalPalette(appearance);
-  for (const session of terminalSessions.values()) {
+  for (const session of window.tabsApi.allSessions()) {
     session.terminal.options.theme = palette;
     session.terminal.options.fontFamily = appearance.fontFamily;
     session.terminal.options.fontSize = appearance.fontSize;
+    // Signal: xterm koryguje kolory spoza palety ANSI (256/truecolor z promptu) do czytelnego kontrastu.
+    // Tron zostaje bez zmian (golden).
+    if (appearance.signalMode) session.terminal.options.minimumContrastRatio = 4.5;
+    else if (session.terminal.options.minimumContrastRatio !== 1) session.terminal.options.minimumContrastRatio = 1;
     if (appearance.scrollback) session.terminal.options.scrollback = appearance.scrollback;
     // Cached glyph bitmaps are keyed by (char, colors), so a new accent or
     // font would otherwise keep painting from the stale atlas until enough
@@ -128,118 +169,8 @@ function writeSetting(key, enabled) {
   }
 }
 
-function ensureAudioContext() {
-  if (!audioContext) {
-    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-    if (!AudioContextClass) return null;
-    audioContext = new AudioContextClass();
-  }
-  if (audioContext.state === 'suspended') audioContext.resume().catch(() => {});
-  return audioContext;
-}
-
-function playInputSound(data) {
-  if (!soundEnabled || typeof data !== 'string' || data.length === 0) return;
-  const context = ensureAudioContext();
-  if (!context || context.state === 'closed') return;
-
-  const enter = data === '\r' || data === '\n';
-  const now = context.currentTime;
-  const duration = enter ? 0.07 : 0.03 + Math.random() * 0.02;
-  const baseFrequency = enter ? 1_200 : 2_100 * (0.95 + Math.random() * 0.1);
-  const attack = enter ? 0.003 : 0.0025;
-  const volume = enter ? 0.07 : 0.05 + Math.random() * 0.02;
-  const main = context.createOscillator();
-  const harmonic = context.createOscillator();
-  const mainGain = context.createGain();
-  const harmonicGain = context.createGain();
-
-  main.type = enter ? 'sine' : 'triangle';
-  harmonic.type = 'sine';
-  main.frequency.setValueAtTime(baseFrequency, now);
-  harmonic.frequency.setValueAtTime(baseFrequency * 2, now);
-  mainGain.gain.setValueAtTime(0.0001, now);
-  mainGain.gain.exponentialRampToValueAtTime(volume, now + attack);
-  mainGain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
-  harmonicGain.gain.setValueAtTime(0.0001, now);
-  harmonicGain.gain.exponentialRampToValueAtTime(volume * 0.25, now + attack);
-  harmonicGain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
-  main.connect(mainGain).connect(context.destination);
-  harmonic.connect(harmonicGain).connect(context.destination);
-  main.start(now);
-  harmonic.start(now);
-  main.stop(now + duration + 0.01);
-  harmonic.stop(now + duration + 0.01);
-}
-
-// A two-note rising chime — distinct from the keystroke clicks so it reads
-// as "something finished", not more typing noise.
-function playCommandCompleteSound() {
-  if (!soundEnabled) return;
-  const context = ensureAudioContext();
-  if (!context || context.state === 'closed') return;
-  const now = context.currentTime;
-  [[880, 0], [1_320, 0.09]].forEach(([frequency, delay]) => {
-    const start = now + delay;
-    const duration = 0.16;
-    const oscillator = context.createOscillator();
-    const gain = context.createGain();
-    oscillator.type = 'sine';
-    oscillator.frequency.setValueAtTime(frequency, start);
-    gain.gain.setValueAtTime(0.0001, start);
-    gain.gain.exponentialRampToValueAtTime(0.09, start + 0.008);
-    gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
-    oscillator.connect(gain).connect(context.destination);
-    oscillator.start(start);
-    oscillator.stop(start + duration + 0.01);
-  });
-}
-
-function updateSound(enabled, activateAudio = true) {
-  soundEnabled = enabled;
-  document.body.dataset.soundToggleCount = String((Number(document.body.dataset.soundToggleCount) || 0) + 1);
-  document.body.dataset.soundEnabled = String(enabled);
-  document.getElementById('soundState').textContent = enabled ? 'ON' : 'OFF';
-  const toggle = document.getElementById('soundToggle');
-  toggle.setAttribute('aria-pressed', String(enabled));
-  toggle.classList.toggle('is-on', enabled);
-  writeSetting(storageKeys.sound, enabled);
-  if (enabled && activateAudio) ensureAudioContext();
-}
-
-function toggleSound() {
-  updateSound(!soundEnabled);
-  focusTerminal();
-}
-
-function initializeAudio() {
-  soundEnabled = readSetting(storageKeys.sound);
-  const unlock = () => {
-    if (soundEnabled) ensureAudioContext();
-    document.removeEventListener('pointerdown', unlock, true);
-    document.removeEventListener('keydown', unlock, true);
-  };
-  document.addEventListener('pointerdown', unlock, { capture: true, once: true });
-  document.addEventListener('keydown', unlock, { capture: true, once: true });
-  window.addEventListener('beforeunload', () => {
-    if (audioContext && audioContext.state !== 'closed') audioContext.close().catch(() => {});
-  }, { once: true });
-}
-
 let terminalFitFrame = null;
 let terminalFocusRequested = false;
-
-function tabSessions(tabId) {
-  const tab = terminalTabs.get(tabId);
-  if (!tab) return [];
-  return [...tab.view.querySelectorAll('.terminal-instance')]
-    .map((container) => terminalSessions.get(container.dataset.sessionId))
-    .filter(Boolean);
-}
-
-function visibleSessions() {
-  return tabSessions(activeTabId);
-}
 
 // Every pane reflows on its own: one observer covers splits, splitter drags
 // and window resizes without a separate code path for each.
@@ -261,15 +192,23 @@ function fitActiveTerminal({ focus = false } = {}) {
     terminalFitFrame = null;
     const shouldFocus = terminalFocusRequested;
     terminalFocusRequested = false;
-    for (const session of visibleSessions()) fitSession(session);
-    const session = terminalSessions.get(activeSessionId);
-    if (shouldFocus && session) session.terminal.focus();
+    const visible = window.tabsApi.visibleSessions().filter(s => s.container.offsetParent !== null);
+    const accelerated = new Set(visible.filter(s => !s.webglDisabled).slice(0, MAX_WEBGL_PANES));
+    for (const session of window.tabsApi.allSessions()) {
+      if (session.webglAddon && !accelerated.has(session)) releaseWebglAddon(session);
+    }
+    for (const session of visible) {
+      if (!session.webglAddon && accelerated.has(session)) loadWebglAddon(session);
+      fitSession(session);
+    }
+    const session = window.tabsApi.activeSession();
+    if (shouldFocus && session && session.container.offsetParent !== null) session.terminal.focus();
     if (!document.getElementById('terminalSearchBar').hidden) positionTerminalSearchBar();
   });
 }
 
 function focusTerminal() {
-  const session = terminalSessions.get(activeSessionId);
+  const session = window.tabsApi.activeSession();
   if (session) fitActiveTerminal({ focus: true });
 }
 
@@ -333,13 +272,14 @@ function clearFileDropTarget() {
 }
 
 function insertDroppedPaths(paths, source = 'external') {
-  const session = terminalSessions.get(activeSessionId);
+  const session = window.tabsApi.activeSession();
   if (!session?.online || paths.length === 0) return false;
   const payload = `${paths.map(quoteShellPath).join(' ')} `;
-  window.terminalApi.write(activeSessionId, payload);
+  session.used = true;
+  window.terminalApi.write(window.tabsApi.activeSessionId, payload);
   const datasetPrefix = source === 'browser' ? 'panelDrop' : 'drop';
   document.body.dataset[`${datasetPrefix}PathCount`] = String(paths.length);
-  document.body.dataset[`${datasetPrefix}SessionId`] = activeSessionId;
+  document.body.dataset[`${datasetPrefix}SessionId`] = window.tabsApi.activeSessionId;
   document.body.dataset[`${datasetPrefix}QuotedPayload`] = payload;
   session.terminal.focus();
   return true;
@@ -389,6 +329,12 @@ function removeBootListeners() {
   document.getElementById('bootOverlay').removeEventListener('click', handleBootClick);
 }
 
+function reportHudPaint() {
+  if (window.appApi?.hudReady) {
+    requestAnimationFrame(() => requestAnimationFrame(() => window.appApi.hudReady()));
+  }
+}
+
 function finishBoot() {
   if (!bootActive) return;
   bootActive = false;
@@ -398,6 +344,7 @@ function finishBoot() {
   document.body.classList.add('boot-complete');
   document.getElementById('bootOverlay').hidden = true;
   focusTerminal();
+  reportHudPaint();
 }
 
 function handleBootInput(event) {
@@ -420,6 +367,7 @@ function initializeBoot() {
     document.body.classList.remove('booting');
     document.body.classList.add('boot-complete');
     document.getElementById('bootOverlay').hidden = true;
+    reportHudPaint();
     return;
   }
 
@@ -437,69 +385,12 @@ function updateScanlines(enabled) {
   toggle.setAttribute('aria-pressed', String(enabled));
   toggle.classList.toggle('is-on', enabled);
   writeSetting(storageKeys.scanlines, enabled);
+  const theme = window.themeApi?.get?.();
+  if (theme && theme.scanlines !== enabled) window.themeApi.set({ scanlines: enabled });
 }
 
 function toggleScanlines() {
   updateScanlines(!document.body.classList.contains('scanlines-on'));
-  focusTerminal();
-}
-
-const keyClearTimers = new Map();
-
-function setKeyVisualPressed(code, pressed) {
-  const keyElement = document.querySelector(`#onscreenKeyboard [data-code="${code}"]`);
-  if (keyElement) keyElement.classList.toggle('is-pressed', pressed);
-}
-
-function clearAllKeyVisuals() {
-  for (const timer of keyClearTimers.values()) clearTimeout(timer);
-  keyClearTimers.clear();
-  document.querySelectorAll('#onscreenKeyboard .kb-key.is-pressed').forEach((keyElement) => {
-    keyElement.classList.remove('is-pressed');
-  });
-}
-
-// Purely visual — never reads event.key/preventDefault/stopPropagation, so it
-// can't intercept or alter a single keystroke elsewhere in the app. macOS
-// can drop the keyup for a key chorded with ⌘ (the app never sees it), so
-// every lit key also gets a ~1s safety-net timer as a second way to clear.
-function handleKeyboardVisualizerKeydown(event) {
-  if (!document.body.classList.contains('keyboard-on') || !event.code) return;
-  setKeyVisualPressed(event.code, true);
-  clearTimeout(keyClearTimers.get(event.code));
-  keyClearTimers.set(event.code, setTimeout(() => {
-    setKeyVisualPressed(event.code, false);
-    keyClearTimers.delete(event.code);
-  }, 1_000));
-}
-
-function handleKeyboardVisualizerKeyup(event) {
-  if (!event.code) return;
-  clearTimeout(keyClearTimers.get(event.code));
-  keyClearTimers.delete(event.code);
-  setKeyVisualPressed(event.code, false);
-}
-
-function updateKeyboard(enabled) {
-  document.body.dataset.keyboardToggleCount = String((Number(document.body.dataset.keyboardToggleCount) || 0) + 1);
-  document.body.classList.toggle('keyboard-on', enabled);
-  document.getElementById('onscreenKeyboard').hidden = !enabled;
-  document.getElementById('onscreenKeyboard').setAttribute('aria-hidden', String(!enabled));
-  document.getElementById('keyboardState').textContent = enabled ? 'ON' : 'OFF';
-  const toggle = document.getElementById('keyboardToggle');
-  toggle.setAttribute('aria-pressed', String(enabled));
-  toggle.setAttribute('aria-expanded', String(enabled));
-  toggle.classList.toggle('is-on', enabled);
-  writeSetting(storageKeys.keyboard, enabled);
-  if (!enabled) clearAllKeyVisuals();
-  // The footer's grid row height changes (40px <-> auto), which reshapes the
-  // terminal panel beneath it — refit explicitly rather than trust the pane
-  // ResizeObserver to catch a grid-track change on the very next frame.
-  fitActiveTerminal();
-}
-
-function toggleKeyboard() {
-  updateKeyboard(!document.body.classList.contains('keyboard-on'));
   focusTerminal();
 }
 
@@ -526,14 +417,16 @@ function recordSystemVisibilityState(visible) {
 }
 
 function setSystemGroupVisible(visible) {
+  if (visible && !document.getElementById('filesPanel')?.hidden) {
+    document.getElementById('filesClose')?.click();
+  }
   document.body.classList.toggle('system-group-hidden', !visible);
   document.body.classList.toggle('telemetry-panel-hidden', !visible);
   const button = document.getElementById('systemGroupToggle');
-  const state = document.getElementById('systemGroupState');
   button.classList.toggle('is-on', visible);
   button.setAttribute('aria-pressed', String(visible));
-  state.textContent = visible ? 'ON' : 'OFF';
   document.body.dataset.systemToggleCount = String((Number(document.body.dataset.systemToggleCount) || 0) + 1);
+  writeSetting('edex.sidebar.systemHidden.v1', !visible);
   recordSystemVisibilityState(visible);
   // Showing the telemetry column shrinks the space the side panels may occupy,
   // so let their resizers re-clamp a stored width that no longer fits.
@@ -546,16 +439,10 @@ function toggleSystemGroup() {
 }
 
 function initializeControls() {
+  discardLegacyKeyboardSetting();
   updateScanlines(readSetting(storageKeys.scanlines));
-  updateSound(soundEnabled, false);
-  updateKeyboard(readSetting(storageKeys.keyboard));
   document.getElementById('scanlinesToggle').addEventListener('click', toggleScanlines);
-  document.getElementById('soundToggle').addEventListener('click', toggleSound);
-  document.getElementById('keyboardToggle').addEventListener('click', toggleKeyboard);
   document.getElementById('systemGroupToggle').addEventListener('click', toggleSystemGroup);
-  document.addEventListener('keydown', handleKeyboardVisualizerKeydown, true);
-  document.addEventListener('keyup', handleKeyboardVisualizerKeyup, true);
-  window.addEventListener('blur', clearAllKeyVisuals);
   initializeProcessSort();
   initializeProcessView();
   initializeTerminalSearch();
@@ -567,228 +454,128 @@ function initializeControls() {
 
   document.addEventListener('keydown', handleFileBrowserKeydown, true);
 
+  // Skróty FILES rejestrują się przed globalnymi: ten sam ⌘F należy do panelu
+  // FILES, gdy fokus jest w nim, a w pozostałych przypadkach do wyszukiwania
+  // w terminalu (pierwsza pasująca akcja w kolejności rejestracji wygrywa).
+  registerFileBrowserActions();
+  registerShortcutActions();
   document.addEventListener('keydown', (event) => {
-    if (bootActive || !primaryModifier(event) || secondaryPlatformModifier(event)) return;
-    // ⌥⌘arrows walk the pane grid of the current tab.
-    if (event.altKey) {
-      const direction = {
-        ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down'
-      }[event.code];
-      if (!direction) return;
-      event.preventDefault();
-      event.stopPropagation();
-      // Hidden panes report zero-size rects, which breaks the geometric
-      // scoring below — leave zoom before it runs, not after.
-      if (getZoomedSessionId()) exitPaneZoom();
-      focusPaneInDirection(direction);
-      return;
-    }
-    // ⇧⌘⏎ toggles a temporary full-pane zoom, iTerm2-style.
-    if (event.shiftKey && (event.code === 'Enter' || event.code === 'NumpadEnter')) {
-      event.preventDefault();
-      event.stopPropagation();
-      toggleActivePaneZoom();
-      return;
-    }
-    // ⌘F is FILES' filter shortcut while that panel has real focus (handled in
-    // capture phase by handleFileBrowserKeydown, which stops propagation before
-    // this runs); anywhere else — and by far the common case, since the
-    // terminal keeps DOM focus even while the FILES panel sits open beside it
-    // — ⌘F opens terminal search instead, like iTerm2.
-    if (event.code === 'KeyF' && !event.shiftKey) {
-      if (isTypingInForeignInput()) return;
-      event.preventDefault();
-      event.stopPropagation();
-      openTerminalSearch();
-      return;
-    }
-    // ⌘K clears the active pane's scrollback, like iTerm2.
-    if (event.code === 'KeyK' && !event.shiftKey) {
-      if (isTypingInForeignInput()) return;
-      event.preventDefault();
-      event.stopPropagation();
-      terminalSessions.get(activeSessionId)?.terminal.clear();
-      return;
-    }
-    // ⌘D splits side by side, ⇧⌘D stacks — same orientation as iTerm2.
-    if (event.code === 'KeyD') {
-      event.preventDefault();
-      event.stopPropagation();
-      splitActivePane(event.shiftKey ? 'column' : 'row')
-        .catch((error) => console.error('Pane split failed:', error));
-      return;
-    }
-    if (event.shiftKey && event.code === 'KeyW') {
-      event.preventDefault();
-      event.stopPropagation();
-      closeActivePane();
-      return;
-    }
-    if (event.shiftKey && event.code === 'KeyL') {
-      event.preventDefault();
-      event.stopPropagation();
-      toggleScanlines();
-      return;
-    }
-    if (event.shiftKey && event.code === 'KeyS') {
-      event.preventDefault();
-      event.stopPropagation();
-      toggleSound();
-      return;
-    }
-    if (event.shiftKey && event.code === 'KeyK') {
-      event.preventDefault();
-      event.stopPropagation();
-      toggleKeyboard();
-      return;
-    }
-    if (event.shiftKey && event.code === 'Period'
-      && !document.getElementById('filesPanel').hidden) {
-      event.preventDefault();
-      event.stopPropagation();
-      toggleDotfiles();
-      return;
-    }
-    if (event.shiftKey) return;
-    if (event.code === 'Digit1') {
-      event.preventDefault();
-      event.stopPropagation();
-      toggleSystemGroup();
-    } else if (event.code === 'Digit2') {
-      event.preventDefault();
-      event.stopPropagation();
-      document.getElementById('filesGroupToggle').click();
-    } else if (event.code === 'Digit3') {
-      event.preventDefault();
-      event.stopPropagation();
-      document.getElementById('assistantToggle').click();
-    } else if (event.code === 'KeyT') {
-      event.preventDefault();
-      event.stopPropagation();
-      if (terminalSessions.size > 0) createTerminalSession();
-    }
+    if (bootActive || document.getElementById('appShell').inert) return;
+    window.actionsApi.handleKeydown(event);
   }, true);
 }
 
-function updateShellStatus() {
-  const session = terminalSessions.get(activeSessionId);
-  const status = document.getElementById('shellStatus');
-  const label = document.getElementById('shellStatusText');
-  if (!session) {
-    status.dataset.state = 'offline';
-    label.textContent = 'LINK OFFLINE';
-  } else if (session.online) {
-    status.dataset.state = 'online';
-    label.textContent = 'LINK ONLINE';
-  } else {
-    status.dataset.state = session.failed ? 'offline' : 'starting';
-    label.textContent = session.failed ? 'LINK FAILED' : 'LINK STARTING';
+// Globalne skróty ⌘ (⌃ poza macOS) - definicje do rejestru window.actionsApi
+// (actions.js). Klawisze bez zmian względem poprzedniego, rozproszonego handlera.
+function registerShortcutActions() {
+  const { register } = window.actionsApi;
+  // ⌘F/⌘K nie mogą kraść zwykłego pisania w polach tekstowych poza terminalem
+  // (rename TTY/pliku, motywy); własna textarea xterm jest wyjątkiem.
+  const notTypingInForeignInput = () => !isTypingInForeignInput();
+  const focusPane = (direction) => () => {
+    // Hidden panes report zero-size rects, which breaks the geometric
+    // scoring - leave zoom before it runs, not after.
+    if (getZoomedSessionId()) exitPaneZoom();
+    focusPaneInDirection(direction);
+  };
+  const split = (direction) => () => {
+    splitActivePane(direction).catch((error) => console.error('Pane split failed:', error));
+  };
+
+  // ⌥⌘strzałki chodzą po siatce paneów bieżącego taba.
+  register({ id: 'pane.focus-left', title: 'Pane: fokus w lewo', defaultKeys: ['Mod+Alt+ArrowLeft'], run: focusPane('left') });
+  register({ id: 'pane.focus-right', title: 'Pane: fokus w prawo', defaultKeys: ['Mod+Alt+ArrowRight'], run: focusPane('right') });
+  register({ id: 'pane.focus-up', title: 'Pane: fokus w górę', defaultKeys: ['Mod+Alt+ArrowUp'], run: focusPane('up') });
+  register({ id: 'pane.focus-down', title: 'Pane: fokus w dół', defaultKeys: ['Mod+Alt+ArrowDown'], run: focusPane('down') });
+  // ⇧⌘⏎ - tymczasowy zoom panelu na cały tab, jak w iTerm2.
+  register({ id: 'pane.zoom', title: 'Pane: zoom na cały tab', defaultKeys: ['Mod+Shift+Enter'], run: toggleActivePaneZoom });
+  // ⌘F należy do FILES, gdy panel ma fokus (file-browser.js); wszędzie indziej
+  // - a to zdecydowanie częstszy przypadek, bo terminal trzyma fokus DOM nawet
+  // przy otwartym FILES - ⌘F otwiera wyszukiwanie w terminalu, jak w iTerm2.
+  register({
+    id: 'terminal.search',
+    title: 'Terminal: szukaj',
+    defaultKeys: ['Mod+KeyF'],
+    when: notTypingInForeignInput,
+    run: openTerminalSearch
+  });
+  // ⌘K czyści scrollback aktywnego panelu, jak w iTerm2.
+  register({
+    id: 'terminal.clear-scrollback',
+    title: 'Terminal: wyczyść scrollback',
+    defaultKeys: ['Mod+KeyK'],
+    when: notTypingInForeignInput,
+    run: () => window.tabsApi.activeSession()?.terminal.clear()
+  });
+  register({ id: 'pane.split-right', title: 'Pane: dodaj kolejny terminal w układzie 2×2', defaultKeys: ['Mod+KeyD'], run: split('cycle') });
+  register({ id: 'pane.split-down', title: 'Pane: podziel jeden pod drugim', defaultKeys: ['Mod+Shift+KeyD'], run: split('column') });
+  register({ id: 'pane.close', title: 'Pane: zamknij', defaultKeys: ['Mod+Shift+KeyW'], run: closeActivePane });
+  register({ id: 'view.toggle-scanlines', title: 'Widok: scanlines', defaultKeys: ['Mod+Shift+KeyL'], run: toggleScanlines });
+  register({
+    id: 'files.toggle-dotfiles',
+    title: 'FILES: pliki ukryte',
+    defaultKeys: ['Mod+Shift+Period'],
+    when: () => !document.getElementById('filesPanel').hidden,
+    run: toggleDotfiles
+  });
+  register({ id: 'view.toggle-system', title: 'Widok: panel SYSTEM', defaultKeys: ['Mod+Digit1'], run: toggleSystemGroup });
+  register({
+    id: 'view.toggle-workspaces',
+    title: 'Widok: panel OBSZARY ROBOCZE',
+    defaultKeys: ['Mod+Digit2'],
+    run: () => window.workspacesUi?.toggle()
+  });
+  if (window.herdrSessions) {
+    register({
+      id: 'view.toggle-herdr',
+      title: 'Widok: panel i tryb Herdr',
+      defaultKeys: ['Mod+Digit3'],
+      run: () => document.getElementById('herdrSessionsToggle').click()
+    });
   }
-}
-
-function switchTerminalSession(sessionId) {
-  const nextSession = terminalSessions.get(sessionId);
-  if (!nextSession) return;
-  const sessionChanged = sessionId !== activeSessionId;
-  const resumedFromBrowsing = sessionChanged && getFileBrowserMode() === 'browsing';
-  const currentSearchSessionId = getTerminalSearchSessionId();
-  if (sessionChanged && currentSearchSessionId && currentSearchSessionId !== sessionId) {
-    closeTerminalSearch({ refocusTerminal: false });
-  }
-  if (sessionChanged && getZoomedSessionId()) exitPaneZoom();
-  nextSession.completedCommandBadge = false;
-  activeSessionId = sessionId;
-  activeTabId = nextSession.tabId;
-  const activeTab = terminalTabs.get(activeTabId);
-  if (activeTab) activeTab.activePaneId = sessionId;
-  if (sessionChanged) resumeLiveFileBrowser({ refresh: false });
-  if (resumedFromBrowsing) document.body.dataset.fileBrowserTabResumeObserved = 'true';
-  for (const [tabId, tab] of terminalTabs) {
-    const active = tabId === activeTabId;
-    tab.view.hidden = !active;
-    tab.button.classList.toggle('is-active', active);
-    tab.button.setAttribute('aria-selected', String(active));
-    tab.button.tabIndex = active ? 0 : -1;
-    renderTabLabel(tabId);
-  }
-  for (const session of terminalSessions.values()) {
-    session.container.classList.toggle('is-active-pane', session.id === sessionId);
-  }
-  document.body.dataset.activePaneId = sessionId;
-  window.terminalApi.setActive(sessionId);
-  updateShellStatus();
-  refreshFileBrowser();
-  focusTerminal();
-}
-
-function handleTerminalExit(sessionId) {
-  const session = terminalSessions.get(sessionId);
-  if (!session) return;
-  const tabId = session.tabId;
-  const tabOrder = [...terminalTabs.keys()];
-  const tabIndex = tabOrder.indexOf(tabId);
-  const paneOrder = tabSessions(tabId);
-  const paneIndex = paneOrder.indexOf(session);
-  const wasActive = sessionId === activeSessionId;
-
-  if (getTtyContextSessionId() === sessionId) hideTTYContextMenu();
-  if (getTtyRenameSessionId() === sessionId) hideTTYRename();
-  if (getTerminalSearchSessionId() === sessionId) closeTerminalSearch({ refocusTerminal: false });
-  if (getZoomedSessionId() === sessionId) exitPaneZoom();
-
-  terminalSessions.delete(sessionId);
-  session.terminal.dispose();
-  removePaneContainer(session.container);
-  document.body.dataset.terminalExitCount = String((Number(document.body.dataset.terminalExitCount) || 0) + 1);
-
-  if (isSmokeTest && !smokeCompleted) {
-    smokeCompleted = true;
-    window.terminalApi.reportSmokeResult(false);
-    return;
-  }
-  if (rendererShuttingDown) return;
-
-  // A tab survives as long as one of its panes is left.
-  const remainingPanes = tabSessions(tabId);
-  if (remainingPanes.length > 0) {
-    const fallback = remainingPanes[Math.min(paneIndex, remainingPanes.length - 1)];
-    const tab = terminalTabs.get(tabId);
-    if (tab && !terminalSessions.has(tab.activePaneId)) tab.activePaneId = fallback.id;
-    if (wasActive) switchTerminalSession(fallback.id);
-    else {
-      renderTabLabel(tabId);
-      refreshFileBrowser();
+  register({
+    id: 'terminal.new-tab',
+    title: 'Terminal: nowy tab',
+    defaultKeys: ['Mod+KeyT'],
+    run: () => {
+      if (window.tabsApi.sessions.size > 0) {
+        window.workbenchUi?.showTerminal();
+        createTerminalSession();
+      }
     }
-    fitActiveTerminal();
-    return;
-  }
-
-  removeTerminalTab(tabId);
-  const remainingTabs = [...terminalTabs.keys()];
-  if (remainingTabs.length > 0) {
-    if (wasActive) switchTerminalTab(remainingTabs[Math.min(tabIndex, remainingTabs.length - 1)]);
-    else refreshFileBrowser();
-    return;
-  }
-
-  activeSessionId = null;
-  activeTabId = null;
-  updateShellStatus();
-  renderFileBrowser(null);
-  document.body.dataset.terminalRespawnCount = String((Number(document.body.dataset.terminalRespawnCount) || 0) + 1);
-  createTerminalSession().catch((error) => console.error('Terminal respawn failed:', error));
+  });
 }
 
 function updateTerminalMetadata(updates) {
   if (!Array.isArray(updates)) return;
   updates.forEach((metadata) => {
-    const session = terminalSessions.get(metadata?.sessionId);
+    const session = window.tabsApi.getSession(metadata?.sessionId);
     if (!session) return;
     const context = typeof metadata.label === 'string' && metadata.label ? metadata.label : '~';
+    if (typeof metadata.idle === 'boolean') session.foregroundBusy = !metadata.idle;
+    if (session.foregroundBusy || metadata.completedCommand) session.used = true;
+    session.processAgent = metadata.agentName;
+    session.herdrWorkerName = metadata.herdrWorkerName || null;
+    session.herdrPaneId = typeof metadata.herdrPaneId === 'string' ? metadata.herdrPaneId : null;
+    session.herdrWorkspaceId = typeof metadata.herdrWorkspaceId === 'string' ? metadata.herdrWorkspaceId : null;
+    session.herdrMachineId = typeof metadata.herdrMachineId === 'string' ? metadata.herdrMachineId : null;
+    session.herdrAgentName = typeof metadata.herdrAgentName === 'string' ? metadata.herdrAgentName : null;
+    if (metadata.shellIdle) session.titleAgent = null;
     session.autoContext = context;
     session.autoTitle = metadata.idle ? metadata.cwd || metadata.command || context : metadata.command || context;
+    const wasSsh = session.runningSsh === true;
+    session.runningSsh = metadata.processName === 'ssh';
+    session.sshCommand = session.runningSsh ? (metadata.command || session.sshCommand || '') : '';
+    if (wasSsh !== session.runningSsh && session.id === window.tabsApi.activeSessionId
+      && !document.getElementById('filesPanel').hidden) window.refreshFileBrowser?.();
+    if (shouldPersistTerminalCwd(session, metadata)) {
+      const cwd = persistableTerminalCwd(metadata);
+      if (session.lastCwd && session.lastCwd !== cwd) session.used = true;
+      session.lastCwd = cwd;
+      window.tabsApi.scheduleSave();
+    }
     renderTerminalTabLabel(session);
-    if (terminalTabs.get(session.tabId)?.activePaneId === session.id) {
+    if (window.tabsApi.tabs.get(session.tabId)?.activePaneId === session.id) {
       session.tab.dataset.processName = metadata.processName || '';
     }
     if (metadata.processName === 'top') document.body.dataset.ttyTopObserved = 'true';
@@ -798,100 +585,51 @@ function updateTerminalMetadata(updates) {
 
 // Only worth a badge if the user isn't already looking at it — main reports
 // every foreground->idle transition regardless of focus, so the "was this
-// active" call is made here, where activeSessionId actually lives.
+// active" call is made here, where tabsApi.activeSessionId is known.
 function handleCommandCompleted(session, completedCommand) {
-  if (session.id === activeSessionId) return;
+  if (session.id === window.tabsApi.activeSessionId) return;
   session.completedCommandBadge = true;
   renderTabLabel(session.tabId);
   document.body.dataset.commandCompletedCount = String((Number(document.body.dataset.commandCompletedCount) || 0) + 1);
-  playCommandCompleteSound();
   console.info(`Background command finished in ${paneLabel(session)}: ${completedCommand.name} (${Math.round(completedCommand.durationMs / 1000)}s)`);
 }
 
-function createTerminalTab() {
-  const tabNumber = nextTabNumber;
-  nextTabNumber += 1;
-  const tabId = `tab-${String(tabNumber).padStart(2, '0')}`;
+const MAX_WEBGL_PANES = 8;
 
-  const button = document.createElement('button');
-  button.className = 'tty-tab hud-label';
-  button.type = 'button';
-  button.id = `${tabId}-tab`;
-  button.dataset.tabId = tabId;
-  button.setAttribute('role', 'tab');
-  button.setAttribute('aria-controls', `${tabId}-view`);
-  const index = document.createElement('span');
-  index.className = 'tty-index';
-  index.textContent = String(tabNumber).padStart(2, '0');
-  const context = document.createElement('span');
-  context.className = 'tty-context';
-  context.textContent = '~';
-  button.append(index, context);
-  button.addEventListener('click', () => switchTerminalTab(tabId));
-  button.addEventListener('contextmenu', (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    const tab = terminalTabs.get(tabId);
-    if (tab?.activePaneId) showTTYContextMenu(tab.activePaneId, event.clientX, event.clientY);
-  });
-
-  // Once a tab is split, every pane gets its own chip in the bar so it can be
-  // focused, renamed and closed on its own.
-  const group = document.createElement('div');
-  group.className = 'tty-tab-group';
-  group.dataset.tabId = tabId;
-  group.append(button);
-  document.getElementById('ttyTabs').append(group);
-
-  const view = document.createElement('div');
-  view.className = 'terminal-tab-view';
-  view.id = `${tabId}-view`;
-  view.dataset.tabId = tabId;
-  view.setAttribute('role', 'tabpanel');
-  view.setAttribute('aria-labelledby', `${tabId}-tab`);
-  view.hidden = true;
-  document.getElementById('terminalSessions').append(view);
-
-  const tab = { id: tabId, number: tabNumber, button, group, view, activePaneId: null };
-  terminalTabs.set(tabId, tab);
-  return tab;
+function refreshRenderer(session) {
+  fitSession(session);
+  session.terminal.refresh(0, session.terminal.rows - 1);
 }
 
-function switchTerminalTab(tabId) {
-  const tab = terminalTabs.get(tabId);
-  if (!tab) return;
-  const paneId = terminalSessions.has(tab.activePaneId)
-    ? tab.activePaneId
-    : tabSessions(tabId)[0]?.id;
-  if (paneId) switchTerminalSession(paneId);
+function releaseWebglAddon(session) {
+  // xterm detaches its canvas on dispose but leaves context reclamation to GC.
+  const context = session.webglContext;
+  session.webglAddon.dispose();
+  session.webglAddon = null;
+  session.webglContext = null;
+  if (context && !context.isContextLost()) context.getExtension('WEBGL_lose_context')?.loseContext();
+  refreshRenderer(session);
 }
 
-function removeTerminalTab(tabId) {
-  const tab = terminalTabs.get(tabId);
-  if (!tab) return;
-  tab.group.remove();
-  tab.view.remove();
-  terminalTabs.delete(tabId);
-  if (activeTabId === tabId) activeTabId = null;
-}
-
-// WebGL rendering is an upgrade, not a requirement — some GPUs/drivers refuse
-// a context (activate() throws), and an already-running one can lose its
-// context later (dropped GPU process, sleep/wake). Either way xterm's own
-// canvas renderer is still there underneath once the addon is gone.
 function loadWebglAddon(session) {
+  const addon = new WebglAddon.WebglAddon();
   try {
-    const webglAddon = new WebglAddon.WebglAddon();
-    webglAddon.onContextLoss(() => {
-      webglAddon.dispose();
-      if (session.webglAddon === webglAddon) session.webglAddon = null;
+    addon.onContextLoss(() => {
+      if (session.webglAddon !== addon) return;
+      session.webglDisabled = true;
+      session.webglContextLost = true;
+      releaseWebglAddon(session);
     });
-    session.terminal.loadAddon(webglAddon);
-    session.webglAddon = webglAddon;
+    session.terminal.loadAddon(addon);
+    session.webglAddon = addon;
+    session.webglContext = [...session.container.querySelectorAll('.xterm-screen > canvas')]
+      .map(canvas => canvas.getContext('webgl2')).find(Boolean);
   } catch (error) {
-    console.warn('WebGL terminal renderer unavailable, using canvas:', error);
-    session.webglAddon = null;
+    addon.dispose();
+    session.webglDisabled = true;
+    console.warn('WebGL terminal renderer unavailable:', error);
   }
+  refreshRenderer(session);
 }
 
 // A clipboard write from OSC 52 happens with no user gesture behind it and
@@ -945,18 +683,24 @@ async function handleOsc52Clipboard(data) {
 // IPC hop — is exercised for real; main then checks whether the bytes landed
 // on the actual system clipboard (see terminal:smoke-result).
 const SMOKE_CLIPBOARD_BASE64 = 'RURFWF9PU0M1Ml9PSw=='; // "EDEX_OSC52_OK"
+// Zrównany z budżetem smoke-test.js (15 s, 1 s zapasu na IPC z diagnostyką).
+const SMOKE_CLIPBOARD_TIMEOUT_MS = 14_000;
+
+function smokeDiagnostics(stage, reason) {
+  return { stage, reason, smokeOutputTail: smokeOutput.slice(-400) };
+}
 
 function runSmokeClipboardCheck(sessionId) {
   const before = clipboardWriteCount;
-  window.terminalApi.write(sessionId, `printf '\\033]52;c;${SMOKE_CLIPBOARD_BASE64}\\a'\r`);
-  const deadline = Date.now() + 5_000;
+  window.terminalApi.write(sessionId, `printf '\\033]7501;waiting\\a\\033]52;c;${SMOKE_CLIPBOARD_BASE64}\\a'\r`);
+  const deadline = Date.now() + SMOKE_CLIPBOARD_TIMEOUT_MS;
   const poll = () => {
-    if (clipboardWriteCount > before) {
-      window.terminalApi.reportSmokeResult(true);
+    if (clipboardWriteCount > before && document.querySelector('.tty-tab .agent-status[data-state="waiting"]')) {
+      window.terminalApi.reportSmokeResult(true, smokeDiagnostics('osc52', 'ok'));
       return;
     }
     if (Date.now() > deadline) {
-      window.terminalApi.reportSmokeResult(false);
+      window.terminalApi.reportSmokeResult(false, smokeDiagnostics('osc52', 'clipboard_timeout'));
       return;
     }
     setTimeout(poll, 100);
@@ -964,18 +708,67 @@ function runSmokeClipboardCheck(sessionId) {
   poll();
 }
 
-async function createTerminalSession({ tabId = null, splitFrom = null, direction = 'row' } = {}) {
-  if (terminalSessions.size >= maxTerminalSessions) {
-    terminalSessions.get(activeSessionId)?.terminal.write(`\r\n[TTY LIMIT: ${maxTerminalSessions}]\r\n`);
+function initializeTerminalClipboard(container, terminal) {
+  // Capture before xterm can alter the selection or send a mouse report to
+  // vim/tmux. Without a selection, keep the application's normal mouse handling.
+  for (const type of ['mousedown', 'mouseup']) {
+    container.addEventListener(type, (event) => {
+      if (event.button !== 2 || !terminal.hasSelection()) return;
+      event.preventDefault();
+      event.stopPropagation();
+    }, true);
+  }
+  container.addEventListener('contextmenu', async (event) => {
+    const text = terminal.getSelection();
+    if (!text) return;
+    event.preventDefault();
+    event.stopPropagation();
+    // Explicit user copying is independent of the remote OSC 52 preference.
+    // Keep the selection, including whitespace and newlines, exactly as xterm
+    // returns it. This path never pastes or writes anything to the shell.
+    try {
+      const result = await window.clipboardApi?.write(text);
+      if (result?.status === 'ok') showClipboardToast(`SKOPIOWANO DO SCHOWKA ← ${result.bytes} B`);
+      else if (result?.status === 'blocked') showClipboardToast('SCHOWEK ZABLOKOWANY PRZEZ PRZEGLĄDARKĘ', 'warn');
+      else showClipboardToast('ZAPIS DO SCHOWKA ODRZUCONY', 'warn');
+    } catch {
+      showClipboardToast('NIE UDAŁO SIĘ SKOPIOWAĆ DO SCHOWKA', 'warn');
+    }
+  }, true);
+}
+
+async function createTerminalSession({
+  tabId = null,
+  splitFrom = null,
+  direction = 'row',
+  initialCwd = null,
+  manualName = null,
+  sshAlias = null,
+  herdrHandoffToken = null,
+  restoring = false,
+  activate = true
+} = {}) {
+  if (window.tabsApi.switching && !restoring) return null;
+  if (window.tabsApi.sessions.size >= window.tabsApi.MAX_SESSIONS) {
+    window.tabsApi.activeSession()?.terminal.write(`\r\n[TTY LIMIT: ${window.tabsApi.MAX_SESSIONS}]\r\n`);
+    return null;
+  }
+  // Limit main dotyczy okna, więc liczą się też PTY odłożonych obszarów.
+  if (window.tabsApi.liveSessionCount >= window.tabsApi.MAX_LIVE_SESSIONS) {
+    window.tabsApi.activeSession()?.terminal.write(`\r\n[TTY LIMIT: ${window.tabsApi.MAX_LIVE_SESSIONS}]\r\n`);
     return null;
   }
 
-  const sessionNumber = nextSessionNumber;
-  nextSessionNumber += 1;
+  const sessionNumber = window.tabsApi.allocateSessionNumber();
+  if (sessionNumber === null) return null;
   const sessionId = `tty-${String(sessionNumber).padStart(2, '0')}`;
   const label = `TTY ${String(sessionNumber).padStart(2, '0')}`;
-  const origin = splitFrom ? terminalSessions.get(splitFrom) : null;
-  const tab = origin ? terminalTabs.get(origin.tabId) : (tabId && terminalTabs.get(tabId)) || createTerminalTab();
+  const origin = splitFrom ? window.tabsApi.sessions.get(splitFrom) : null;
+  if (origin && !restoring && !window.paneLayoutApi.canSplit(origin.container, direction)) {
+    origin.terminal.write('\r\n[Limit układu karty: 4 kolumny × 3 wiersze]\r\n');
+    return null;
+  }
+  const tab = origin ? window.tabsApi.tabs.get(origin.tabId) : (tabId && window.tabsApi.tabs.get(tabId)) || window.tabsApi.createTab();
   if (!tab) return null;
 
   const container = document.createElement('div');
@@ -985,21 +778,41 @@ async function createTerminalSession({ tabId = null, splitFrom = null, direction
   container.style.flex = '1 1 0';
   container.setAttribute('role', 'group');
   container.setAttribute('aria-label', `${label}, terminal zsh`);
+  const herdrHeading = document.createElement('div');
+  herdrHeading.className = 'herdr-pane-heading hud-label';
+  herdrHeading.hidden = true;
+  herdrHeading.setAttribute('aria-live', 'polite');
+  const herdrHeadingLabel = document.createElement('span');
+  herdrHeadingLabel.className = 'herdr-pane-heading__label';
+  const herdrStatus = document.createElement('span');
+  herdrStatus.className = 'herdr-pane-status';
+  herdrHeading.append(herdrHeadingLabel, herdrStatus);
+  container.append(herdrHeading);
   if (origin) splitPaneContainer(origin.container, container, direction);
   else tab.view.append(container);
 
   const appearance = window.themeApi?.appearance() || {};
+  const openWebLink = (event, uri) => {
+    if (window.workbenchUi && !event.altKey) {
+      window.workbenchUi.openBrowser(uri);
+      return;
+    }
+    window.terminalApi.openLink(uri).catch((error) => console.warn('Failed to open link:', error));
+  };
   const terminal = new Terminal({
     // SearchAddon's match highlighting uses registerDecoration, which xterm
     // gates behind this flag as a "proposed" (not yet stabilized) API.
     allowProposedApi: true,
+    macOptionClickForcesSelection: true,
+    linkHandler: { activate: openWebLink },
     cursorBlink: true,
     convertEol: false,
-    fontFamily: appearance.fontFamily || '"Monaspace Neon NF", "SF Mono", Menlo, monospace',
+    fontFamily: appearance.fontFamily || '"Monaspace Neon NF", "Geist Mono", "SF Mono", Menlo, monospace',
     fontSize: appearance.fontSize || 12,
     fontWeight: '400',
     letterSpacing: 0.2,
     lineHeight: 1.16,
+    minimumContrastRatio: appearance.signalMode ? 4.5 : 1,
     scrollback: appearance.scrollback || 10_000,
     theme: themedTerminalPalette(appearance)
   });
@@ -1012,7 +825,11 @@ async function createTerminalSession({ tabId = null, splitFrom = null, direction
   // the resources/*.ps1 prompt wrapper is active.
   terminal.parser.registerOscHandler(7, (data) => {
     const cwd = parseOsc7Cwd(data);
-    if (cwd) window.terminalApi.reportCwd(sessionId, cwd);
+    if (cwd) {
+      // OSC 7 pochodzi z outputu terminala (może go wysłać dowolny plik lub zdalny host),
+      // więc służy wyłącznie do aktualizacji etykiety/UI — nigdy do persystencji lastCwd.
+      window.terminalApi.reportCwd(sessionId, cwd);
+    }
     return true;
   });
 
@@ -1031,13 +848,13 @@ async function createTerminalSession({ tabId = null, splitFrom = null, direction
   terminal.loadAddon(fitAddon);
   const searchAddon = new SearchAddon.SearchAddon();
   terminal.loadAddon(searchAddon);
-  // CSP locks connect-src down to 'none', so the renderer can't open anything
-  // itself — hand the URL to main over the same validated (http/https-only,
-  // trusted-sender) channel the assistant's source citations already use.
-  terminal.loadAddon(new WebLinksAddon.WebLinksAddon((_event, uri) => {
-    window.assistantApi.openSource(uri).catch((error) => console.warn('Failed to open link:', error));
-  }));
-  terminal.open(container);
+  terminal.loadAddon(new WebLinksAddon.WebLinksAddon(openWebLink));
+  // FitAddon measures its parent. Give it precisely the area below the worker heading.
+  const terminalViewport = document.createElement('div');
+  terminalViewport.className = 'terminal-viewport';
+  container.append(terminalViewport);
+  terminal.open(terminalViewport);
+  initializeTerminalClipboard(container, terminal);
   fitAddon.fit();
   const session = {
     id: sessionId,
@@ -1047,64 +864,114 @@ async function createTerminalSession({ tabId = null, splitFrom = null, direction
     searchAddon,
     webglAddon: null,
     container,
+    herdrHeading,
+    herdrHeadingLabel,
+    herdrStatus,
+    terminalViewport,
     tab: tab.button,
     autoContext: '~',
     autoTitle: '~',
-    manualName: null,
+    manualName: typeof manualName === 'string' && manualName.trim() ? manualName.trim().slice(0, 24) : null,
+    sshAlias: typeof sshAlias === 'string' && sshAlias ? sshAlias : null,
+    runningSsh: false,
+    lastCwd: typeof initialCwd === 'string' && initialCwd.trim() ? initialCwd.trim() : null,
     closing: false,
     online: false,
     failed: false,
     completedCommandBadge: false
   };
-  terminalSessions.set(sessionId, session);
+  const trackAgent = window.agentStatusApi.createAgentTracker();
+  const updateAgent = (channel, payload) => {
+    const state = trackAgent(channel, payload);
+    if ((session.agentState || null) !== state) {
+      session.agentState = state;
+      renderTabLabel(tab.id);
+    }
+  };
+  terminal.onTitleChange((title) => {
+    session.titleAgent = window.titleAgent(title);
+    updateAgent('title', title);
+    renderTabLabel(tab.id);
+  });
+  for (const channel of [9, 777, 7501]) {
+    terminal.parser.registerOscHandler(channel, (payload) => {
+      updateAgent(channel, payload);
+      return true;
+    });
+  }
+  window.tabsApi.addSession(session);
   searchAddon.onDidChangeResults(({ resultIndex, resultCount }) => {
     if (getTerminalSearchSessionId() === sessionId) updateTerminalSearchCount(resultIndex, resultCount);
   });
-  loadWebglAddon(session);
-  paneResizeObserver.observe(container);
+  fitActiveTerminal();
+  paneResizeObserver.observe(terminalViewport);
   container.addEventListener('pointerdown', () => {
-    if (activeSessionId !== sessionId) switchTerminalSession(sessionId);
+    if (window.tabsApi.activeSessionId !== sessionId) window.tabsApi.switchSession(sessionId);
   }, true);
   terminal.textarea?.addEventListener('focus', () => {
-    if (activeSessionId !== sessionId) switchTerminalSession(sessionId);
+    if (window.tabsApi.activeSessionId !== sessionId) window.tabsApi.switchSession(sessionId);
   });
   renderTabLabel(tab.id);
+  terminal.onKey(() => { session.used = true; });
   terminal.onData((data) => {
-    playInputSound(data);
+    // xterm also emits focus reports and device replies without user input.
+    const terminalReply = data.startsWith('\x1b[') && /^(?:[IO]|[?>]?[0-9;]*[cRn])$/.test(data.slice(2));
+    if (data && !terminalReply) session.used = true;
     window.terminalApi.write(sessionId, data);
   });
   terminal.onResize(({ cols, rows }) => window.terminalApi.resize(sessionId, cols, rows));
-  switchTerminalSession(sessionId);
+  if (activate) window.tabsApi.switchSession(sessionId);
+  else if (!tab.activePaneId) tab.activePaneId = sessionId;
 
   try {
-    const startResult = await window.terminalApi.start(sessionId, { cols: terminal.cols, rows: terminal.rows });
-    session.online = true;
-    if (startResult?.shellName) {
-      const shellLabel = document.getElementById('terminalShellLabel');
-      if (shellLabel) shellLabel.textContent = `INTERACTIVE ${startResult.shellName}`;
+    const visibleFallback = !activate ? window.tabsApi.activeSession()?.terminal : null;
+    const startOptions = {
+      cols: !activate && visibleFallback ? visibleFallback.cols : terminal.cols,
+      rows: !activate && visibleFallback ? visibleFallback.rows : terminal.rows
+    };
+    if (typeof herdrHandoffToken === 'string') startOptions.herdrHandoffToken = herdrHandoffToken;
+    const startupCwd = session.lastCwd || window.tabsApi.library.active()?.root;
+    if (startupCwd) startOptions.cwd = startupCwd;
+    await window.terminalApi.start(sessionId, startOptions);
+    if (window.tabsApi.getSession(sessionId) !== session) {
+      // Sesja została zamknięta w trakcie startu PTY — zamknij proces w main i nie ożywiaj jej.
+      window.terminalApi.close(sessionId);
+      return null;
     }
-    window.terminalApi.setActive(sessionId);
-    updateShellStatus();
-    focusTerminal();
+    session.online = true;
+    if (activate && window.tabsApi.activeSessionId === sessionId) {
+      window.terminalApi.setActive(sessionId);
+      window.tabsApi.updateShellStatus();
+      focusTerminal();
+    }
+    window.tabsApi.saveNow();
     if (isSmokeTest && sessionNumber === 1) {
-      window.terminalApi.write(sessionId, `command -v ai >/dev/null && command -v search >/dev/null && printf '${smokeMarker}\\n'\r`);
+      // Rozbijamy literał markera, żeby lokalne echo TTY nie dawało fałszywego trafienia przed wykonaniem polecenia.
+      const markerPrefix = smokeMarker.slice(0, 11);
+      const markerSuffix = smokeMarker.slice(11);
+      window.terminalApi.write(sessionId, `command -v ai >/dev/null && command -v search >/dev/null && printf '%s%s\\n' '${markerPrefix}' '${markerSuffix}'\r`);
     } else if (isVisualTest) {
       window.terminalApi.write(sessionId, "clear; printf 'PTY LINK VERIFIED / ZSH READY\\n'\r");
     }
   } catch (error) {
+    if (window.tabsApi.getSession(sessionId) !== session) return null;
     session.failed = true;
     terminal.write(`\r\n[ZSH START FAILED: ${error.message}]\r\n`);
-    updateShellStatus();
-    if (isSmokeTest && !smokeCompleted) window.terminalApi.reportSmokeResult(false);
+    window.tabsApi.updateShellStatus();
+    if (isSmokeTest && !smokeCompleted) {
+      window.terminalApi.reportSmokeResult(false, smokeDiagnostics('pty_start', error?.message || 'start_failed'));
+    }
   }
   return session;
 }
 
 async function initializeTerminal() {
+  const appearance = window.themeApi?.appearance();
+  if (appearance?.signalMode) await document.fonts.load(`${appearance.fontSize}px "Geist Mono"`);
   await document.fonts.ready;
 
   window.terminalApi.onData(({ sessionId, data }) => {
-    const session = terminalSessions.get(sessionId);
+    const session = window.tabsApi.getSession(sessionId);
     if (!session || typeof data !== 'string') return;
     session.terminal.write(data);
 
@@ -1125,20 +992,52 @@ async function initializeTerminal() {
 
   window.terminalApi.onMetadata(updateTerminalMetadata);
 
-  window.terminalApi.onExit(({ sessionId }) => handleTerminalExit(sessionId));
+  window.tabsApi.onDisposeSession((session) => {
+    if (session.webglAddon) releaseWebglAddon(session);
+    paneResizeObserver.unobserve(session.terminalViewport);
+    if (getPasteWarningSessionId() === session.id) hidePasteWarning({ refocusTerminal: false });
+  });
+
+  // Wynik smoke testu: pierwsze wyjście PTY przed ukończeniem testu = porażka.
+  window.terminalApi.onExit(({ sessionId }) => window.tabsApi.handleExit(sessionId, {
+    stopAfterRemoval: () => {
+      if (!isSmokeTest || smokeCompleted) return false;
+      smokeCompleted = true;
+      window.terminalApi.reportSmokeResult(false, smokeDiagnostics('pty_exit', 'exited_before_marker'));
+      return true;
+    }
+  }));
 
   const resizeObserver = new ResizeObserver(() => fitActiveTerminal());
   resizeObserver.observe(document.querySelector('.terminal-surface'));
   window.addEventListener('beforeunload', () => {
-    rendererShuttingDown = true;
+    window.tabsApi.saveNow();
+    window.tabsApi.beginShutdown();
     resizeObserver.disconnect();
     paneResizeObserver.disconnect();
   }, { once: true });
-  await createTerminalSession();
+
+  const restored = await window.tabsApi.restoreWorkspace();
+
+  if (!restored) await createTerminalSession();
 }
 
+async function initializeAppVersion() {
+  try {
+    const version = await window.appApi.getVersion();
+    if (typeof version !== 'string' || !version.trim()) return;
+    const label = document.getElementById('appVersion');
+    label.textContent = `v${version}`;
+    label.title = `EBARTNET-UI ${version}`;
+    label.setAttribute('aria-label', `Wersja aplikacji: ${version}`);
+    label.hidden = false;
+  } catch (error) {
+    console.warn('App version unavailable:', error);
+  }
+}
+
+initializeAppVersion();
 applyPlatformShortcutGlyphs();
-initializeAudio();
 initializeBoot();
 initializeControls();
 initializeTTYContextMenu();
@@ -1146,14 +1045,19 @@ initializeFileBrowser();
 initializeFileDrop();
 // Re-apply on every appearance change, and once fonts are ready so xterm
 // measures the real glyph widths instead of the fallback face.
-window.themeApi?.onChange((appearance) => applyTerminalAppearance(appearance));
+window.themeApi?.onChange((appearance) => {
+  applyTerminalAppearance(appearance);
+  if (appearance.signalMode) {
+    document.fonts.load(`${appearance.fontSize}px "Geist Mono"`).then(() => applyTerminalAppearance()).catch(console.error);
+  }
+});
 document.fonts?.ready?.then(() => applyTerminalAppearance()).catch(() => {});
 
 // Hooks used only by the automated file-manager check (EDEX_FILES_TEST).
 if (testMode === 'files') {
   window.__edexBrowse = (directoryPath) => browseDirectory(directoryPath);
   window.__edexTerminalOptions = () => {
-    const session = terminalSessions.get(activeSessionId);
+    const session = window.tabsApi.activeSession();
     if (!session) return {};
     return {
       fontFamily: session.terminal.options.fontFamily,
@@ -1174,6 +1078,6 @@ initializeTerminal().catch((error) => {
   console.error('Terminal initialization failed:', error);
   if (isSmokeTest && !smokeCompleted) {
     smokeCompleted = true;
-    window.terminalApi.reportSmokeResult(false);
+    window.terminalApi.reportSmokeResult(false, smokeDiagnostics('init', error?.message || 'init_failed'));
   }
 });

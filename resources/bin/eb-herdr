@@ -1,0 +1,336 @@
+#!/usr/bin/env node
+'use strict';
+
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const net = require('node:net');
+const os = require('node:os');
+const path = require('node:path');
+const { spawn, spawnSync } = require('node:child_process');
+
+const PROVIDERS = Object.freeze({
+  codex: 'codex',
+  agy: 'agy',
+  claude: 'claude',
+  opencode: 'opencode',
+  pi: 'pi',
+  gemini: 'gemini'
+});
+const PROVIDER_LABELS = Object.freeze({
+  codex: 'Codex', agy: 'Antigravity', claude: 'Claude', opencode: 'OpenCode', pi: 'Pi', gemini: 'Gemini'
+});
+const SESSION_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const WORKER_PATTERN = /^worker-(?:[0-9a-z]|_[a-z]){1,12}$/;
+const WORKER_METADATA_ENV = 'EB_HERDR_METADATA_FILE';
+const APP_ENV_KEYS = [
+  'EDEX_AI_TOKEN', 'EDEX_AI_SOCKET', 'EDEX_AI_PORT', 'EDEX_BROWSER_SESSION', 'EDEX_TASK_ELECTRON'
+];
+
+function quoteShell(value) {
+  return "'" + String(value).replaceAll("'", "'\\''") + "'";
+}
+
+function herdrSession(environment = process.env) {
+  const session = environment.EDEX_HERDR_SESSION || 'ebartnet-ui';
+  if (!SESSION_PATTERN.test(session)) throw new Error('Nieprawidłowy identyfikator sesji Herdr.');
+  return session;
+}
+
+function workerLaunchCommand(payloadPath) {
+  const loadPayload = `launch_text=$(< ${quoteShell(payloadPath)}); rm -f -- ${quoteShell(payloadPath)}; eval "$launch_text"`;
+  return `exec zsh -lic ${quoteShell(loadPayload)}`;
+}
+
+function safeServerEnvironment(environment = process.env) {
+  const safe = {};
+  for (const key of ['HOME', 'USER', 'LOGNAME', 'SHELL', 'PATH', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TERM', 'COLORTERM', 'TMPDIR', 'HERDR_CONFIG_PATH']) {
+    if (typeof environment[key] === 'string') safe[key] = environment[key];
+  }
+  return safe;
+}
+
+function readSocketPath(session, environment = process.env) {
+  const result = spawnSync('herdr', ['--session', session, 'status', 'server'], {
+    encoding: 'utf8', timeout: 3_000, env: safeServerEnvironment(environment)
+  });
+  const output = `${result.stdout || ''}\n${result.stderr || ''}`;
+  const match = output.match(/^socket:\s*(.+)$/m);
+  if (result.error || !match || result.status !== 0) {
+    throw new Error('Nie można odczytać lokalnego gniazda Herdr.');
+  }
+  return match[1].trim();
+}
+
+function apiRequest(socketPath, method, params, timeoutMs = 3_000) {
+  return new Promise((resolve, reject) => {
+    const requestId = `ebartnet-${crypto.randomUUID()}`;
+    const socket = net.createConnection(socketPath);
+    let responseText = '';
+    let settled = false;
+    const timer = setTimeout(() => finish(new Error('Przekroczono czas odpowiedzi Herdr.')), timeoutMs);
+    const finish = (error, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      socket.destroy();
+      if (error) reject(error);
+      else resolve(value);
+    };
+    socket.setEncoding('utf8');
+    socket.on('connect', () => socket.write(JSON.stringify({ id: requestId, method, params }) + '\n'));
+    socket.on('data', chunk => {
+      responseText += chunk;
+      const lines = responseText.split('\n');
+      for (const line of lines) {
+        if (!line) continue;
+        let response;
+        try { response = JSON.parse(line); } catch { continue; }
+        if (response.id !== requestId) continue;
+        if (response.error) {
+          const error = new Error(response.error.message || 'Herdr odrzucił żądanie.');
+          error.code = response.error.code;
+          finish(error);
+        }
+        else finish(null, response.result);
+        return;
+      }
+    });
+    socket.on('error', error => finish(error));
+    socket.on('end', () => {
+      if (!settled) finish(new Error('Herdr zamknął połączenie API bez odpowiedzi.'));
+    });
+  });
+}
+
+async function ensureHerdrServer(session, environment = process.env) {
+  const safeEnvironment = safeServerEnvironment(environment);
+  const socketPath = readSocketPath(session, environment);
+  try {
+    await apiRequest(socketPath, 'ping', {});
+    return socketPath;
+  } catch {
+    const server = spawn('herdr', ['--session', session, 'server'], {
+      cwd: process.cwd(), env: safeEnvironment, detached: true, stdio: 'ignore'
+    });
+    server.unref();
+  }
+
+  const deadline = Date.now() + 15_000;
+  while (Date.now() < deadline) {
+    try {
+      await apiRequest(socketPath, 'ping', {}, 750);
+      return socketPath;
+    } catch {
+      await new Promise(resolve => setTimeout(resolve, 200));
+    }
+  }
+  throw new Error('Nie udało się uruchomić serwera Herdr.');
+}
+
+function writeLaunchPayload(provider, args, environment = process.env) {
+  const values = APP_ENV_KEYS.flatMap(key => typeof environment[key] === 'string'
+    ? [`export ${key}=${quoteShell(environment[key])}`]
+    : []);
+  const browser = environment.BROWSER === 'eb-open' ? ['export BROWSER=eb-open'] : [];
+  const commandArgs = args.slice();
+  if (provider === 'codex' && !commandArgs.includes('--no-daemon')) commandArgs.unshift('--no-daemon');
+  const invocation = [provider, ...commandArgs].map(quoteShell).join(' ');
+  const payload = [...values, ...browser, invocation].join('\n') + '\n';
+  const payloadPath = path.join(environment.TMPDIR || os.tmpdir(), `eb-herdr-${crypto.randomUUID()}.sh`);
+  const descriptor = fs.openSync(payloadPath, 'wx', 0o600);
+  try {
+    fs.writeFileSync(descriptor, payload, 'utf8');
+    fs.fchmodSync(descriptor, 0o600);
+  } finally {
+    fs.closeSync(descriptor);
+  }
+  return payloadPath;
+}
+
+function writeMetadataFile(filePath, metadata) {
+  if (!filePath) return;
+  const absolutePath = path.resolve(filePath);
+  fs.mkdirSync(path.dirname(absolutePath), { recursive: true, mode: 0o700 });
+  const temporaryPath = `${absolutePath}.${process.pid}.${crypto.randomUUID()}.tmp`;
+  fs.writeFileSync(temporaryPath, JSON.stringify(metadata) + '\n', { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+  fs.renameSync(temporaryPath, absolutePath);
+}
+
+function normalizeWorker(worker, usePaneId = false) {
+  if (!worker || typeof worker !== 'object') throw new Error('Herdr nie zwrócił danych workera.');
+  const paneId = worker.pane_id;
+  const workspaceId = worker.workspace_id;
+  const agentName = usePaneId ? paneId : worker.name;
+  if (typeof paneId !== 'string' || !/^w[0-9A-Za-z]{1,12}:p[0-9A-Za-z]{1,12}$/.test(paneId)
+      || typeof workspaceId !== 'string' || !/^w[0-9A-Za-z]{1,12}$/.test(workspaceId)
+      || paneId.split(':')[0] !== workspaceId
+      || (!usePaneId && (typeof agentName !== 'string' || !WORKER_PATTERN.test(agentName)))) {
+    throw new Error('Herdr zwrócił nieprawidłowe identyfikatory workera.');
+  }
+  return { paneId, workspaceId, agentName };
+}
+
+function writeWorkerMetadata(filePath, session, provider, worker, state = 'attached', environment = process.env) {
+  let handoffToken = environment.EB_HERDR_HANDOFF_TOKEN || null;
+  if (!handoffToken && filePath) {
+    try {
+      const previous = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+      if (typeof previous.herdrHandoffToken === 'string') handoffToken = previous.herdrHandoffToken;
+    } catch { /* First metadata write has no prior token. */ }
+  }
+  const value = {
+    herdrSession: session,
+    herdrAgentName: worker.agentName,
+    herdrPaneId: worker.paneId,
+    herdrWorkspaceId: worker.workspaceId,
+    herdrMachineId: null,
+    agentName: PROVIDER_LABELS[provider] || worker.providerLabel || 'Agent',
+    herdrHandoffToken: handoffToken,
+    state
+  };
+  writeMetadataFile(filePath, value);
+  return value;
+}
+
+function attachedProcess(session, workerName, environment = process.env) {
+  const result = spawnSync('herdr', ['--session', session, 'agent', 'attach', workerName], {
+    stdio: 'inherit', env: safeServerEnvironment(environment)
+  });
+  if (result.error) throw new Error('Nie udało się podłączyć terminala Herdr.');
+  return result.status ?? 1;
+}
+
+async function closeCreatedWorkspace(socketPath, workspaceId) {
+  if (!workspaceId || !/^w[0-9A-Za-z]{1,12}$/.test(workspaceId)) return;
+  try { await apiRequest(socketPath, 'workspace.close', { workspace_id: workspaceId }, 2_000); }
+  catch { /* Best effort; never close a workspace not created by this invocation. */ }
+}
+
+async function launch(provider, args, environment = process.env) {
+  if (process.platform !== 'darwin') throw new Error('Launcher Herdr wymaga obecnie macOS.');
+  const session = herdrSession(environment);
+  const socketPath = await ensureHerdrServer(session, environment);
+  const cwd = process.cwd();
+  if (!environment.EB_HERDR_HANDOFF_TOKEN) throw new Error('Brak identyfikatora bezpiecznego przekazania Herdr.');
+  const payloadPath = writeLaunchPayload(provider, args, environment);
+  let created;
+  let attached = false;
+  try {
+    created = await apiRequest(socketPath, 'workspace.create', {
+      cwd,
+      label: `EBARTNET ${PROVIDERS[provider]}`,
+      focus: false,
+      env: {}
+    });
+    const pane = created?.root_pane;
+    if (!pane || typeof pane.pane_id !== 'string' || typeof pane.workspace_id !== 'string') {
+      throw new Error('Herdr nie utworzył panelu workera.');
+    }
+    const workspaceSuffix = pane.workspace_id.match(/^w([0-9A-Za-z]{1,12})$/)?.[1];
+    if (!workspaceSuffix) throw new Error('Herdr zwrócił nieprawidłowy identyfikator workspace.');
+    // Escape uppercase letters so wA and wa keep distinct lowercase agent names.
+    const agentName = `worker-${workspaceSuffix.replace(/[A-Z]/g, letter => "_" + letter.toLowerCase())}`;
+    const command = workerLaunchCommand(payloadPath);
+    await apiRequest(socketPath, 'pane.send_text', { pane_id: pane.pane_id, text: command + '\r' });
+    const deadline = Date.now() + 30_000;
+    let detected;
+    while (Date.now() < deadline) {
+      try {
+        const info = await apiRequest(socketPath, 'agent.get', { target: pane.pane_id }, 2_000);
+        const agent = info?.agent;
+        if (agent?.agent === provider && agent?.pane_id === pane.pane_id) {
+          detected = agent;
+          break;
+        }
+      } catch {
+        // Herdr may need several terminal samples before identifying the process.
+      }
+      await new Promise(resolve => setTimeout(resolve, 300));
+    }
+    if (!detected) throw new Error(`Herdr nie rozpoznał uruchomionego agenta ${provider}.`);
+    await apiRequest(socketPath, 'agent.rename', { target: pane.pane_id, name: agentName });
+    const worker = normalizeWorker({ pane_id: pane.pane_id, workspace_id: pane.workspace_id, name: agentName });
+    writeWorkerMetadata(environment[WORKER_METADATA_ENV], session, provider, worker, 'attached', environment);
+    attached = true;
+    const status = attachedProcess(session, agentName, environment);
+    const liveWorker = await workerStatus(socketPath, worker.paneId, worker.agentName);
+    if (liveWorker) {
+      writeWorkerMetadata(environment[WORKER_METADATA_ENV], session, provider, worker, 'detached', environment);
+      console.log(`Worker nadal działa. Wznów: eb-herdr attach ${worker.agentName}`);
+      return status;
+    } else {
+      writeWorkerMetadata(environment[WORKER_METADATA_ENV], session, provider, worker, 'exited', environment);
+      return 0;
+    }
+  } catch (error) {
+    try { fs.unlinkSync(payloadPath); } catch { /* The shell may already have consumed it. */ }
+    if (created && !attached) await closeCreatedWorkspace(socketPath, created.root_pane?.workspace_id);
+    throw error;
+  }
+}
+
+async function workerStatus(socketPath, paneId, workerName = 'WORKER') {
+  try {
+    const response = await apiRequest(socketPath, 'agent.get', { target: paneId }, 2_000);
+    return response?.agent?.pane_id === paneId ? response.agent : null;
+  } catch (error) {
+    if (['agent_not_found', 'pane_not_found', 'target_not_found'].includes(error.code)) return null;
+    throw new Error(`Nie można potwierdzić stanu workera Herdr; jego stan jest nieznany. Sprawdź połączenie i wznów: eb-herdr attach ${workerName}.`);
+  }
+}
+
+async function attach(workerName, environment = process.env) {
+  const byPane = /^w[0-9A-Za-z]{1,12}:p[0-9A-Za-z]{1,12}$/.test(workerName);
+  if (!byPane && !WORKER_PATTERN.test(workerName)) throw new Error('Nieprawidłowa nazwa workera.');
+  const session = herdrSession(environment);
+  const socketPath = await ensureHerdrServer(session, environment);
+  const info = await apiRequest(socketPath, 'agent.get', { target: workerName });
+  const agent = info?.agent;
+  if (!agent) throw new Error('Nie znaleziono workera w tej sesji Herdr.');
+  const worker = normalizeWorker(agent, byPane);
+  if (worker.agentName !== workerName) throw new Error('Identyfikator workera nie zgadza się.');
+  const alive = await workerStatus(socketPath, worker.paneId, worker.agentName);
+  if (!alive) {
+    writeWorkerMetadata(environment[WORKER_METADATA_ENV], session, agent.agent, worker, 'exited', environment);
+    throw new Error('Ten worker zakończył działanie.');
+  }
+  writeWorkerMetadata(environment[WORKER_METADATA_ENV], session, agent.agent, worker, 'attached', environment);
+  const status = attachedProcess(session, workerName, environment);
+  const liveWorker = await workerStatus(socketPath, worker.paneId, worker.agentName);
+  const state = liveWorker ? 'detached' : 'exited';
+  writeWorkerMetadata(environment[WORKER_METADATA_ENV], session, agent.agent, worker, state, environment);
+  return status;
+}
+
+async function main(args = process.argv.slice(2)) {
+  const [action, ...rest] = args;
+  if (action === 'attach' && rest.length === 1) return attach(rest[0]);
+  if (Object.hasOwn(PROVIDERS, action) && rest.every(argument => typeof argument === 'string')) {
+    return launch(action, rest);
+  }
+  throw new Error('Użycie: eb-herdr codex|agy|claude|opencode|pi|gemini [argumenty] | eb-herdr attach WORKER');
+}
+
+if (require.main === module) {
+  main().then(status => { process.exitCode = status || 0; })
+    .catch(error => { console.error(error.message); process.exitCode = 1; });
+}
+
+module.exports = {
+  PROVIDERS,
+  PROVIDER_LABELS,
+  quoteShell,
+  herdrSession,
+  workerLaunchCommand,
+  safeServerEnvironment,
+  readSocketPath,
+  apiRequest,
+  ensureHerdrServer,
+  writeLaunchPayload,
+  writeMetadataFile,
+  normalizeWorker,
+  writeWorkerMetadata,
+  workerStatus,
+  launch,
+  attach
+};

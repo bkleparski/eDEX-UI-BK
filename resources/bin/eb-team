@@ -1,0 +1,20 @@
+#!/usr/bin/env python3
+"""Start a visible Codex coordinator with its own tmux server."""
+import json
+import os
+import pathlib
+import sys
+import tomllib
+
+if not os.environ.get("TMUX_PANE"):
+    os.execvp("tmux", ["tmux", "-L", f"ebartnet-{os.getpid()}", "-f", "/dev/null",
+                       "new-session", "-c", os.getcwd(), "--", os.path.realpath(__file__), *sys.argv[1:]])
+
+config = pathlib.Path(os.environ.get("CODEX_HOME", pathlib.Path.home() / ".codex")) / "config.toml"
+with config.open("rb") if config.exists() else open(os.devnull, "rb") as stream:
+    allowlist = tomllib.load(stream).get("shell_environment_policy", {}).get("include_only", [])
+args = ["codex"]
+if allowlist:
+    keys = list(dict.fromkeys([*allowlist, "TMUX", "TMUX_PANE", "EDEX_BROWSER_SESSION", "EDEX_AI_SOCKET"]))
+    args.extend(["-c", "shell_environment_policy.include_only=" + json.dumps(keys)])
+os.execvp("codex", [*args, *sys.argv[1:]])

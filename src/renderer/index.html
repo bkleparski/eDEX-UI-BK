@@ -8,6 +8,12 @@
     <link rel="stylesheet" href="../../node_modules/@xterm/xterm/css/xterm.css">
     <link rel="stylesheet" href="theme-tokens.css">
     <link rel="stylesheet" href="styles.css">
+    <link rel="stylesheet" href="theme-signal.css">
+    <link rel="stylesheet" href="workspace-tools.css">
+    <link rel="stylesheet" href="windows-tasks.css">
+    <link rel="stylesheet" href="subscription-usage.css">
+    <link rel="stylesheet" href="theme-custom.css">
+    <link rel="stylesheet" href="workspaces.css">
   </head>
   <body class="booting">
     <div class="app-shell" id="appShell">
@@ -21,11 +27,48 @@
             <span id="hudHostname">LOCALHOST</span>
           </div>
           <div class="top-status-zone">
-            <button class="top-action hud-label" id="assistantToggle" type="button" aria-controls="assistantPanel" aria-expanded="false">AI</button>
-            <button class="top-action hud-label" id="settingsToggle" type="button" aria-controls="settingsDialog" aria-expanded="false">SETTINGS</button>
+            <div class="subscription-badges">
+              <button class="subscription-badge" type="button" data-usage-provider="codex"
+                aria-label="Codex · Pozostały limit tygodniowy: brak danych"
+                aria-haspopup="dialog" aria-controls="subscriptionUsage" aria-expanded="false">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M7.3 20.5a4.8 4.8 0 0 1-4.1-7.4 4.8 4.8 0 0 1 4.3-7.3 4.8 4.8 0 0 1 8.6 0 4.8 4.8 0 0 1 4.7 7.3 4.8 4.8 0 0 1-4.1 7.4Z"/>
+                  <path d="m8.2 10.1 3.1 2.8-3.1 2.8m5 .1h2.7"/>
+                </svg>
+                <span>—</span>
+              </button>
+              <button class="subscription-badge" type="button" data-usage-provider="agy"
+                aria-label="Antigravity · Gemini · Pozostały limit tygodniowy: brak danych"
+                aria-haspopup="dialog" aria-controls="subscriptionUsage" aria-expanded="false">
+                <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <defs>
+                    <linearGradient id="subscriptionAgyGradient" x1="0" x2="1" y1="1" y2="0">
+                      <stop offset="0" stop-color="#34854c"/>
+                      <stop offset=".34" stop-color="#ce9611"/>
+                      <stop offset=".6" stop-color="#df4945"/>
+                      <stop offset="1" stop-color="#4f86f6"/>
+                    </linearGradient>
+                  </defs>
+                  <path d="M2.4 20.3 8.5 6.7a3.8 3.8 0 0 1 7 0l6.1 13.6c-2.8-.7-5-3-7-6.2l-1.6-2.9a1.2 1.2 0 0 0-2 0l-1.6 2.9c-2 3.2-4.2 5.5-7 6.2Z" fill="url(#subscriptionAgyGradient)"/>
+                </svg>
+                <span>—</span>
+              </button>
+              <button class="subscription-badge" type="button" data-usage-provider="opencode"
+                aria-label="OpenCode Go · Pozostały limit tygodniowy: brak danych"
+                aria-haspopup="dialog" aria-controls="subscriptionUsage" aria-expanded="false">
+                <svg viewBox="0 0 16 16" aria-hidden="true" fill="currentColor">
+                  <path fill-rule="evenodd" d="M2 1h12v14H2zm3 3v8h6V4z"/>
+                  <path opacity=".45" d="M5 8h6v4H5z"/>
+                </svg>
+                <span>—</span>
+              </button>
+            </div>
+            <button class="top-action hud-label" id="sshToggle" type="button" aria-controls="sshDialog" aria-expanded="false" title="Szybkie połączenie SSH (⇧⌘H)">SSH</button>
+            <button class="top-action hud-label" id="settingsToggle" type="button" aria-controls="settingsDialog" aria-expanded="false">Settings</button>
             <div class="shell-status hud-label" id="shellStatus" data-state="starting">
               <span id="shellStatusText">LINK STARTING</span>
             </div>
+            <span class="app-version hud-label" id="appVersion" hidden></span>
           </div>
         </div>
       </header>
@@ -51,9 +94,10 @@
               <section class="data-section system-section" aria-labelledby="systemPanelTitle">
               <header class="section-heading">
                 <h2 class="hud-title" id="systemPanelTitle">SYSTEM</h2>
-                <span class="hud-label" id="monitoringStatusText">SYNCING</span>
+                <span class="hud-label" id="monitoringStatusText" role="status" aria-live="polite">WAITING</span>
+                <time class="hud-label" id="monitoringLastSample" aria-label="Ostatni udany pomiar">BRAK PRÓBKI</time>
               </header>
-              <div class="section-body" aria-live="polite">
+              <div class="section-body" aria-live="off">
                 <div class="metric-block cpu-block" aria-labelledby="cpuMetricTitle">
                   <div class="metric-heading">
                     <span class="hud-label" id="cpuMetricTitle">CPU LOAD</span>
@@ -145,7 +189,7 @@
                 <h2 class="hud-title" id="networkPanelTitle">NETWORK</h2>
                 <span class="hud-label" id="networkInterface">INTERFACE --</span>
               </header>
-              <div class="section-body" aria-live="polite">
+              <div class="section-body" aria-live="off">
                 <div class="network-status-grid">
                   <div class="network-status-item">
                     <span class="hud-label">LAN</span>
@@ -157,7 +201,7 @@
                   </div>
                   <div class="network-status-item">
                     <span class="hud-label">STATE</span>
-                    <strong class="network-state is-offline" id="networkState"><span aria-hidden="true"></span>OFFLINE</strong>
+                    <strong class="network-state is-waiting" id="networkState"><span aria-hidden="true"></span>WAITING</strong>
                   </div>
                   <div class="network-status-item">
                     <span class="hud-label">PING</span>
@@ -210,16 +254,196 @@
           </div>
         </aside>
 
+        <!-- Panel „Obszary robocze” zajął miejsce panelu FILES w siatce.
+             Sam panel FILES pozostaje w DOM ukryty, bo jego kod (file-browser.js)
+             jest współdzielony z Source Control i testami. -->
+        <aside class="wsx-panel panel hud-frame" id="workspacesPanel" aria-labelledby="workspacesTitle">
+          <header class="wsx-heading">
+            <div>
+              <span class="hud-label section-kicker">WORKSPACES</span>
+              <h2 class="hud-title" id="workspacesTitle">OBSZARY ROBOCZE</h2>
+            </div>
+            <div class="wsx-heading-actions">
+              <button class="icon-action hud-label" id="workspacesAdd" type="button" aria-haspopup="menu" aria-controls="workspacesAddMenu" aria-expanded="false" title="Nowy obszar roboczy">+</button>
+              <button class="icon-action hud-label" id="workspacesClose" type="button" aria-label="Zamknij panel obszarów roboczych" title="Zamknij panel obszarów roboczych"><span aria-hidden="true">×</span></button>
+            </div>
+          </header>
+          <div class="wsx-body">
+            <div class="wsx-add-menu hud-frame" id="workspacesAddMenu" role="menu" aria-label="Nowy obszar roboczy" hidden>
+              <button class="wsx-add-item" type="button" role="menuitem" data-wsx-mode="new">
+                <span class="wsx-add-icon" aria-hidden="true">⊞</span>
+                <span><span class="wsx-add-title">Nowy projekt</span><span class="wsx-add-hint">Zacznij nowe repozytorium Git od nazwy</span></span>
+              </button>
+              <button class="wsx-add-item" type="button" role="menuitem" data-wsx-mode="folder">
+                <span class="wsx-add-icon" aria-hidden="true">▤</span>
+                <span><span class="wsx-add-title">Folder lokalny</span><span class="wsx-add-hint">Wskaż folder na dysku</span></span>
+              </button>
+              <button class="wsx-add-item" type="button" role="menuitem" data-wsx-mode="git">
+                <span class="wsx-add-icon" aria-hidden="true">⑂</span>
+                <span><span class="wsx-add-title">URL Git</span><span class="wsx-add-hint">Sklonuj ze zdalnego URL</span></span>
+              </button>
+              <button class="wsx-add-item" type="button" role="menuitem" data-wsx-mode="github">
+                <span class="wsx-add-icon" aria-hidden="true">◈</span>
+                <span><span class="wsx-add-title">Repozytorium GitHub</span><span class="wsx-add-hint">Sklonuj repozytorium z GitHub (właściciel/repo)</span></span>
+              </button>
+            </div>
+            <p class="wsx-error" id="workspacesError" role="alert" hidden></p>
+            <ol class="wsx-list" id="workspacesList" aria-label="Lista obszarów roboczych"></ol>
+          </div>
+          <div class="wsx-status hud-label" id="workspacesStatus" role="status" aria-live="polite"></div>
+        </aside>
+
         <section class="terminal-panel panel hud-frame boot-frame" aria-labelledby="terminalPanelTitle">
           <div class="terminal-heading boot-content boot-content--terminal">
             <h1 class="hud-title" id="terminalPanelTitle">COMMAND GRID</h1>
-            <div class="tty-tabs" id="ttyTabs" role="tablist" aria-label="Sesje terminala"></div>
-            <span class="hud-label" id="terminalShellLabel">INTERACTIVE ZSH</span>
+            <div class="tty-strip">
+              <div class="tty-tabs" id="ttyTabs" role="tablist" aria-label="Sesje terminala"></div>
+              <div class="workspace-tabs" id="workspaceTabs" aria-label="Czaty i przeglądarka"></div>
+              <button id="workspaceAdd" class="tty-tab hud-label workspace-add" type="button" aria-label="Nowy widok" aria-expanded="false" aria-controls="workspaceAddMenu" title="Nowy czat, terminal lub przeglądarka" hidden>+</button>
+            </div>
             <span class="hud-label clipboard-toast" id="clipboardToast" role="status"
               aria-live="polite" data-tone="ok" hidden></span>
           </div>
           <div class="terminal-surface boot-content boot-content--terminal">
             <div class="terminal-sessions" id="terminalSessions"></div>
+            <section class="workspace-chat" id="workspaceChat" aria-label="Czat" hidden>
+              <header class="workspace-chat-header">
+                <strong id="workspaceChatTitle">Nowy czat</strong>
+                <span id="workspaceChatCwd" class="workspace-chat-cwd"></span>
+                <button id="workspaceChatResume" type="button" title="Wznów wybraną rozmowę CLI">Z historii CLI</button>
+                <button id="workspaceChatTerminal" type="button" title="Kontynuuj w nowym terminalu">Terminal</button>
+                <button id="workspaceChatHide" type="button" aria-label="Wróć do terminala" title="Wróć do terminala">←</button>
+              </header>
+              <div class="workspace-chat-body">
+                <div id="workspaceEmpty" class="workspace-empty" hidden>
+                  <h2 id="workspaceEmptyTitle">Nowy czat</h2>
+                  <p id="workspaceEmptyHint"></p>
+                  <button id="workspaceEmptySettings" type="button" hidden>Otwórz ustawienia dostawców</button>
+                </div>
+                <div id="workspaceTranscript" class="workspace-transcript" role="log" aria-label="Rozmowa" tabindex="0"></div>
+              </div>
+              <div id="workspaceApprovals" class="workspace-approvals" aria-label="Prośby o zgodę" hidden></div>
+              <div class="workspace-chat-status" role="status" id="workspaceChatStatus"></div>
+              <form id="workspaceComposer" class="workspace-composer">
+                <div id="workspaceAttachment" class="workspace-attachment" hidden>
+                  <img id="workspaceAttachmentImage" alt="Zrzut strony do wysłania">
+                  <div>
+                    <span id="workspaceAttachmentTarget"></span>
+                    <span id="workspaceAttachmentUrl"></span>
+                    <button id="workspaceAttachmentRemove" type="button">Usuń zrzut</button>
+                  </div>
+                </div>
+                <label class="sr-only" for="workspacePrompt">Wiadomość</label>
+                <textarea id="workspacePrompt" maxlength="12000" rows="2" placeholder="Wiadomość"></textarea>
+                <div class="workspace-composer-row">
+                  <button id="workspaceAttachFile" class="workspace-icon-button" type="button" aria-label="Dołącz plik"
+                    title="Dołącz plik (można też przeciągnąć i upuścić lub wkleić obraz)"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21.2 11.3 12 20.5a5.4 5.4 0 0 1-7.6-7.6l9.2-9.2a3.6 3.6 0 0 1 5.1 5.1l-9.2 9.2a1.8 1.8 0 0 1-2.5-2.5l8.5-8.5"/></svg></button>
+                  <input id="workspaceFilePicker" type="file" hidden>
+                  <button id="workspaceAttachPage" class="workspace-icon-button" type="button" aria-label="Dołącz zrzut strony" title="Dołącz zrzut strony z przeglądarki" hidden>⎘</button>
+                  <label class="sr-only" for="workspaceProvider">Dostawca</label>
+                  <span class="workspace-select-wrap">
+                    <span class="workspace-select-icon" id="workspaceProviderIcon"></span>
+                    <select id="workspaceProvider" class="workspace-select" title="Dostawca" hidden></select>
+                  </span>
+                  <label class="sr-only" for="workspaceModel">Model</label>
+                  <span class="workspace-select-wrap workspace-model-wrap">
+                    <select id="workspaceModel" class="workspace-select workspace-model-state" title="Model" hidden></select>
+                    <button id="workspaceModelPick" class="workspace-model-pick" type="button" hidden
+                      aria-haspopup="listbox" aria-expanded="false" title="Wybierz model (kliknij, aby wyszukać)">
+                      <span id="workspaceModelPickLabel">Model</span>
+                      <svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg>
+                    </button>
+                    <div id="workspaceModelMenu" class="workspace-model-menu" hidden>
+                      <input id="workspaceModelSearch" type="text" placeholder="Szukaj modelu…" autocomplete="off"
+                        spellcheck="false" aria-label="Szukaj modelu">
+                      <div id="workspaceModelOptions" class="workspace-model-options" role="listbox" aria-label="Modele"></div>
+                    </div>
+                  </span>
+                  <label class="sr-only" for="workspaceEffort">Wysiłek modelu</label>
+                  <span class="workspace-select-wrap">
+                    <span class="workspace-select-icon" id="workspaceEffortIcon"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4.2 16.4a8.6 8.6 0 1 1 15.6 0"/><path d="M12 16.2 16 10.6"/><circle cx="12" cy="16.4" r="1.3" fill="currentColor" stroke="none"/><path d="M4.6 12.4h1.8M12 7.8V6M19.4 12.4h-1.8"/></svg></span>
+                    <select id="workspaceEffort" class="workspace-select" title="Wysiłek rozumowania" hidden></select>
+                  </span>
+                  <span class="workspace-composer-spacer"></span>
+                  <button id="workspaceChatConnect" type="button" hidden>Połącz ponownie</button>
+                  <button id="workspaceChatCancel" type="button" hidden>Zatrzymaj</button>
+                  <button id="workspaceChatSend" class="workspace-send" type="submit" aria-label="Wyślij" title="Wyślij (Enter)" disabled>↑</button>
+                </div>
+              </form>
+            </section>
+            <dialog class="workspace-conversation-dialog" id="workspaceConversationDialog">
+              <form id="workspaceConversationForm">
+                <h2>Wznów rozmowę CLI</h2>
+                <label for="workspaceConversationProvider">Dostawca</label>
+                <select id="workspaceConversationProvider"></select>
+                <label for="workspaceConversationSelect">Wybierz konkretną rozmowę</label>
+                <select id="workspaceConversationSelect" size="7"></select>
+                <p id="workspaceConversationStatus" role="status"></p>
+                <div class="workspace-conversation-actions">
+                  <button id="workspaceConversationCancel" type="button">Anuluj</button>
+                  <button id="workspaceConversationOpen" type="submit" disabled>Wznów</button>
+                </div>
+              </form>
+            </dialog>
+            <div class="workspace-browser-divider" id="workspaceBrowserDivider" role="separator"
+              aria-orientation="vertical" aria-label="Szerokość przeglądarki"
+              title="Przeciągnij lub użyj strzałek, dwuklik przywraca domyślną szerokość" tabindex="0" hidden></div>
+            <section class="workspace-browser" id="workspaceBrowser" aria-label="Przeglądarka" hidden>
+              <div class="workspace-browser-toolbar browser-tab-bar">
+                <div id="workspaceBrowserTabs" role="group" aria-label="Otwarte karty"></div>
+                <button class="wb-button" type="button" id="workspaceNewPage" aria-label="Nowa karta" title="Nowa karta">+</button>
+              </div>
+              <form class="workspace-browser-toolbar" id="workspaceAddressForm">
+                <button class="wb-button" id="workspaceBrowserBack" type="button" aria-label="Wstecz" title="Wstecz"><svg class="wb-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg></button>
+                <button class="wb-button" id="workspaceBrowserForward" type="button" aria-label="Dalej" title="Dalej"><svg class="wb-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></button>
+                <button class="wb-button" id="workspaceBrowserReload" type="button" aria-label="Odśwież" title="Odśwież"><svg class="wb-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg></button>
+                <div class="workspace-address-field">
+                  <button class="workspace-home" id="workspaceBrowserHome" type="button" aria-label="Strony startowe" title="Strony startowe" aria-controls="workspaceBrowserBlank"><svg class="wb-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 10 9-7 9 7M5 9v11h5v-6h4v6h5V9"/></svg></button>
+                  <input id="workspaceAddress" type="text" inputmode="url" autocomplete="off" spellcheck="false"
+                    aria-label="Adres strony" placeholder="Wpisz adres lub host">
+                  <button class="workspace-address-go" type="submit" aria-label="Przejdź" title="Przejdź (Enter)"><svg class="wb-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></button>
+                </div>
+                <button class="wb-button" id="workspacePageFocus" type="button" aria-label="Fokus strony" title="Fokus strony (F6 wraca do paska adresu)"><svg class="wb-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M14 4.1 12 6"/><path d="m5.1 8-2.9-.8"/><path d="m6 12-1.9 2"/><path d="M7.2 2.2 8 5.1"/><path d="M9.037 9.69a.498.498 0 0 1 .653-.653l11 4.5a.5.5 0 0 1-.074.949l-4.349 1.041a1 1 0 0 0-.74.739l-1.04 4.35a.5.5 0 0 1-.95.074z"/></svg></button>
+                <button class="wb-button" id="workspaceBrowserGrant" type="button" aria-label="Udostępnij CLI" aria-pressed="false" title="Udostępnij CLI"><span class="wb-share-cli" aria-hidden="true"></span></button>
+                <button class="wb-button" id="workspaceCapture" type="button" aria-label="Zrzut do czatu" title="Zrzut do czatu"><svg class="wb-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M13.997 4a2 2 0 0 1 1.76 1.05l.486.9A2 2 0 0 0 18.003 7H20a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h1.997a2 2 0 0 0 1.759-1.048l.489-.904A2 2 0 0 1 10.004 4z"/><circle cx="12" cy="13" r="3"/></svg></button>
+                <button class="wb-button" id="workspaceBrowserFullscreen" type="button" aria-label="Pełny ekran przeglądarki" title="Pełny ekran przeglądarki (Esc wraca)"><svg class="wb-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></svg></button>
+                <button class="wb-button" id="workspaceBrowserClose" type="button" aria-label="Zamknij przeglądarkę" title="Zamknij przeglądarkę"><svg class="wb-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+              </form>
+              <details class="workspace-credentials" id="workspaceCredentials" hidden>
+                <summary>Poświadczenia dla tej strony</summary>
+                <form id="workspaceCredentialsForm">
+                  <label for="workspaceCredentialUsername">Login</label>
+                  <input id="workspaceCredentialUsername" type="text" autocomplete="username" maxlength="320">
+                  <label for="workspaceCredentialPassword">Hasło</label>
+                  <input id="workspaceCredentialPassword" type="password" autocomplete="new-password" maxlength="4096">
+                  <div class="workspace-credentials-actions">
+                    <button id="workspaceCredentialSave" type="submit">Zapisz poświadczenie</button>
+                    <button id="workspaceCredentialFill" type="button" hidden>Wypełnij formularz</button>
+                    <button id="workspaceCredentialDelete" type="button" hidden>Usuń zapisane</button>
+                  </div>
+                  <span id="workspaceCredentialStatus" role="status"></span>
+                  <small>Wpisy trafiają do systemowego magazynu szyfrowania. Wypełnienie nie wysyła formularza i nie obsługuje kodów MFA.</small>
+                </form>
+              </details>
+              <div id="workspaceBrowserStatus" class="workspace-browser-status" role="status" hidden></div>
+              <div class="workspace-browser-viewport" id="workspaceViewport">
+                <div class="workspace-browser-blank" id="workspaceBrowserBlank">
+                  <div class="workspace-home-card">
+                    <h2>Strony startowe</h2>
+                    <ul id="workspaceHomeList" class="workspace-home-list"></ul>
+                    <details id="workspaceHomeEditor">
+                      <summary>Dodaj stronę</summary>
+                      <form id="workspaceHomeForm">
+                        <label>Nazwa<input id="workspaceHomeName" required maxlength="80" placeholder="np. Helpdesk"></label>
+                        <label>Adres URL<input id="workspaceHomeUrl" required type="url" maxlength="8192" placeholder="https://" spellcheck="false"></label>
+                        <button type="submit">Zapisz stronę</button>
+                      </form>
+                    </details>
+                    <p id="workspaceHomeError" role="alert" hidden></p>
+                  </div>
+                </div>
+              </div>
+            </section>
           </div>
         </section>
 
@@ -229,7 +453,7 @@
             aria-valuemax="640" aria-valuenow="390" tabindex="0"></button>
           <header class="section-heading file-section-heading">
             <div class="file-heading-primary">
-              <h2 class="hud-title" id="filesSectionTitle">FILE SYSTEM</h2>
+              <h2 class="hud-title" id="filesSectionTitle">File system</h2>
               <button class="status-chip file-mode-chip hud-label" id="fileBrowserMode" type="button"
                 aria-label="Tryb sledzenia katalogu terminala" aria-pressed="false" title="LIVE CWD TRACKING">LIVE</button>
             </div>
@@ -239,17 +463,18 @@
               <span id="fileBrowserSession">TTY --</span>
               <span id="fileBrowserCount">-- ITEMS</span>
             </div>
-            <button class="icon-action hud-label" id="filesClose" type="button" aria-label="Close file system panel">CLOSE</button>
+            <button class="icon-action hud-label" id="filesClose" type="button" aria-label="Close file system panel">Close</button>
           </header>
           <div class="file-toolbar">
             <div class="file-view-switch" role="group" aria-label="Tryb widoku plikow" id="fileViewSwitch">
-              <button class="view-mode-btn hud-label is-on" type="button" data-view-mode="compact" aria-pressed="true" title="LISTA">LIST</button>
-              <button class="view-mode-btn hud-label" type="button" data-view-mode="detailed" aria-pressed="false" title="LISTA ZE SZCZEGOLAMI">DETAILS</button>
-              <button class="view-mode-btn hud-label" type="button" data-view-mode="tiles" aria-pressed="false" title="KAFELKI">TILES</button>
+              <button class="view-mode-btn hud-label is-on" type="button" data-view-mode="compact" aria-pressed="true" title="LISTA">List</button>
+              <button class="view-mode-btn hud-label" type="button" data-view-mode="detailed" aria-pressed="false" title="LISTA ZE SZCZEGOLAMI">Details</button>
+              <button class="view-mode-btn hud-label" type="button" data-view-mode="tiles" aria-pressed="false" title="KAFELKI">Tiles</button>
             </div>
             <div class="file-toolbar__actions">
-              <button class="view-mode-btn hud-label" id="fileNewFolder" type="button" title="NOWY FOLDER (⇧⌘N)">NEW</button>
-              <button class="view-mode-btn hud-label" id="fileFilterToggle" type="button" aria-pressed="false" title="FILTRUJ (⌘F)">FIND</button>
+              <button class="view-mode-btn hud-label" id="filePasteHere" type="button" hidden>WKLEJ TUTAJ</button>
+              <button class="view-mode-btn hud-label" id="fileNewFolder" type="button" title="NOWY FOLDER (⇧⌘N)">New</button>
+              <button class="view-mode-btn hud-label" id="fileFilterToggle" type="button" aria-pressed="false" title="FILTRUJ (⌘F)">Find</button>
             </div>
           </div>
           <div class="file-filter" id="fileFilterBar" hidden>
@@ -273,53 +498,56 @@
           <div class="file-statusbar hud-label" id="fileStatusBar">
             <span id="fileStatusSelection">NIC NIE ZAZNACZONO</span>
             <span id="fileStatusClipboard"></span>
+            <span id="fileStatusOperation" role="status" aria-live="polite"></span>
           </div>
         </aside>
 
-        <aside class="assistant-panel panel hud-frame side-panel" id="assistantPanel" aria-labelledby="assistantPanelTitle" hidden>
-          <button class="assistant-resizer" id="assistantResizer" type="button" role="separator"
-            aria-label="Resize assistant panel" aria-orientation="vertical" aria-valuemin="300"
-            aria-valuemax="640" aria-valuenow="390" tabindex="0"></button>
-          <header class="assistant-heading">
-            <div>
-              <span class="hud-label section-kicker">INFERENCE LINK</span>
-              <h2 class="hud-title" id="assistantPanelTitle">ASSISTANT</h2>
+        <aside class="herdr-sessions-panel panel hud-frame side-panel" id="herdrSessionsPanel" aria-labelledby="herdrSessionsTitle" hidden>
+          <header class="section-heading herdr-sessions-heading">
+            <div class="herdr-sessions-heading-primary">
+              <h2 class="hud-title" id="herdrSessionsTitle">SESJE HERDR</h2>
+              <span class="herdr-sessions-badge hud-label" id="herdrSessionsHeaderCount" aria-live="polite">0</span>
             </div>
-            <button class="icon-action hud-label" id="assistantClose" type="button" aria-label="Close assistant panel">CLOSE</button>
+            <div class="herdr-sessions-actions">
+              <button class="icon-action hud-label" id="herdrSessionsRefresh" type="button" aria-label="Odśwież listę sesji Herdr">ODŚWIEŻ</button>
+              <button class="icon-action hud-label" id="herdrSessionsClose" type="button" aria-label="Zamknij panel sesji Herdr">CLOSE</button>
+            </div>
           </header>
-          <div class="assistant-routing">
-            <label class="field-label hud-label" for="hudProvider">PROVIDER</label>
-            <select class="hud-select" id="hudProvider">
-              <option value="ollama">OLLAMA / LOCAL</option>
-              <option value="lmstudio">LM STUDIO / LOCAL</option>
-              <option value="openrouter">OPENROUTER / CLOUD</option>
-              <option value="opencode-go">OPENCODE GO / CLOUD</option>
-            </select>
-            <label class="field-label hud-label" for="hudModel">MODEL</label>
-            <select class="hud-select" id="hudModel"></select>
-            <button class="text-action hud-label" id="newConversation" type="button">NEW THREAD</button>
+          <div class="herdr-sessions-body">
+            <div class="telemetry-error hud-label herdr-sessions-error" id="herdrSessionsError" role="alert" hidden></div>
+            <ol class="herdr-sessions-list" id="herdrSessionsList" aria-live="polite">
+              <li class="herdr-session-empty hud-label">ŁADOWANIE…</li>
+            </ol>
           </div>
-          <div class="assistant-status hud-label" id="assistantStatus" role="status">READY</div>
-          <ol class="assistant-messages" id="assistantMessages" aria-live="polite">
-            <li class="assistant-empty hud-label" id="assistantEmpty">LOCAL OR CLOUD LINK READY</li>
-          </ol>
-          <form class="assistant-composer" id="assistantForm">
-            <label class="sr-only" for="assistantPrompt">Prompt</label>
-            <textarea id="assistantPrompt" rows="3" maxlength="32000" placeholder="ENTER QUERY" required></textarea>
-            <div class="assistant-composer__actions">
-              <label class="search-mode hud-label"><input id="assistantSearchMode" type="checkbox"> FORCE WEB SEARCH</label>
-              <button class="text-action hud-label" id="assistantCancel" type="button" hidden>CANCEL</button>
-              <button class="primary-action hud-label" id="assistantSubmit" type="submit">TRANSMIT</button>
-            </div>
-          </form>
+          <div class="herdr-sessions-statusbar hud-label" id="herdrSessionsStatus" role="status" aria-live="polite"></div>
         </aside>
       </main>
 
-      <div class="tty-context-menu hud-frame" id="ttyContextMenu" role="menu"
-        aria-label="Akcje zakladki terminala" aria-hidden="true" hidden>
-        <button class="tty-context-menu__item hud-label" type="button" role="menuitem" data-action="rename">RENAME</button>
-        <button class="tty-context-menu__item hud-label" type="button" role="menuitem" data-action="auto-name" hidden>AUTO NAME</button>
-        <button class="tty-context-menu__item hud-label" type="button" role="menuitem" data-action="close">CLOSE</button>
+      <div class="tty-context-menu hud-frame workspace-add-menu" id="workspaceAddMenu" role="group" aria-label="Nowy widok" hidden>
+        <button class="tty-context-menu__item hud-label" id="workspaceAddTerminal" type="button">Nowy terminal</button>
+        <button class="tty-context-menu__item hud-label" id="workspaceAddChat" type="button">Nowy czat</button>
+        <button class="tty-context-menu__item hud-label" id="workspaceAddBrowser" type="button">Nowa przeglądarka</button>
+        <button class="tty-context-menu__item hud-label" id="workspaceAddWindows" type="button" hidden>Zadania Windows</button>
+      </div>
+
+      <div class="wsx-options tty-tab-menu" id="workspaceBrowserContextMenu" role="menu"
+        aria-label="Akcje karty przeglądarki" aria-hidden="true" hidden>
+        <button class="wsx-option" type="button" role="menuitem" data-action="close">Zamknij</button>
+      </div>
+
+      <div class="wsx-options tty-tab-menu" id="ttyContextMenu" role="menu"
+        aria-label="Akcje karty terminala" aria-hidden="true" hidden>
+        <button class="wsx-option" type="button" role="menuitem" data-action="rename">Zmień nazwę karty…</button>
+        <button class="wsx-option" type="button" role="menuitem" data-action="auto-name" hidden>Przywróć nazwę automatyczną</button>
+        <hr role="separator">
+        <button class="wsx-option" type="button" role="menuitem" data-action="close">Zamknij</button>
+        <button class="wsx-option" type="button" role="menuitem" data-action="close-others">Zamknij pozostałe</button>
+        <hr role="separator">
+        <button class="wsx-option" type="button" role="menuitem" data-action="close-left">Zamknij po lewej</button>
+        <button class="wsx-option" type="button" role="menuitem" data-action="close-right">Zamknij po prawej</button>
+        <hr role="separator">
+        <button class="wsx-option" type="button" role="menuitem" data-action="close-unmodified" title="Terminale bez wprowadzonych danych, zmiany nazwy i uruchomionych poleceń">Zamknij niezmodyfikowane</button>
+        <button class="wsx-option" type="button" role="menuitem" data-action="close-all">Zamknij wszystkie</button>
       </div>
 
       <div class="tty-context-menu file-context-menu hud-frame" id="fileContextMenu" role="menu"
@@ -365,6 +593,13 @@
         </div>
       </div>
 
+      <dialog id="workspaceDialog" aria-labelledby="workspaceQuestion" class="workspace-dialog hud-frame">
+        <form method="dialog">
+          <label id="workspaceQuestion" for="workspaceName" class="hud-label"></label>
+          <input id="workspaceName" class="tty-rename-input" maxlength="24" autocomplete="off">
+          <div><button value="ok">OK</button> <button value="cancel" formnovalidate>Anuluj</button></div>
+        </form>
+      </dialog>
       <div class="tty-rename-popover hud-frame" id="ttyRenamePopover" aria-hidden="true" hidden>
         <label class="hud-label" for="ttyRenameInput">TTY NAME</label>
         <input class="tty-rename-input" id="ttyRenameInput" type="text" maxlength="24"
@@ -398,101 +633,60 @@
           <span class="hud-label input-route">INPUT ROUTE / LOCAL PTY</span>
           <div class="shortcut-legend hud-label" aria-label="Skróty klawiszowe">
             <span><kbd>⌘1</kbd> SYS</span>
-            <span><kbd>⌘2</kbd> FILES</span>
-            <span><kbd>⌘3</kbd> AI</span>
+            <span><kbd>⌘2</kbd> OBSZARY</span>
+            <span id="herdrShortcutHint" hidden><kbd>⌘3</kbd> HERDR</span>
             <span><kbd>⇧⌘L</kbd> SCAN</span>
-            <span><kbd>⇧⌘S</kbd> AUDIO</span>
             <span><kbd>⌘T</kbd> TTY</span>
-            <span><kbd>⇧⌘K</kbd> KEYS</span>
+            <span><kbd>⇧⌘H</kbd> SSH</span>
+            <span><kbd>⇧⌘P</kbd> PALETA</span>
           </div>
           <div class="status-chips" aria-label="Stan interfejsu">
-            <button class="status-chip hud-label is-on" id="systemGroupToggle" type="button" aria-pressed="true">SYSTEM <span id="systemGroupState">ON</span></button>
-            <button class="status-chip hud-label" id="filesGroupToggle" type="button" aria-controls="filesPanel" aria-expanded="false" aria-pressed="false">FILES <span id="filesGroupState">OFF</span></button>
+            <button class="status-chip hud-label is-on" id="systemGroupToggle" type="button" aria-pressed="true">SYSTEM</button>
+            <button class="status-chip hud-label is-on" id="workspacesToggle" type="button" aria-controls="workspacesPanel" aria-expanded="true" aria-pressed="true" title="Obszary robocze">OBSZARY</button>
+            <!-- Ukryty wyłącznie dla e2e file-browser.js. Użytkownik nie ma FILES
+                 w interfejsie: brak widocznego przycisku, a ⌘2 przełącza OBSZARY. -->
+            <button class="status-chip hud-label" id="filesGroupToggle" type="button" aria-controls="filesPanel" aria-expanded="false" aria-pressed="false" hidden>FILES <span id="filesGroupState">OFF</span></button>
+            <button class="status-chip hud-label" id="herdrSessionsToggle" hidden type="button" aria-controls="herdrSessionsPanel" aria-expanded="false" aria-pressed="false">HERDR</button>
             <button class="status-chip hud-label" id="scanlinesToggle" type="button" aria-pressed="false">SCANLINES <span id="scanlinesState">OFF</span></button>
-            <button class="status-chip hud-label" id="soundToggle" type="button" aria-pressed="false">SOUND <span id="soundState">OFF</span></button>
-            <button class="status-chip hud-label" id="keyboardToggle" type="button" aria-controls="onscreenKeyboard" aria-expanded="false" aria-pressed="false">KEYBOARD <span id="keyboardState">OFF</span></button>
-          </div>
-        </div>
-        <div class="onscreen-keyboard" id="onscreenKeyboard" aria-hidden="true" hidden>
-          <div class="kb-row">
-            <span class="kb-key" data-code="Backquote">`</span>
-            <span class="kb-key" data-code="Digit1">1</span>
-            <span class="kb-key" data-code="Digit2">2</span>
-            <span class="kb-key" data-code="Digit3">3</span>
-            <span class="kb-key" data-code="Digit4">4</span>
-            <span class="kb-key" data-code="Digit5">5</span>
-            <span class="kb-key" data-code="Digit6">6</span>
-            <span class="kb-key" data-code="Digit7">7</span>
-            <span class="kb-key" data-code="Digit8">8</span>
-            <span class="kb-key" data-code="Digit9">9</span>
-            <span class="kb-key" data-code="Digit0">0</span>
-            <span class="kb-key" data-code="Minus">-</span>
-            <span class="kb-key" data-code="Equal">=</span>
-            <span class="kb-key kb-key--wide" data-code="Backspace">⌫</span>
-          </div>
-          <div class="kb-row">
-            <span class="kb-key kb-key--wide" data-code="Tab">tab</span>
-            <span class="kb-key" data-code="KeyQ">Q</span>
-            <span class="kb-key" data-code="KeyW">W</span>
-            <span class="kb-key" data-code="KeyE">E</span>
-            <span class="kb-key" data-code="KeyR">R</span>
-            <span class="kb-key" data-code="KeyT">T</span>
-            <span class="kb-key" data-code="KeyY">Y</span>
-            <span class="kb-key" data-code="KeyU">U</span>
-            <span class="kb-key" data-code="KeyI">I</span>
-            <span class="kb-key" data-code="KeyO">O</span>
-            <span class="kb-key" data-code="KeyP">P</span>
-            <span class="kb-key" data-code="BracketLeft">[</span>
-            <span class="kb-key" data-code="BracketRight">]</span>
-            <span class="kb-key kb-key--wide" data-code="Backslash">\</span>
-          </div>
-          <div class="kb-row">
-            <span class="kb-key kb-key--wide" data-code="CapsLock">caps</span>
-            <span class="kb-key" data-code="KeyA">A</span>
-            <span class="kb-key" data-code="KeyS">S</span>
-            <span class="kb-key" data-code="KeyD">D</span>
-            <span class="kb-key" data-code="KeyF">F</span>
-            <span class="kb-key" data-code="KeyG">G</span>
-            <span class="kb-key" data-code="KeyH">H</span>
-            <span class="kb-key" data-code="KeyJ">J</span>
-            <span class="kb-key" data-code="KeyK">K</span>
-            <span class="kb-key" data-code="KeyL">L</span>
-            <span class="kb-key" data-code="Semicolon">;</span>
-            <span class="kb-key" data-code="Quote">'</span>
-            <span class="kb-key kb-key--enter" data-code="Enter">return</span>
-          </div>
-          <div class="kb-row">
-            <span class="kb-key kb-key--shift" data-code="ShiftLeft">shift</span>
-            <span class="kb-key" data-code="KeyZ">Z</span>
-            <span class="kb-key" data-code="KeyX">X</span>
-            <span class="kb-key" data-code="KeyC">C</span>
-            <span class="kb-key" data-code="KeyV">V</span>
-            <span class="kb-key" data-code="KeyB">B</span>
-            <span class="kb-key" data-code="KeyN">N</span>
-            <span class="kb-key" data-code="KeyM">M</span>
-            <span class="kb-key" data-code="Comma">,</span>
-            <span class="kb-key" data-code="Period">.</span>
-            <span class="kb-key" data-code="Slash">/</span>
-            <span class="kb-key kb-key--shift" data-code="ShiftRight">shift</span>
-          </div>
-          <div class="kb-row kb-row--mods">
-            <span class="kb-key kb-key--mod" data-code="Fn">fn</span>
-            <span class="kb-key kb-key--mod" data-code="ControlLeft">ctrl</span>
-            <span class="kb-key kb-key--mod" data-code="AltLeft">opt</span>
-            <span class="kb-key kb-key--mod" data-code="MetaLeft">⌘</span>
-            <span class="kb-key kb-key--space" data-code="Space"></span>
-            <span class="kb-key kb-key--mod" data-code="MetaRight">⌘</span>
-            <span class="kb-key kb-key--mod" data-code="AltRight">opt</span>
-            <span class="kb-key kb-key--arrow" data-code="ArrowLeft">←</span>
-            <span class="kb-arrow-stack">
-              <span class="kb-key kb-key--arrow-half" data-code="ArrowUp">↑</span>
-              <span class="kb-key kb-key--arrow-half" data-code="ArrowDown">↓</span>
-            </span>
-            <span class="kb-key kb-key--arrow" data-code="ArrowRight">→</span>
           </div>
         </div>
       </footer>
     </div>
+
+    <dialog class="wsx-dialog hud-frame" id="workspacesDialog" aria-labelledby="workspacesDialogTitle">
+      <form id="workspacesForm">
+        <header class="wsx-dialog-heading">
+          <h2 id="workspacesDialogTitle">Nowy projekt</h2>
+          <button class="wsx-dialog-x" id="workspacesDialogClose" type="button" aria-label="Anuluj">×</button>
+        </header>
+        <label class="wsx-field" for="workspacesValueInput">
+          <span class="hud-label" id="workspacesValueLabel">Nazwa projektu</span>
+          <input id="workspacesValueInput" type="text" maxlength="2048" autocomplete="off" spellcheck="false" required>
+        </label>
+        <div class="wsx-location" id="workspacesLocationBlock">
+          <span class="hud-label">Lokalizacja</span>
+          <div class="wsx-location-row">
+            <span class="wsx-location-path" id="workspacesLocation" title=""></span>
+            <button class="wsx-location-change" id="workspacesLocationChange" type="button">Zmień</button>
+          </div>
+          <input class="wsx-location-input" id="workspacesLocationInput" type="text" autocomplete="off" spellcheck="false" disabled hidden>
+        </div>
+        <p class="wsx-error" id="workspacesDialogError" role="alert" hidden></p>
+        <footer class="wsx-dialog-actions">
+          <button class="wsx-button" id="workspacesDialogCancel" type="button">Anuluj</button>
+          <button class="wsx-button wsx-button--primary" id="workspacesDialogSubmit" type="submit">Utwórz projekt</button>
+        </footer>
+      </form>
+    </dialog>
+
+    <dialog class="subscription-dialog" id="subscriptionUsage" aria-labelledby="subscriptionTitle">
+      <header class="subscription-dialog__header">
+        <h2 id="subscriptionTitle">Limity subskrypcji</h2>
+        <button id="subscriptionClose" type="button" aria-label="Zamknij limity" autofocus>×</button>
+      </header>
+      <div id="subscriptionLimits"></div>
+      <p class="subscription-dialog__note" id="subscriptionStatus" role="status"></p>
+    </dialog>
 
     <div class="file-image-preview panel" id="fileImagePreview" hidden aria-hidden="true">
       <img id="fileImagePreviewImage" alt="" hidden>
@@ -500,123 +694,178 @@
       <div class="file-image-preview__label" id="fileImagePreviewLabel"></div>
     </div>
 
+    <div class="settings-backdrop" id="sshDialog" role="dialog" aria-modal="true"
+      aria-labelledby="sshTitle" aria-hidden="true" hidden>
+      <section class="settings-panel ssh-panel panel hud-frame">
+        <header class="settings-heading">
+          <div>
+            <span class="hud-label section-kicker">~/.ssh/config</span>
+            <h2 class="hud-title" id="sshTitle">SSH LAUNCHER</h2>
+          </div>
+          <button class="icon-action hud-label" id="sshClose" type="button">CLOSE</button>
+        </header>
+        <div class="ssh-body">
+          <input class="hud-input ssh-search" id="sshSearchInput" type="text" autocomplete="off"
+            spellcheck="false" aria-label="Filtruj hosty SSH" placeholder="Filtruj hosty SSH…">
+          <ul class="ssh-host-list" id="sshHostList" role="listbox" aria-label="Hosty SSH"></ul>
+        </div>
+        <footer class="settings-footer">
+          <span class="settings-status hud-label" id="sshStatus" role="status">READY</span>
+        </footer>
+      </section>
+    </div>
+
     <div class="settings-backdrop" id="settingsDialog" role="dialog" aria-modal="true"
       aria-labelledby="settingsTitle" aria-hidden="true" hidden>
       <section class="settings-panel panel hud-frame">
         <header class="settings-heading">
-          <div>
-            <span class="hud-label section-kicker">CONFIG / PLAINTEXT USERDATA</span>
-            <h2 class="hud-title" id="settingsTitle">ASSISTANT SETTINGS</h2>
-          </div>
-          <button class="icon-action hud-label" id="settingsClose" type="button">CLOSE</button>
+          <h2 class="hud-title" id="settingsTitle">Ustawienia</h2>
+          <button class="icon-action hud-label" id="settingsClose" type="button">Zamknij</button>
         </header>
         <div class="settings-body">
           <section class="settings-section theme-section">
-            <h3 class="hud-label">WYGLĄD</h3>
+            <h3 class="hud-label">Wygląd</h3>
             <div class="theme-grid">
+              <div class="theme-field" id="themePresetRow" hidden>
+                <label for="themePreset" class="field-label hud-label">Preset JSON</label>
+                <select id="themePreset" class="hud-select"><option value="">Wybierz preset…</option></select>
+              </div>
+              <label for="themeStyle" class="field-label hud-label">Styl</label>
+              <select id="themeStyle" class="hud-select"><option value="tron">Tron / GRID</option><option value="signal">Signal</option></select>
+              <label for="themeMode" class="field-label hud-label">Tryb</label>
+              <select id="themeMode" class="hud-select"><option value="dark">Ciemny</option><option value="light">Jasny</option></select>
               <div class="theme-field">
-                <span class="field-label hud-label" id="themeAccentLabel">AKCENT HUD</span>
+                <span class="field-label hud-label" id="themeAccentLabel">Akcent interfejsu</span>
                 <div class="theme-swatches" id="themeAccents" role="radiogroup" aria-labelledby="themeAccentLabel"></div>
               </div>
               <div class="theme-field">
-                <span class="field-label hud-label" id="themeColorLabel">KOLOR TERMINALA</span>
+                <span class="field-label hud-label" id="themeColorLabel">Kolor terminala</span>
                 <div class="theme-swatches" id="themeTerminalColors" role="radiogroup" aria-labelledby="themeColorLabel"></div>
               </div>
-              <label class="field-label hud-label" for="themeFont">KRÓJ TERMINALA</label>
-              <select class="hud-select" id="themeFont"></select>
-              <label class="field-label hud-label" for="themeFontSize">ROZMIAR</label>
-              <div class="theme-sizes" id="themeFontSize" role="radiogroup" aria-label="Rozmiar czcionki terminala"></div>
             </div>
+
+            <h4 class="theme-subheading">Typografia</h4>
+            <div class="theme-grid">
+              <label class="field-label hud-label" for="themeUiFont">Interfejs</label>
+              <select class="hud-select" id="themeUiFont"><option value="mona">Mona Sans</option><option value="chakra">Chakra Petch</option><option value="orbitron">Orbitron</option></select>
+              <label class="field-label hud-label" for="themeProseFont">Proza i czat</label>
+              <select class="hud-select" id="themeProseFont"><option value="mona">Mona Sans</option><option value="chakra">Chakra Petch</option></select>
+              <label class="field-label hud-label" for="themeDisplayFont">Nagłówki</label>
+              <select class="hud-select" id="themeDisplayFont"><option value="mona">Mona Sans</option><option value="chakra">Chakra Petch</option><option value="orbitron">Orbitron</option></select>
+              <label class="field-label hud-label" for="themeCodeFont">Kod i dane</label>
+              <select class="hud-select" id="themeCodeFont"></select>
+              <label class="field-label hud-label" for="themeUiFontSize">Rozmiar UI</label>
+              <div class="theme-range"><input id="themeUiFontSize" type="range" min="11" max="18" step="1"><output for="themeUiFontSize" id="themeUiFontSizeValue"></output></div>
+              <label class="field-label hud-label" for="themeUiFontWeight">Waga UI</label>
+              <select class="hud-select" id="themeUiFontWeight"><option value="400">400 · regular</option><option value="500">500 · medium</option><option value="600">600 · semibold</option><option value="700">700 · bold</option></select>
+              <label class="field-label hud-label" for="themeFont">Krój terminala</label>
+              <select class="hud-select" id="themeFont"></select>
+              <span class="field-label hud-label" id="themeFontSizeLabel">Rozmiar terminala</span>
+              <div class="theme-sizes" id="themeFontSize" role="radiogroup" aria-labelledby="themeFontSizeLabel"></div>
+            </div>
+
+            <h4 class="theme-subheading">Powierzchnie i kontrolki</h4>
+            <div class="theme-grid">
+              <label class="field-label hud-label" for="themePanelRadius">Zaokrąglenie paneli</label>
+              <div class="theme-range"><input id="themePanelRadius" type="range" min="0" max="24" step="1"><output for="themePanelRadius" id="themePanelRadiusValue"></output></div>
+              <label class="field-label hud-label" for="themeControlRadius">Zaokrąglenie kontrolek</label>
+              <div class="theme-range"><input id="themeControlRadius" type="range" min="0" max="16" step="1"><output for="themeControlRadius" id="themeControlRadiusValue"></output></div>
+              <label class="field-label hud-label" for="themeControlHeight">Wysokość kontrolek</label>
+              <div class="theme-range"><input id="themeControlHeight" type="range" min="26" max="42" step="1"><output for="themeControlHeight" id="themeControlHeightValue"></output></div>
+              <label class="field-label hud-label" for="themePanelOpacity">Krycie paneli</label>
+              <div class="theme-range"><input id="themePanelOpacity" type="range" min="10" max="100" step="1"><output for="themePanelOpacity" id="themePanelOpacityValue"></output></div>
+              <label class="field-label hud-label" for="themeBorderOpacity">Widoczność ramek</label>
+              <div class="theme-range"><input id="themeBorderOpacity" type="range" min="0" max="100" step="1"><output for="themeBorderOpacity" id="themeBorderOpacityValue"></output></div>
+              <label class="field-label hud-label" for="themeGlowStrength">Intensywność glow</label>
+              <div class="theme-range"><input id="themeGlowStrength" type="range" min="0" max="100" step="1"><output for="themeGlowStrength" id="themeGlowStrengthValue"></output></div>
+            </div>
+
+            <h4 class="theme-subheading">Układ i efekty</h4>
+            <div class="theme-grid">
+              <label class="field-label hud-label" for="themeDensity">Gęstość</label>
+              <select class="hud-select" id="themeDensity"><option value="compact">Kompaktowa</option><option value="comfortable">Wygodna</option><option value="spacious">Przestronna</option></select>
+              <label class="field-label hud-label" for="themeShellPadding">Margines okna</label>
+              <div class="theme-range"><input id="themeShellPadding" type="range" min="0" max="24" step="1"><output for="themeShellPadding" id="themeShellPaddingValue"></output></div>
+              <label class="field-label hud-label" for="themeWorkspaceGap">Odstęp paneli</label>
+              <div class="theme-range"><input id="themeWorkspaceGap" type="range" min="0" max="24" step="1"><output for="themeWorkspaceGap" id="themeWorkspaceGapValue"></output></div>
+              <label class="field-label hud-label" for="themeLabelSpacing">Tracking etykiet</label>
+              <div class="theme-range"><input id="themeLabelSpacing" type="range" min="0" max="20" step="1"><output for="themeLabelSpacing" id="themeLabelSpacingValue"></output></div>
+              <label class="field-label hud-label" for="themeTitleSpacing">Tracking nagłówków</label>
+              <div class="theme-range"><input id="themeTitleSpacing" type="range" min="0" max="30" step="1"><output for="themeTitleSpacing" id="themeTitleSpacingValue"></output></div>
+              <label class="field-label hud-label" for="themeLabelCase">Wielkość liter</label>
+              <select class="hud-select" id="themeLabelCase"><option value="original">Naturalna</option><option value="uppercase">Wielkie litery</option></select>
+            </div>
+            <div class="theme-toggle-grid">
+              <label class="theme-toggle"><input id="themeGrid" type="checkbox"> Siatka tła</label>
+              <label class="theme-toggle"><input id="themeBrackets" type="checkbox"> Narożniki HUD</label>
+              <label class="theme-toggle"><input id="themeVignette" type="checkbox"> Winieta</label>
+              <label class="theme-toggle"><input id="themeScanlines" type="checkbox"> Scanlines CRT</label>
+            </div>
+            <p class="theme-config-note">Zapis automatyczny: config.json · własne presety: themes/*.json</p>
+
             <div class="theme-preview" id="themePreview" aria-hidden="true">
+              <div class="theme-preview__hud"><span>WORKSPACE</span><strong>Podgląd interfejsu</strong><button type="button" tabindex="-1">Akcja</button></div>
               <pre id="themePreviewText"></pre>
             </div>
             <div class="theme-footer">
               <span class="theme-note hud-label" id="themeNote"></span>
-              <button class="text-action hud-label" id="themeReset" type="button">PRZYWRÓĆ DOMYŚLNE</button>
+              <button class="text-action hud-label" id="themeReset" type="button">Przywróć domyślne</button>
+            </div>
+          </section>
+          <section class="settings-section" aria-labelledby="agentEnvironmentTitle">
+            <h3 class="hud-label" id="agentEnvironmentTitle">Środowisko agentów</h3>
+            <div class="theme-grid">
+              <label class="field-label hud-label" for="agentEnvironment">Uruchamiaj przez</label>
+              <select class="hud-select" id="agentEnvironment">
+                <option value="herdr">Herdr</option>
+                <option value="direct">Terminal bezpośredni</option>
+              </select>
+            </div>
+            <div class="theme-grid" id="agentPermissionsRow">
+              <label class="field-label hud-label" for="agentPermissions">Uprawnienia agentów</label>
+              <select class="hud-select" id="agentPermissions">
+                <option value="default">Ustawienia własne agenta</option>
+                <option value="yolo">YOLO — pełny dostęp</option>
+              </select>
+            </div>
+            <p class="theme-note settings-hint hud-label" id="agentPermissionsHint">Dotyczy kolejnych uruchomień Codex, Claude, Antigravity, OpenCode, Gemini i Pi z terminala aplikacji na macOS. Czat workspace ma własną politykę.</p>
+            <p class="theme-note settings-hint hud-label" id="agentEnvironmentStatus" role="status" aria-live="polite"></p>
+          </section>
+          <section class="settings-section provider-section" id="providerSection" aria-labelledby="providerTitle" hidden>
+            <div class="provider-heading">
+              <h3 class="hud-label" id="providerTitle">Dostawcy czatu <span id="providerCount"></span></h3>
+              <div class="provider-actions">
+                <button class="text-action hud-label" id="providerRefresh" type="button" aria-label="Odśwież dostawców" title="Wykryj ponownie">Odśwież</button>
+                <button class="text-action hud-label" id="providerAdd" type="button" aria-expanded="false" aria-controls="providerCandidates">+ Dodaj</button>
+              </div>
+            </div>
+            <ul class="provider-list" id="providerList" aria-label="Dostawcy czatu"></ul>
+            <div class="provider-candidates" id="providerCandidates" role="group" aria-label="Wykryci dostawcy" hidden></div>
+            <p class="theme-note settings-hint hud-label" id="providerStatus" role="status"></p>
+          </section>
+          <section class="settings-section">
+            <h3 class="hud-label">Historia terminala</h3>
+            <div class="theme-grid">
+              <span class="field-label hud-label" id="scrollbackLabel">Liczba linii</span>
+              <div class="theme-sizes" id="scrollbackSize" role="radiogroup" aria-labelledby="scrollbackLabel"></div>
             </div>
           </section>
           <section class="settings-section">
-            <h3 class="hud-label">SCROLLBACK</h3>
+            <h3 class="hud-label">Schowek</h3>
             <div class="theme-grid">
-              <label class="field-label hud-label" for="scrollbackSize">HISTORIA LINII</label>
-              <div class="theme-sizes" id="scrollbackSize" role="radiogroup" aria-label="Rozmiar scrollbacku terminala"></div>
-            </div>
-          </section>
-          <section class="settings-section">
-            <h3 class="hud-label">SCHOWEK</h3>
-            <div class="theme-grid">
-              <label class="field-label hud-label" for="clipboardWriteToggle">ZAPIS PRZEZ OSC 52</label>
+              <span class="field-label hud-label" id="clipboardWriteLabel">Zapis przez OSC 52</span>
               <div class="theme-sizes" id="clipboardWriteGroup" role="radiogroup"
-                aria-label="Zapis do schowka przez sekwencje OSC 52">
+                aria-labelledby="clipboardWriteLabel">
                 <button class="theme-size" id="clipboardWriteToggle" type="button" role="radio"
                   data-theme-value="on" aria-checked="true">WŁ</button>
                 <button class="theme-size" type="button" role="radio"
                   data-theme-value="off" aria-checked="false">WYŁ</button>
               </div>
             </div>
-            <p class="theme-note settings-hint hud-label">PROGRAMY W TERMINALU (TAKŻE PRZEZ SSH) MOGĄ PISAĆ DO SCHOWKA MACA.
-              ODCZYT SCHOWKA JEST ZAWSZE ZABLOKOWANY.</p>
-          </section>
-          <section class="settings-section">
-            <h3 class="hud-label">LOCAL INFERENCE</h3>
-            <div class="settings-grid">
-              <label class="field-label hud-label" for="localProvider">DEFAULT PROVIDER</label>
-              <select class="hud-select" id="localProvider">
-                <option value="ollama">OLLAMA / 127.0.0.1:11434</option>
-                <option value="lmstudio">LM STUDIO / 127.0.0.1:1234</option>
-              </select>
-              <label class="field-label hud-label" for="localModel">ACTIVE MODEL</label>
-              <div class="field-with-action">
-                <select class="hud-select" id="localModel"></select>
-                <button class="text-action hud-label" type="button" data-refresh-provider="local">REFRESH</button>
-              </div>
-            </div>
-          </section>
-          <section class="settings-section">
-            <h3 class="hud-label">WEB SEARCH</h3>
-            <div class="settings-grid">
-              <label class="field-label hud-label" for="braveApiKey">BRAVE API KEY</label>
-              <input class="hud-input" id="braveApiKey" type="password" autocomplete="off" placeholder="UNCHANGED">
-              <span class="credential-state hud-label" id="braveState">NOT CONFIGURED</span>
-            </div>
-          </section>
-          <section class="settings-section">
-            <h3 class="hud-label">OPENROUTER</h3>
-            <div class="settings-grid">
-              <label class="field-label hud-label" for="openRouterApiKey">API KEY</label>
-              <div class="field-with-action">
-                <input class="hud-input" id="openRouterApiKey" type="password" autocomplete="off" placeholder="UNCHANGED">
-                <button class="text-action hud-label" type="button" data-test-provider="openrouter">TEST</button>
-              </div>
-              <label class="field-label hud-label" for="openRouterModel">ACTIVE MODEL</label>
-              <div class="field-with-action">
-                <select class="hud-select" id="openRouterModel"></select>
-                <button class="text-action hud-label" type="button" data-refresh-provider="openrouter">REFRESH</button>
-              </div>
-              <span class="credential-state hud-label" id="openRouterState">NOT CONFIGURED</span>
-            </div>
-          </section>
-          <section class="settings-section">
-            <h3 class="hud-label">OPENCODE GO</h3>
-            <div class="settings-grid">
-              <label class="field-label hud-label" for="openCodeGoApiKey">API KEY</label>
-              <div class="field-with-action">
-                <input class="hud-input" id="openCodeGoApiKey" type="password" autocomplete="off" placeholder="UNCHANGED">
-                <button class="text-action hud-label" type="button" data-test-provider="opencode-go">CATALOG TEST</button>
-              </div>
-              <label class="field-label hud-label" for="openCodeGoModel">ACTIVE MODEL</label>
-              <div class="field-with-action">
-                <select class="hud-select" id="openCodeGoModel"></select>
-                <button class="text-action hud-label" type="button" data-refresh-provider="opencode-go">REFRESH</button>
-              </div>
-              <span class="credential-state hud-label" id="openCodeGoState">NOT CONFIGURED</span>
-            </div>
+            <p class="theme-note settings-hint hud-label">Programy w terminalu, również przez SSH, mogą zapisywać do schowka.
+              Odczyt schowka jest zablokowany.</p>
           </section>
         </div>
-        <footer class="settings-footer">
-          <span class="settings-status hud-label" id="settingsStatus" role="status">READY</span>
-          <button class="primary-action hud-label" id="settingsSave" type="button">SAVE CONFIG</button>
-        </footer>
       </section>
     </div>
 
@@ -631,9 +880,49 @@
       </div>
     </div>
 
+    <dialog id="windowsTasksDialog" class="wt-dialog" aria-labelledby="wtTitle">
+      <div class="wt-head">
+        <h2 id="wtTitle">Zadania Windows</h2>
+        <button type="button" id="wtClose" class="wt-btn">Zamknij</button>
+      </div>
+      <form id="wtForm" class="wt-form">
+        <p id="wtTarget" class="wt-msg" aria-live="polite">win11-cti</p>
+        <div class="wt-row">
+          <label for="wtEngine">Silnik</label>
+          <select id="wtEngine" name="engine">
+            <option value="powershell">Windows PowerShell 5.1</option>
+            <option value="pwsh">PowerShell 7</option>
+          </select>
+          <button type="submit" id="wtRun" class="wt-btn wt-primary">Uruchom</button>
+        </div>
+        <label for="wtScript">Skrypt</label>
+        <textarea id="wtScript" name="script" rows="4" required spellcheck="false"></textarea>
+        <p id="wtFormMsg" class="wt-msg" aria-live="polite"></p>
+      </form>
+      <div class="wt-picker">
+        <label for="wtTaskSelect">Zadanie</label>
+        <select id="wtTaskSelect"></select>
+      </div>
+      <form class="wt-picker" id="wtLookup">
+        <label for="wtTaskId">ID z CLI</label>
+        <input id="wtTaskId" type="text" required autocomplete="off" spellcheck="false">
+        <button type="submit" class="wt-btn">Otwórz</button>
+      </form>
+      <p id="wtStatus" class="wt-status" aria-live="polite">Brak zadań</p>
+      <div class="wt-grid">
+        <section><h3>Wyjście</h3><pre id="wtStdout" class="wt-pre"></pre></section>
+        <section><h3>Błędy</h3><pre id="wtStderr" class="wt-pre"></pre></section>
+        <section><h3>Skrypt zadania</h3><pre id="wtOrigScript" class="wt-pre"></pre></section>
+        <section><h3>Zdarzenia</h3><pre id="wtEvents" class="wt-pre"></pre></section>
+      </div>
+    </dialog>
+
     <script src="platform-utils.js"></script>
+    <script src="agent-names.js"></script>
+    <script src="agent-status.js"></script>
     <script src="osc7-cwd.js"></script>
     <script src="osc52-clipboard.js"></script>
+    <script src="workspace-session.js"></script>
     <script src="../../node_modules/@xterm/xterm/lib/xterm.js"></script>
     <script src="../../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
     <script src="../../node_modules/@xterm/addon-search/lib/addon-search.js"></script>
@@ -641,12 +930,30 @@
     <script src="../../node_modules/@xterm/addon-webgl/lib/addon-webgl.js"></script>
     <script src="theme.js"></script>
     <script src="telemetry-ui.js"></script>
+    <script src="actions.js"></script>
+    <script src="command-palette.js"></script>
+    <script src="browser-split.js"></script>
+    <script src="tabs.js"></script>
+    <script src="herdr-workers.js"></script>
     <script src="terminal-panes.js"></script>
+    <script src="pane-move.js"></script>
     <script src="file-browser.js"></script>
     <script src="renderer.js"></script>
+    <script src="chat-format.js"></script>
+    <script src="agent-icons.js"></script>
+    <script src="windows-tasks.js"></script>
+    <script src="workspace-tools.js"></script>
+    <script src="provider-settings.js"></script>
+    <script src="agent-environment-settings.js"></script>
+    <script src="subscription-usage.js"></script>
+    <script src="source-control.js"></script>
+    <script src="herdr-sessions.js"></script>
+    <script src="project-search.js"></script>
     <script src="panel-resizer.js"></script>
-    <script src="assistant-ui.js"></script>
+    <script src="settings-ui.js"></script>
     <script src="filesystem-ui.js"></script>
     <script src="theme-ui.js"></script>
+    <script src="ssh-launcher.js"></script>
+    <script src="workspaces-ui.js"></script>
   </body>
 </html>

@@ -3,9 +3,7 @@
 // Web-mode replacement for src/preload.js's contextBridge APIs. Electron
 // never loads this file — only src/server/index.js injects it, into the
 // HTML it serves, ahead of every other renderer script. It defines the same
-// five globals (terminalApi, monitoringApi, filesApi, settingsApi,
-// assistantApi) plus themesApi, so renderer.js/telemetry-ui.js/etc run
-// unmodified whether they're inside Electron or a browser tab.
+// bridge APIs as Electron so the renderer can run unmodified in a browser tab.
 //
 // Wire protocol (JSON over one WebSocket at /ws):
 //   request:  { id?, api, method, args }
@@ -112,6 +110,11 @@
   connect();
 
   contextBridgeShim('terminalApi', Object.freeze({
+    openLink: async (url) => {
+      const target = new URL(url);
+      if (!['http:', 'https:'].includes(target.protocol)) throw new Error('Unsupported terminal link URL.');
+      window.open(target.href, '_blank', 'noopener');
+    },
     start: (sessionId, dimensions) => invoke('terminalApi', 'start', [sessionId, dimensions]),
     write: (sessionId, data) => send('terminalApi', 'write', [sessionId, data]),
     resize: (sessionId, cols, rows) => send('terminalApi', 'resize', [sessionId, cols, rows]),
@@ -121,7 +124,10 @@
     onData: (callback) => subscribe('terminal:data', callback),
     onMetadata: (callback) => subscribe('terminal:metadata', callback),
     onExit: (callback) => subscribe('terminal:exit', callback),
-    reportSmokeResult: (ok) => send('terminalApi', 'reportSmokeResult', [ok === true])
+    reportSmokeResult: (ok, details = null) => send('terminalApi', 'reportSmokeResult', [
+      ok === true,
+      details && typeof details === 'object' ? details : null
+    ])
   }));
 
   // The one API that deliberately does NOT cross the socket. The server may
@@ -140,7 +146,12 @@
       } catch {
         return { status: 'blocked' };
       }
-    }
+    },
+    saveImage: async () => ({ status: 'unsupported' })
+  }));
+
+  contextBridgeShim('sshApi', Object.freeze({
+    listHosts: () => invoke('sshApi', 'listHosts', [])
   }));
 
   contextBridgeShim('monitoringApi', Object.freeze({
@@ -155,6 +166,28 @@
   // have no browser equivalent (shell.openPath, Finder, native dialogs) —
   // file-browser.js checks edexCapabilities below and never calls them in
   // web mode, so their handlers only exist as a defensive fallback.
+  contextBridgeShim('gitApi', Object.freeze({
+    status: id => invoke('gitApi', 'status', [id]),
+    diff: (id, file, cached) => invoke('gitApi', 'diff', [id, file, cached]),
+    stage: (id, file) => invoke('gitApi', 'stage', [id, file]),
+    unstage: (id, file) => invoke('gitApi', 'unstage', [id, file]),
+    commitPreview: id => invoke('gitApi', 'commitPreview', [id]),
+    commit: (id, message) => invoke('gitApi', 'commit', [id, message]),
+    remote: id => invoke('gitApi', 'remote', [id]),
+    remoteStatus: (id, path) => invoke('gitApi', 'remoteStatus', [id, path]),
+    remoteDiff: (id, path, file, cached) => invoke('gitApi', 'remoteDiff', [id, path, file, cached])
+  }));
+
+  contextBridgeShim('searchApi', Object.freeze({
+    project: (id, query, options = {}) => invoke('searchApi', 'project', [id, query, {
+      caseSensitive: options.caseSensitive === true,
+      wholeWord: options.wholeWord === true,
+      regex: options.regex === true
+    }]),
+    preview: (sessionId, id, file) => invoke('searchApi', 'preview', [sessionId, id, file]),
+    cancel: () => invoke('searchApi', 'cancel', [])
+  }));
+
   contextBridgeShim('filesApi', Object.freeze({
     list: (sessionId, directoryPath = null, showHidden = false) => (
       invoke('filesApi', 'list', [sessionId, directoryPath, showHidden === true])
@@ -176,33 +209,27 @@
     pathForDropSupported: false
   }));
 
+  contextBridgeShim('projectsApi', Object.freeze({
+    defaultLocation: () => invoke('projectsApi', 'defaultLocation', []),
+    chooseDirectory: (options = {}) => invoke('projectsApi', 'chooseDirectory', [options]),
+    inspect: (input = {}) => invoke('projectsApi', 'inspect', [input]),
+    create: (input = {}) => invoke('projectsApi', 'create', [input]),
+    clone: (input = {}) => invoke('projectsApi', 'clone', [input])
+  }));
+
   contextBridgeShim('themesApi', Object.freeze({
     listCustom: () => invoke('themesApi', 'listCustom', [])
   }));
 
-  contextBridgeShim('settingsApi', Object.freeze({
-    get: () => invoke('settingsApi', 'get', []),
-    update: (patch) => invoke('settingsApi', 'update', [patch])
+  contextBridgeShim('appApi', Object.freeze({
+    getVersion: () => invoke('appApi', 'getVersion', [])
   }));
 
-  // Backed by the same AssistantService/ProviderRegistry Electron uses (see
-  // src/main/assistant/orchestration.js) — only the local CLI bridge
-  // (Electron's `search --lms` shortcut) has no web equivalent.
-  contextBridgeShim('assistantApi', Object.freeze({
-    listModels: (provider) => invoke('assistantApi', 'listModels', [provider]),
-    testProvider: (provider) => invoke('assistantApi', 'testProvider', [provider]),
-    start: (request) => invoke('assistantApi', 'start', [request]),
-    cancel: (requestId) => send('assistantApi', 'cancel', [requestId]),
-    reset: (conversationId) => send('assistantApi', 'reset', [conversationId]),
-    openSource: (url) => {
-      try {
-        window.open(url, '_blank', 'noopener');
-      } catch (error) {
-        console.warn('[web-preload] failed to open source link:', error);
-      }
-      return Promise.resolve({ opened: true });
-    },
-    onEvent: (callback) => subscribe('assistant:event', callback)
+  contextBridgeShim('settingsApi', Object.freeze({
+    get: () => invoke('settingsApi', 'get', []),
+    update: (patch) => invoke('settingsApi', 'update', [patch]),
+    listModels: (provider) => invoke('settingsApi', 'listModels', [provider]),
+    testProvider: (provider) => invoke('settingsApi', 'testProvider', [provider])
   }));
 
   // Tells file-browser.js (and anything else that cares) which OS-level
@@ -228,6 +255,8 @@
     reveal: false,
     openFile: false,
     nativeDialogs: false,
+    agentPermissions: false,
+    gitRemote: false,
     platform: detectBrowserPlatform()
   }));
 

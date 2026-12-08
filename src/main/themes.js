@@ -16,7 +16,15 @@ const EXAMPLE_THEME_FILE_NAME = 'example-theme.json';
 const EXAMPLE_THEME_CONTENT = {
   name: 'RINZLER',
   accent: { cyan: [210, 20, 20], cyanBright: [255, 130, 110], cyanDim: [110, 10, 10] },
-  terminalColor: { foreground: [255, 90, 70], cursor: [255, 170, 140] }
+  terminalColor: { foreground: [255, 90, 70], cursor: [255, 170, 140] },
+  appearance: {
+    style: 'tron', mode: 'dark', uiFont: 'chakra', displayFont: 'orbitron', codeFont: 'neon',
+    terminalFont: 'neon', uiFontSize: 13, uiFontWeight: 500, panelRadius: 4, controlRadius: 3,
+    controlHeight: 30, panelOpacity: 42, borderOpacity: 70, glowStrength: 55,
+    labelSpacing: 10, titleSpacing: 18, shellPadding: 12, workspaceGap: 12,
+    density: 'comfortable', labelCase: 'uppercase', grid: true, brackets: true,
+    vignette: true, scanlines: false
+  }
 };
 
 // Runs once at startup. Only seeds the example file the very first time the

@@ -1,0 +1,65 @@
+#!/usr/bin/env node
+'use strict';
+
+const { execFile } = require('node:child_process');
+const path = require('node:path');
+const readline = require('node:readline');
+const { promisify } = require('node:util');
+const run = promisify(execFile);
+const helper = path.join(__dirname, 'eb-browser');
+const commands = {
+  open: ['Open an HTTP(S) link in the built-in EBARTNET-UI browser, including when its tab is closed', ['url']],
+  read: ['Read page text and form controls', []],
+  screenshot: ['See a PNG of the shared tab', []],
+  click: ['Click a unique CSS selector', ['selector']],
+  'click-at': ['Click a point in the screenshot', ['x', 'y']],
+  scroll: ['Scroll vertically by signed pixels, optionally inside a CSS selector', ['pixels', 'selector?']],
+  fill: ['Replace a form field value', ['selector', 'value']],
+  type: ['Insert text in the focused field', ['text']],
+  key: ['Press Enter, Tab, Escape, Backspace, Delete, Up, Down, Left, Right, Home, End, PageUp, PageDown or Space', ['key']]
+};
+const definitions = Object.entries(commands).map(([name, [description, fields]]) => ({
+  name, description, inputSchema: { type: 'object', additionalProperties: false,
+    properties: Object.fromEntries(fields.map(field => [field.replace('?', ''), {
+      type: ['x', 'y', 'pixels'].includes(field) ? 'integer' : 'string'
+    }])), required: fields.filter(field => !field.endsWith('?')) }
+}));
+async function handle(message) {
+  switch (message.method) {
+    case 'initialize': return { protocolVersion: '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'eb-browser', version: '1' } };
+    case 'ping': return {};
+    case 'tools/list': return { tools: definitions };
+    case 'tools/call': {
+      const { name, arguments: args = {} } = message.params;
+      if (!Object.hasOwn(commands, name)) throw Error('Nieznana operacja.');
+      const values = [];
+      for (const field of commands[name][1]) {
+        const value = args[field.replace('?', '')];
+        if (value === undefined && field.endsWith('?')) continue;
+        if (['x','y','pixels'].includes(field) ? !Number.isSafeInteger(value) : typeof value !== 'string') throw Error('Niepoprawny argument.');
+        values.push(String(value));
+      }
+      try {
+        const { stdout } = await run(helper, [name, ...values], { encoding: 'buffer', maxBuffer: 32 * 1024 * 1024 });
+        return { content: [name === 'screenshot' ? { type: 'image', data: stdout.toString('base64'), mimeType: 'image/png' } : { type: 'text', text: stdout.toString() }] };
+      } catch (error) {
+        return { isError: true, content: [{ type: 'text', text: error.stderr?.toString().trim() || 'Nie udało się wykonać operacji.' }] };
+      }
+    }
+    default: throw Error('Nieobsługiwana metoda.');
+  }
+}
+async function main() {
+  for await (const line of readline.createInterface({ input: process.stdin })) {
+    let message;
+    try {
+      message = JSON.parse(line);
+      if (message.id === undefined) continue;
+      const result = await handle(message);
+      console.log(JSON.stringify({ jsonrpc: '2.0', id: message.id, result }));
+    } catch (error) {
+      console.log(JSON.stringify({ jsonrpc: '2.0', id: message?.id ?? null, error: { code: -32600, message: error.message } }));
+    }
+  }
+}
+main().catch(() => { process.exitCode = 1; });

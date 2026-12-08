@@ -1,0 +1,1 @@
+Czat: wyszukiwanie modeli w kompozytorze oraz skrót ⇧⌘C otwierający nowy czat w obszarze roboczym.

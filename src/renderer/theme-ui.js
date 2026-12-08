@@ -1,33 +1,56 @@
 'use strict';
 
-// Controls for the WYGLĄD section of the SETTINGS dialog. Every change applies
-// immediately and is persisted, so the dialog acts as its own live preview.
-
+// SETTINGS / Wygląd. Every control writes the same JSON object through themeApi;
+// theme.js updates CSS/xterm immediately and persists config.json in the background.
 (() => {
   const themeApi = window.themeApi;
   if (!themeApi) return;
 
-  const elements = Object.fromEntries([
-    'themeAccents', 'themeTerminalColors', 'themeFont', 'themeFontSize',
-    'themePreview', 'themePreviewText', 'themeNote', 'themeReset', 'scrollbackSize',
-    'clipboardWriteGroup'
-  ].map((id) => [id, document.getElementById(id)]));
-
+  const ids = [
+    'themePresetRow', 'themePreset', 'themeStyle', 'themeMode', 'themeAccents', 'themeTerminalColors',
+    'themeUiFont', 'themeProseFont', 'themeDisplayFont', 'themeCodeFont', 'themeFont',
+    'themeUiFontSize', 'themeUiFontWeight', 'themeFontSize', 'themePanelRadius', 'themeControlRadius',
+    'themeControlHeight', 'themePanelOpacity', 'themeBorderOpacity', 'themeGlowStrength', 'themeDensity',
+    'themeShellPadding', 'themeWorkspaceGap', 'themeLabelSpacing', 'themeTitleSpacing', 'themeLabelCase',
+    'themeGrid', 'themeBrackets', 'themeVignette', 'themeScanlines', 'themePreview', 'themePreviewText',
+    'themeNote', 'themeReset', 'scrollbackSize', 'clipboardWriteGroup'
+  ];
+  const elements = Object.fromEntries(ids.map(id => [id, document.getElementById(id)]));
   if (!elements.themeAccents) return;
 
   const PREVIEW_LINES = [
-    'bartek at MacBook-Pro in ~/Projekty',
-    '$ npm run test:files',
-    'File manager test passed: 12/12 OK',
+    '~/Projekty/aplikacja',
+    '$ git status --short',
+    ' M src/main.js',
     '0O1lI {}[]()<> ąćęłńóśżź'
   ].join('\n');
+  const RANGES = {
+    themeUiFontSize: ['uiFontSize', value => `${value} px`],
+    themePanelRadius: ['panelRadius', value => `${value} px`],
+    themeControlRadius: ['controlRadius', value => `${value} px`],
+    themeControlHeight: ['controlHeight', value => `${value} px`],
+    themePanelOpacity: ['panelOpacity', value => `${value}%`],
+    themeBorderOpacity: ['borderOpacity', value => `${value}%`],
+    themeGlowStrength: ['glowStrength', value => `${value}%`],
+    themeShellPadding: ['shellPadding', value => `${value} px`],
+    themeWorkspaceGap: ['workspaceGap', value => `${value} px`],
+    themeLabelSpacing: ['labelSpacing', value => `${(value / 100).toFixed(2)} em`],
+    themeTitleSpacing: ['titleSpacing', value => `${(value / 100).toFixed(2)} em`]
+  };
+  const SELECTS = {
+    themeStyle: 'style', themeMode: 'mode', themeUiFont: 'uiFont', themeProseFont: 'proseFont',
+    themeDisplayFont: 'displayFont', themeCodeFont: 'codeFont', themeFont: 'terminalFont',
+    themeUiFontWeight: 'uiFontWeight', themeDensity: 'density', themeLabelCase: 'labelCase'
+  };
+  const TOGGLES = {
+    themeGrid: 'grid', themeBrackets: 'brackets', themeVignette: 'vignette', themeScanlines: 'scanlines'
+  };
 
-  function swatchButton({ id, label, color, group }) {
+  function swatchButton({ id, label, color }) {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'theme-swatch';
     button.dataset.themeValue = id;
-    button.dataset.themeGroup = group;
     button.setAttribute('role', 'radio');
     button.setAttribute('aria-checked', 'false');
     button.title = label;
@@ -39,34 +62,33 @@
     return button;
   }
 
-  // Custom themes (userData/themes/*.json) load over IPC and can arrive
-  // after this script's first pass, so the swatch grids are rebuilt from
-  // scratch rather than populated once — see themeApi.onCatalogChange below.
   function renderAccentSwatches() {
     elements.themeAccents.replaceChildren();
     for (const accent of themeApi.accents) {
-      elements.themeAccents.append(swatchButton({
-        id: accent.id, label: accent.label, color: accent.swatch, group: 'accent'
-      }));
+      elements.themeAccents.append(swatchButton({ id: accent.id, label: accent.label, color: accent.swatch }));
     }
   }
-
   function renderTerminalColorSwatches() {
     elements.themeTerminalColors.replaceChildren();
     for (const color of themeApi.terminalColors) {
-      elements.themeTerminalColors.append(swatchButton({
-        id: color.id, label: color.label, color: color.foreground, group: 'terminalColor'
-      }));
+      elements.themeTerminalColors.append(swatchButton({ id: color.id, label: color.label, color: color.foreground }));
     }
+  }
+  function renderPresets() {
+    const selected = elements.themePreset.value;
+    elements.themePreset.replaceChildren(new Option('Wybierz preset…', ''));
+    for (const preset of themeApi.presets) elements.themePreset.add(new Option(preset.name, preset.id));
+    elements.themePresetRow.hidden = themeApi.presets.length === 0;
+    elements.themePreset.value = selected;
   }
 
   renderAccentSwatches();
   renderTerminalColorSwatches();
-
+  renderPresets();
   for (const font of themeApi.terminalFonts) {
     elements.themeFont.add(new Option(font.label, font.id));
+    elements.themeCodeFont.add(new Option(font.label, font.id));
   }
-
   for (const size of themeApi.fontSizes) {
     const button = document.createElement('button');
     button.type = 'button';
@@ -77,7 +99,6 @@
     button.textContent = String(size);
     elements.themeFontSize.append(button);
   }
-
   for (const size of themeApi.scrollbackSizes) {
     const button = document.createElement('button');
     button.type = 'button';
@@ -89,43 +110,68 @@
     elements.scrollbackSize.append(button);
   }
 
+  function syncGroup(container, selectedValue) {
+    const buttons = [...container.children];
+    const selected = buttons.find(button => button.dataset.themeValue === String(selectedValue));
+    for (const button of buttons) {
+      button.setAttribute('aria-checked', String(button === selected));
+      button.tabIndex = button === (selected || buttons[0]) ? 0 : -1;
+    }
+  }
+
   function syncControls() {
     const theme = themeApi.get();
     const appearance = themeApi.appearance();
+    const palette = themedTerminalPalette(appearance);
+    syncGroup(elements.themeAccents, theme.accent);
+    syncGroup(elements.themeTerminalColors, theme.terminalColor);
+    syncGroup(elements.themeFontSize, theme.terminalFontSize);
+    syncGroup(elements.scrollbackSize, theme.terminalScrollback);
+    syncGroup(elements.clipboardWriteGroup, theme.clipboardWrite ? 'on' : 'off');
 
-    for (const button of elements.themeAccents.querySelectorAll('.theme-swatch')) {
-      button.setAttribute('aria-checked', String(button.dataset.themeValue === theme.accent));
+    for (const [index, accent] of themeApi.accents.entries()) {
+      elements.themeAccents.children[index].firstElementChild.style.background = themeApi.accentColor(accent, theme);
     }
-    for (const button of elements.themeTerminalColors.querySelectorAll('.theme-swatch')) {
-      button.setAttribute('aria-checked', String(button.dataset.themeValue === theme.terminalColor));
+    for (const [index, color] of themeApi.terminalColors.entries()) {
+      elements.themeTerminalColors.children[index].firstElementChild.style.background =
+        themeApi.appearance({ ...theme, terminalColor: color.id }).foreground;
     }
-    for (const button of elements.themeFontSize.querySelectorAll('.theme-size')) {
-      button.setAttribute('aria-checked', String(Number(button.dataset.themeValue) === theme.terminalFontSize));
+    for (const [id, key] of Object.entries(SELECTS)) elements[id].value = String(theme[key]);
+    for (const [id, key] of Object.entries(TOGGLES)) elements[id].checked = theme[key];
+    for (const [id, [key, format]] of Object.entries(RANGES)) {
+      elements[id].value = String(theme[key]);
+      document.getElementById(`${id}Value`).textContent = format(theme[key]);
     }
-    for (const button of elements.scrollbackSize.querySelectorAll('.theme-size')) {
-      button.setAttribute('aria-checked', String(Number(button.dataset.themeValue) === theme.terminalScrollback));
-    }
-    // Markup, not generated — two fixed states rather than a list from themeApi.
-    for (const button of elements.clipboardWriteGroup.querySelectorAll('.theme-size')) {
-      button.setAttribute('aria-checked', String((button.dataset.themeValue === 'on') === (theme.clipboardWrite !== false)));
-    }
-    elements.themeFont.value = theme.terminalFont;
+    elements.themeMode.disabled = theme.style !== 'signal';
+    if (themeApi.presets.some(preset => preset.id === theme.accent)) elements.themePreset.value = theme.accent;
+    else elements.themePreset.value = '';
 
+    elements.themePreview.style.backgroundColor = palette.background;
     elements.themePreviewText.textContent = PREVIEW_LINES;
-    elements.themePreviewText.style.color = appearance.foreground;
+    elements.themePreviewText.style.color = palette.foreground;
     elements.themePreviewText.style.fontFamily = appearance.fontFamily;
     elements.themePreviewText.style.fontSize = `${appearance.fontSize}px`;
-
-    const font = themeApi.terminalFonts.find((item) => item.id === theme.terminalFont);
-    elements.themeNote.textContent = font ? font.note : '';
+    elements.themePreviewText.style.setProperty('--preview-cursor', palette.cursor);
+    const font = themeApi.terminalFonts.find(item => item.id === theme.terminalFont);
+    elements.themeNote.textContent = font?.note || '';
   }
 
-  function handleGroupClick(container, key, cast = (value) => value) {
-    container.addEventListener('click', (event) => {
+  function handleGroupClick(container, key, cast = value => value) {
+    const select = button => themeApi.set({ [key]: cast(button.dataset.themeValue) });
+    container.addEventListener('click', event => {
       const button = event.target.closest('[data-theme-value]');
-      if (!button) return;
-      themeApi.set({ [key]: cast(button.dataset.themeValue) });
-      syncControls();
+      if (button) select(button);
+    });
+    container.addEventListener('keydown', event => {
+      if (!['ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown'].includes(event.key)) return;
+      const buttons = [...container.children];
+      const index = buttons.indexOf(event.target);
+      if (index < 0) return;
+      event.preventDefault();
+      const direction = ['ArrowLeft', 'ArrowUp'].includes(event.key) ? -1 : 1;
+      const next = buttons[(index + direction + buttons.length) % buttons.length];
+      select(next);
+      next.focus();
     });
   }
 
@@ -133,29 +179,29 @@
   handleGroupClick(elements.themeTerminalColors, 'terminalColor');
   handleGroupClick(elements.themeFontSize, 'terminalFontSize', Number);
   handleGroupClick(elements.scrollbackSize, 'terminalScrollback', Number);
-  handleGroupClick(elements.clipboardWriteGroup, 'clipboardWrite', (value) => value === 'on');
+  handleGroupClick(elements.clipboardWriteGroup, 'clipboardWrite', value => value === 'on');
 
-  elements.themeFont.addEventListener('change', () => {
-    themeApi.set({ terminalFont: elements.themeFont.value });
-    syncControls();
+  for (const [id, key] of Object.entries(SELECTS)) {
+    elements[id].addEventListener('change', () => {
+      themeApi.set({ [key]: id === 'themeUiFontWeight' ? Number(elements[id].value) : elements[id].value });
+    });
+  }
+  for (const [id, key] of Object.entries(TOGGLES)) {
+    elements[id].addEventListener('change', () => themeApi.set({ [key]: elements[id].checked }));
+  }
+  for (const [id, [key]] of Object.entries(RANGES)) {
+    elements[id].addEventListener('input', () => themeApi.set({ [key]: Number(elements[id].value) }));
+  }
+  elements.themePreset.addEventListener('change', () => {
+    if (elements.themePreset.value) themeApi.applyPreset(elements.themePreset.value);
   });
-
-  elements.themeReset.addEventListener('click', () => {
-    themeApi.reset();
-    syncControls();
-  });
-
-  // Keep the controls truthful when the theme is changed from anywhere else.
-  themeApi.onChange(() => syncControls());
-
-  // Custom themes finished loading (or a repaint happened because the
-  // stored theme referenced one of them) — rebuild the swatch grids so they
-  // show up, then re-sync so the right swatch is marked checked.
+  elements.themeReset.addEventListener('click', () => themeApi.reset());
+  themeApi.onChange(syncControls);
   themeApi.onCatalogChange(() => {
     renderAccentSwatches();
     renderTerminalColorSwatches();
+    renderPresets();
     syncControls();
   });
-
   syncControls();
 })();

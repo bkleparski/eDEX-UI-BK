@@ -21,7 +21,7 @@
   showImagePreviewImage, showImagePreviewMessage, sortFileEntries, startFileBrowserPolling,
   stopFileBrowserPolling, stopFileBrowserWatching, toggleDotfiles, toggleFileFilter,
   transferSelection, trashSelection, updateDotfilesState, updateFileBrowserMode,
-  updateFileStatusBar, updateSortIndicators
+  updateFileStatusBar, updateSortIndicators, registerFileBrowserActions
 */
 
 const imagePreviewExtensions = /\.(?:png|jpe?g|gif|webp|bmp|svg)$/i;
@@ -62,6 +62,112 @@ let imagePreviewCursorX = 0;
 let imagePreviewCursorY = 0;
 const imagePreviewCache = new Map();
 let imagePreviewCacheChars = 0;
+let remoteDirectory = null;
+let remoteAlias = null;
+let remoteRequestId = 0;
+let remoteSessionId = null;
+let remoteAvailable = false;
+let localFileTitle = null;
+
+function sshAliasForSession(session) {
+  if (typeof session?.sshAlias === 'string' && session.sshAlias) return session.sshAlias;
+  const command = String(session?.sshCommand || session?.autoTitle || '');
+  const tokens = command.trim().split(/\s+/).filter(Boolean);
+  const clean = value => value.replace(/^['"]|['"]$/g, '');
+  const sshIndex = tokens.findIndex(token => /(?:^|\/)ssh$/.test(clean(token)));
+  if (sshIndex < 0) return null;
+  const optionsWithValue = new Set(['-b', '-c', '-D', '-E', '-e', '-F', '-I', '-i', '-J', '-L', '-l', '-m', '-O', '-o', '-p', '-Q', '-R', '-S', '-W', '-w']);
+  const args = tokens.slice(sshIndex + 1).map(clean);
+  for (let index = 0; index < args.length; index += 1) {
+    const value = args[index];
+    if (value === '--') {
+      const target = args[index + 1] || '';
+      const alias = target.includes('@') ? target.slice(target.lastIndexOf('@') + 1) : target;
+      return /^[a-zA-Z0-9._-]{1,253}$/.test(alias) ? alias : null;
+    }
+    if (optionsWithValue.has(value)) { index += 1; continue; }
+    if (/^-[a-zA-Z]$/.test(value) || value.startsWith('-')) continue;
+    const alias = value.includes('@') ? value.slice(value.lastIndexOf('@') + 1) : value;
+    return /^[a-zA-Z0-9._-]{1,253}$/.test(alias) ? alias : null;
+  }
+  return null;
+}
+
+function activeSshSession() {
+  const session = window.tabsApi.activeSession();
+  if (!session?.runningSsh) return null;
+  return { session, alias: sshAliasForSession(session) };
+}
+
+function ensureRemoteTree() {
+  let tree = document.getElementById('remoteFileTree');
+  if (tree) return tree;
+  tree = document.createElement('ol');
+  tree.id = 'remoteFileTree';
+  tree.className = 'remote-file-tree';
+  tree.setAttribute('aria-label', 'Zdalne katalogi SSH');
+  tree.hidden = true;
+  document.getElementById('filesView').append(tree);
+  return tree;
+}
+
+function joinRemotePath(parent, name) {
+  const separator = parent.includes('\\') ? '\\' : '/';
+  const normalized = parent.replace(/[\\/]+$/, '');
+  return `${normalized}${separator}${name}`;
+}
+
+function renderRemoteFileBrowser(result, alias) {
+  const panel = document.getElementById('filesPanel');
+  panel.classList.add('files-panel--remote-ssh');
+  const tree = ensureRemoteTree();
+  tree.hidden = false;
+  tree.replaceChildren();
+  document.getElementById('fileBrowserMode').textContent = 'SSH';
+  document.getElementById('fileBrowserMode').disabled = true;
+  document.getElementById('fileBrowserMode').title = 'Read-only remote directory view';
+  document.getElementById('fileBrowserSession').textContent = alias || 'SSH';
+  document.getElementById('fileBrowserCount').textContent = result?.status === 'ok'
+    ? `${result.totalCount ?? result.entries?.length ?? 0} ITEMS` : '-- ITEMS';
+  if (localFileTitle === null) localFileTitle = document.getElementById('filesSectionTitle').textContent;
+  document.getElementById('filesSectionTitle').textContent = 'REMOTE FILES';
+  document.getElementById('dotfilesToggle').hidden = true;
+  const cwdNode = document.getElementById('fileBrowserCwd');
+  cwdNode.textContent = result?.status === 'ok' ? `SSH ${alias} · ${result.cwd}` : `SSH ${alias || 'HOST'} · ${result?.error || 'CONNECTING'}`;
+  cwdNode.title = result?.cwd || '';
+  if (result?.status !== 'ok') {
+    const message = document.createElement('li');
+    message.className = 'remote-file-message hud-label';
+    message.textContent = result?.error || 'REMOTE DIRECTORY UNAVAILABLE';
+    tree.append(message);
+    return;
+  }
+  if (result.parentPath) {
+    const parent = document.createElement('li');
+    parent.className = 'remote-file-row remote-file-row--directory';
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.path = result.parentPath;
+    button.textContent = '[D] ..';
+    parent.append(button);
+    tree.append(parent);
+  }
+  for (const entry of result.entries || []) {
+    const row = document.createElement('li');
+    row.className = `remote-file-row remote-file-row--${entry.type === 'directory' ? 'directory' : 'file'}`;
+    const marker = entry.type === 'directory' ? '[D]' : entry.type === 'link' ? '[L]' : '[F]';
+    const label = document.createElement('span');
+    label.textContent = `${marker} ${entry.name}${entry.type === 'directory' ? '/' : ''}`;
+    if (entry.type === 'directory') {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.path = entry.fullPath || joinRemotePath(result.cwd, entry.name);
+      button.append(label);
+      row.append(button);
+    } else row.append(label);
+    tree.append(row);
+  }
+}
 
 function fileTypeMarker(type) {
   if (type === 'directory') return '[D]';
@@ -283,7 +389,7 @@ function reconcileImagePreviewRow(list) {
   }
 }
 
-// Minimal read accessor for renderer.js core (switchTerminalSession needs to
+// Minimal read accessor for tabs.js (switchTerminalSession needs to
 // know this without owning it).
 function getFileBrowserMode() {
   return fileBrowserMode;
@@ -388,6 +494,13 @@ function updateFileStatusBar() {
   clipboard.textContent = fileClipboard
     ? `SCHOWEK: ${fileClipboard.paths.length} · ${fileClipboard.mode === 'copy' ? 'KOPIUJ' : 'PRZENIEŚ'}`
     : '';
+  const paste = document.getElementById('filePasteHere');
+  if (paste) {
+    paste.hidden = !fileClipboard || fileClipboard.paths.length === 0;
+    paste.textContent = fileClipboard ? `WKLEJ TUTAJ (${fileClipboard.paths.length})` : 'WKLEJ TUTAJ';
+    paste.title = fileClipboard ? `Wklej ${fileClipboard.paths.length} elementów do ${currentDirectoryPath() || 'bieżącego katalogu'}` : 'Wklej do bieżącego katalogu';
+    paste.setAttribute('aria-label', paste.title);
+  }
   document.body.dataset.fileSelectionCount = String(chosen.length);
 }
 
@@ -432,7 +545,7 @@ function handleRowSelection(row, event) {
 }
 
 function setFileOperationStatus(message) {
-  document.getElementById('fileStatusSelection').textContent = message;
+  document.getElementById('fileStatusOperation').textContent = message;
 }
 
 async function runFileOperation(label, task) {
@@ -505,7 +618,7 @@ async function loadHudDirectoryPickerEntries(directoryPath) {
   const selectButton = document.getElementById('hudDirectoryPickerSelect');
   list.textContent = '';
   selectButton.disabled = true;
-  const result = await window.filesApi.list(activeSessionId, directoryPath || null, false);
+  const result = await window.filesApi.list(window.tabsApi.activeSessionId, directoryPath || null, false);
   if (result?.status !== 'ok') {
     document.getElementById('hudDirectoryPickerPath').textContent = directoryPath || '~';
     const errorRow = document.createElement('div');
@@ -698,10 +811,15 @@ function commitFileRename() {
   });
 }
 
-function copyPathsToClipboard(paths) {
+async function copyPathsToClipboard(paths) {
   const payload = paths.join('\n');
-  navigator.clipboard?.writeText(payload).catch(() => {});
-  setFileOperationStatus(`SKOPIOWANO ${paths.length === 1 ? 'ŚCIEŻKĘ' : `${paths.length} ŚCIEŻEK`}`);
+  try {
+    const result = await window.clipboardApi?.write(payload);
+    if (result?.status !== 'ok') throw new Error('Clipboard unavailable');
+    setFileOperationStatus(`SKOPIOWANO ${paths.length === 1 ? 'ŚCIEŻKĘ' : `${paths.length} ŚCIEŻEK`}`);
+  } catch {
+    setFileOperationStatus('NIE UDAŁO SIĘ SKOPIOWAĆ ŚCIEŻKI');
+  }
 }
 
 function transferSelection(paths, mode) {
@@ -710,6 +828,30 @@ function transferSelection(paths, mode) {
     if (choice?.status !== 'ok') return null;
     const result = await window.filesApi.transfer(paths, choice.directory, mode);
     document.body.dataset.fileTransferCount = String((Number(document.body.dataset.fileTransferCount) || 0) + 1);
+    return result;
+  });
+}
+
+async function pasteFileClipboardHere() {
+  const payload = fileClipboard;
+  const destination = currentDirectoryPath();
+  if (!payload?.paths?.length || !destination) return;
+  const count = payload.paths.length;
+  const countLabel = value => value === 1 ? '1 ELEMENT'
+    : value % 10 >= 2 && value % 10 <= 4 && (value % 100 < 12 || value % 100 > 14)
+      ? `${value} ELEMENTY` : `${value} ELEMENTÓW`;
+  await runFileOperation(`WKLEJANIE ${countLabel(count)}…`, async () => {
+    const result = await window.filesApi.transfer(payload.paths, destination, payload.mode);
+    const results = Array.isArray(result?.results) ? result.results : [];
+    const succeeded = results.filter(item => item.status === 'ok').length;
+    const failed = Math.max(count - succeeded, 0);
+    const message = results.length === 0 || result?.status === 'error'
+      ? 'NIE UDAŁO SIĘ UZYSKAĆ WYNIKU WKLEJANIA'
+      : failed
+        ? `WKLEJONO ${succeeded}/${count} · BŁĘDY: ${failed}`
+      : `WKLEJONO ${countLabel(succeeded)}`;
+    document.getElementById('fileStatusOperation').textContent = message;
+    document.body.dataset.filePasteResult = message;
     return result;
   });
 }
@@ -759,6 +901,7 @@ function runFileContextAction(action) {
     copyPathsToClipboard(paths);
   } else if (action === 'copy') {
     fileClipboard = { mode: 'copy', paths };
+    document.getElementById('fileStatusOperation').textContent = '';
     updateFileStatusBar();
   } else if (action === 'move') {
     transferSelection(paths, 'move');
@@ -824,8 +967,8 @@ function renderFileBrowser(result) {
   const ready = result?.status === 'ok';
   document.body.dataset.fileBrowserReady = String(ready);
   document.getElementById('fileBrowserError').hidden = ready;
-  document.getElementById('fileBrowserSession').textContent = activeSessionId
-    ? activeSessionId.replace('tty-', 'TTY ')
+  document.getElementById('fileBrowserSession').textContent = window.tabsApi.activeSessionId
+    ? window.tabsApi.activeSessionId.replace('tty-', 'TTY ')
     : 'TTY --';
   document.getElementById('fileBrowserCount').textContent = ready
     ? `${result.totalCount}${result.truncated ? '+' : ''} ITEMS`
@@ -901,11 +1044,73 @@ function renderFileBrowser(result) {
   reconcileImagePreviewRow(list);
 }
 
-async function refreshFileBrowser(directoryPath = null) {
-  if (document.getElementById('filesPanel').hidden || fileRefreshInFlight) return;
+async function refreshRemoteFileBrowser(directoryPath = null) {
+  const active = activeSshSession();
+  if (!active) return;
+  if (!window.filesApi?.listRemote) {
+    remoteAvailable = true;
+    renderRemoteFileBrowser({ error: 'Remote directory service unavailable' }, active.alias);
+    return;
+  }
+  const { session, alias } = active;
+  const sessionId = session.id;
+  if (remoteSessionId !== sessionId) {
+    remoteSessionId = sessionId;
+    remoteDirectory = null;
+    remoteAlias = null;
+  }
+  if (directoryPath !== null) remoteDirectory = directoryPath;
+  const requestId = ++remoteRequestId;
+  const expectedAlias = directoryPath !== null ? remoteAlias : (remoteAlias || alias || undefined);
+  renderRemoteFileBrowser(null, alias);
+  try {
+    const result = await window.filesApi.listRemote(sessionId, remoteDirectory, showHiddenFiles, expectedAlias);
+    if (requestId !== remoteRequestId || sessionId !== window.tabsApi.activeSessionId || !activeSshSession()) return;
+    if (result?.alias) remoteAlias = result.alias;
+    if (result?.status === 'ok') remoteDirectory = result.cwd;
+    renderRemoteFileBrowser(result, result?.alias || remoteAlias || alias);
+  } catch (error) {
+    if (requestId === remoteRequestId) renderRemoteFileBrowser({ error: error?.message }, alias);
+  }
+}
+
+async function refreshFileBrowser(directoryPath = null, navigation = null) {
+  if (document.getElementById('filesPanel').hidden) return;
+  const ssh = activeSshSession();
+  if (ssh) {
+    if (!remoteAvailable) {
+      remoteAvailable = true;
+      remoteSessionId = null;
+      clearFileSelection();
+      hideFileContextMenu();
+      hideFileRename();
+      hideImagePreview('ssh');
+      lastFileBrowserResult = null;
+      fileBrowserRequestId += 1;
+      fileRefreshInFlight = false;
+      stopFileBrowserPolling();
+      stopFileBrowserWatching();
+    }
+    return refreshRemoteFileBrowser(directoryPath);
+  }
+  if (remoteAvailable) {
+    remoteAvailable = false;
+    remoteRequestId += 1;
+    remoteSessionId = null;
+    remoteDirectory = null;
+    remoteAlias = null;
+    document.getElementById('filesPanel').classList.remove('files-panel--remote-ssh');
+    const remoteTree = document.getElementById('remoteFileTree');
+    if (remoteTree) { remoteTree.hidden = true; remoteTree.replaceChildren(); }
+    if (localFileTitle !== null) document.getElementById('filesSectionTitle').textContent = localFileTitle;
+    document.getElementById('dotfilesToggle').hidden = false;
+    updateFileBrowserMode('live');
+    startFileBrowserPolling();
+  }
+  if (fileRefreshInFlight) return;
   // A live refresh would rebuild the list under an open menu or rename field.
   if (fileBrowserBusy() && directoryPath === null) return;
-  const requestedSessionId = activeSessionId;
+  const requestedSessionId = window.tabsApi.activeSessionId;
   const requestedMode = fileBrowserMode;
   const requestedDirectory = requestedMode === 'browsing' ? (directoryPath || browsedDirectory) : null;
   if (!requestedSessionId) {
@@ -916,15 +1121,18 @@ async function refreshFileBrowser(directoryPath = null) {
   const requestId = ++fileBrowserRequestId;
   fileRefreshInFlight = true;
   try {
-    const result = await window.filesApi.list(requestedSessionId, requestedDirectory, showHiddenFiles);
+    const [result] = await Promise.all([
+      window.filesApi.list(requestedSessionId, requestedDirectory, showHiddenFiles),
+      navigation
+    ]);
     fileWatchingActive = result?.watching === true;
-    if (requestId !== fileBrowserRequestId || requestedSessionId !== activeSessionId
+    if (requestId !== fileBrowserRequestId || requestedSessionId !== window.tabsApi.activeSessionId
       || requestedMode !== fileBrowserMode) return;
     if (requestedMode === 'browsing' && result?.status === 'ok') browsedDirectory = result.cwd;
     renderFileBrowser(result);
   } catch {
     fileWatchingActive = false;
-    if (requestId === fileBrowserRequestId && requestedSessionId === activeSessionId) renderFileBrowser(null);
+    if (requestId === fileBrowserRequestId && requestedSessionId === window.tabsApi.activeSessionId) renderFileBrowser(null);
   } finally {
     if (requestId === fileBrowserRequestId) fileRefreshInFlight = false;
   }
@@ -937,10 +1145,18 @@ function browseDirectory(directoryPath) {
   fileRefreshInFlight = false;
   stopFileBrowserPolling();
   updateFileBrowserMode('browsing');
-  refreshFileBrowser(directoryPath);
+  const sessionId = window.tabsApi.activeSessionId;
+  const navigation = window.terminalApi?.changeDirectory?.(sessionId, directoryPath)?.catch(() => {});
+  return refreshFileBrowser(directoryPath, navigation);
 }
 
 function initializeFileBrowser() {
+  window.refreshFileBrowser = refreshFileBrowser;
+  const remoteTree = ensureRemoteTree();
+  remoteTree.addEventListener('click', event => {
+    const button = event.target.closest('button[data-path]');
+    if (button) refreshFileBrowser(button.dataset.path);
+  });
   const list = document.getElementById('fileList');
   const modeChip = document.getElementById('fileBrowserMode');
   const dotfilesToggle = document.getElementById('dotfilesToggle');
@@ -1133,73 +1349,33 @@ function closeFileFilter() {
 
 // Keyboard control for the file panel. Only active while the panel is open and the
 // terminal does not own the keystroke (the shell keeps priority for plain typing).
+// Klawisze kontekstowe zaznaczenia w panelu FILES (Escape, Enter, Backspace,
+// Delete) oraz Escape menu kontekstowego. Skróty z modyfikatorem ⌘ są w
+// rejestrze akcji - registerFileBrowserActions().
 function handleFileBrowserKeydown(event) {
   const panel = document.getElementById('filesPanel');
-  if (panel.hidden || bootActive) return;
+  if (panel.hidden || bootActive || remoteAvailable) return;
   if (!document.getElementById('fileRenamePopover').hidden) return;
   const filterFocused = document.activeElement === document.getElementById('fileFilterInput');
 
-  // ⌘F is shared with terminal search (initializeControls): only claim it here
-  // when focus is actually inside FILES — otherwise fall through unhandled so
-  // the terminal search shortcut gets it, matching iTerm2-style expectations.
-  if (primaryModifier(event) && !event.altKey && !secondaryPlatformModifier(event) && event.code === 'KeyF') {
-    if (!panel.contains(document.activeElement)) return;
-    event.preventDefault();
-    event.stopPropagation();
-    openFileFilter();
-    return;
-  }
-  if (primaryModifier(event) && event.shiftKey && event.code === 'KeyN') {
-    event.preventDefault();
-    event.stopPropagation();
-    const parent = currentDirectoryPath();
-    if (parent) beginFileRename(parent, { create: true });
-    return;
-  }
   if (event.key === 'Escape' && !document.getElementById('fileContextMenu').hidden) {
     event.preventDefault();
     hideFileContextMenu();
     return;
   }
   if (filterFocused) return;
+  // Everything below acts on the selection (trash, open, navigation). The
+  // selection outlives a click back into the terminal, so these only fire
+  // while focus is actually inside FILES - otherwise Backspace typed at the
+  // shell prompt would trash the still-selected file.
+  if (!panel.contains(document.activeElement)) return;
 
   const paths = [...fileSelection];
-  if (primaryModifier(event) && !event.shiftKey && event.code === 'KeyA') {
-    event.preventDefault();
-    event.stopPropagation();
-    setFileSelection(selectableEntries().map((entry) => entry.fullPath));
-    return;
-  }
-  if (primaryModifier(event) && event.altKey && event.code === 'KeyC' && paths.length) {
-    event.preventDefault();
-    copyPathsToClipboard(paths);
-    return;
-  }
-  if (primaryModifier(event) && !event.altKey && event.code === 'KeyC' && paths.length) {
-    event.preventDefault();
-    fileClipboard = { mode: 'copy', paths };
-    updateFileStatusBar();
-    return;
-  }
-  if (primaryModifier(event) && event.code === 'KeyV' && fileClipboard) {
-    event.preventDefault();
-    const destination = currentDirectoryPath();
-    const payload = fileClipboard;
-    if (!destination) return;
-    runFileOperation('WKLEJANIE…', () => window.filesApi.transfer(payload.paths, destination, payload.mode));
-    return;
-  }
-  // ⌥⌘↑ belongs to pane navigation, so the plain ⌘↑ shortcut must not swallow it.
-  if (primaryModifier(event) && !event.altKey && event.code === 'ArrowUp') {
-    event.preventDefault();
-    const parentPath = lastFileBrowserResult?.parentPath;
-    if (parentPath) {
-      clearFileSelection();
-      browseDirectory(parentPath);
-    }
-    return;
-  }
   if (paths.length === 0) return;
+
+  // Klawisze kontekstowe zaznaczenia działają wyłącznie bez modyfikatorów —
+  // inaczej np. ⇧⌘Enter jednocześnie otwierałby zaznaczony plik i zoomował panel.
+  if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
 
   if (event.key === 'Escape') {
     event.preventDefault();
@@ -1212,6 +1388,93 @@ function handleFileBrowserKeydown(event) {
     event.preventDefault();
     trashSelection(paths);
   }
+}
+
+// Skróty panelu FILES w rejestrze akcji. Warunki `when` odtwarzają strażników
+// dawnego handleFileBrowserKeydown: panel widoczny i bez otwartego popovera
+// zmiany nazwy, a skróty na zaznaczeniu dodatkowo bez fokusu w polu filtra i
+// z fokusem wewnątrz panelu - inaczej ⌘A/⌘C/⌘V zostają terminalowi.
+function registerFileBrowserActions() {
+  const { register } = window.actionsApi;
+  const panelAvailable = () => !remoteAvailable && !document.getElementById('filesPanel').hidden
+    && document.getElementById('fileRenamePopover').hidden;
+  const focusInPanel = () => document.getElementById('filesPanel').contains(document.activeElement);
+  const panelFocused = () => panelAvailable() && focusInPanel();
+  const selectionContext = () => panelFocused()
+    && document.activeElement !== document.getElementById('fileFilterInput');
+  const withSelection = () => selectionContext() && fileSelection.size > 0;
+
+  register({
+    id: 'files.filter',
+    title: 'FILES: filtruj',
+    defaultKeys: ['Mod+KeyF'],
+    when: panelFocused,
+    run: openFileFilter
+  });
+  register({
+    id: 'files.new-folder',
+    title: 'FILES: nowy folder',
+    defaultKeys: ['Mod+Shift+KeyN'],
+    when: panelFocused,
+    run: () => {
+      const parent = currentDirectoryPath();
+      if (parent) beginFileRename(parent, { create: true });
+    }
+  });
+  register({
+    id: 'files.select-all',
+    title: 'FILES: zaznacz wszystko',
+    defaultKeys: ['Mod+KeyA'],
+    when: selectionContext,
+    run: () => setFileSelection(selectableEntries().map((entry) => entry.fullPath))
+  });
+  register({
+    id: 'files.copy-path',
+    title: 'FILES: kopiuj ścieżkę',
+    defaultKeys: ['Mod+Alt+KeyC'],
+    when: withSelection,
+    stopPropagation: false,
+    run: () => copyPathsToClipboard([...fileSelection])
+  });
+  register({
+    id: 'files.copy',
+    title: 'FILES: kopiuj',
+    defaultKeys: ['Mod+KeyC'],
+    when: withSelection,
+    stopPropagation: false,
+    run: () => {
+      fileClipboard = { mode: 'copy', paths: [...fileSelection] };
+      document.getElementById('fileStatusOperation').textContent = '';
+      updateFileStatusBar();
+    }
+  });
+  register({
+    id: 'files.paste',
+    title: 'FILES: wklej',
+    defaultKeys: ['Mod+KeyV'],
+    when: () => selectionContext() && Boolean(fileClipboard),
+    stopPropagation: false,
+    run: () => {
+      pasteFileClipboardHere();
+    }
+  });
+  document.getElementById('filePasteHere').addEventListener('click', pasteFileClipboardHere);
+  // ⌥⌘↑ należy do nawigacji paneów, więc samo ⌘↑ go nie przechwytuje
+  // (dopasowanie modyfikatorów w rejestrze jest ścisłe).
+  register({
+    id: 'files.parent-directory',
+    title: 'FILES: katalog nadrzędny',
+    defaultKeys: ['Mod+ArrowUp'],
+    when: selectionContext,
+    stopPropagation: false,
+    run: () => {
+      const parentPath = lastFileBrowserResult?.parentPath;
+      if (parentPath) {
+        clearFileSelection();
+        browseDirectory(parentPath);
+      }
+    }
+  });
 }
 
 // Node-only export for unit tests (test/renderer/file-browser.test.js). This

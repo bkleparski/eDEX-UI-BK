@@ -11,6 +11,7 @@
 // loaded here, and web-preload.js is never loaded by Electron (only this
 // server injects it into the HTML it serves).
 
+const { sanitizePtyEnv } = require('../main/pty-env');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const http = require('node:http');
@@ -18,10 +19,12 @@ const os = require('node:os');
 const path = require('node:path');
 const pty = require('node-pty');
 const { WebSocketServer } = require('ws');
-const { AssistantService } = require('../main/assistant/assistant-service');
+const { fullVersion } = require('../main/app-version');
+const appVersion = fullVersion();
+const { configuredOrigins, createRequestAuth } = require('./request-auth');
 const { LMStudioProvider } = require('../main/assistant/lmstudio-provider');
 const { OllamaProvider } = require('../main/assistant/ollama-provider');
-const { configureCloudProviders, requireConfiguredCloudProvider, assistantErrorPayload } = require('../main/assistant/orchestration');
+const { configureCloudProviders, requireConfiguredCloudProvider } = require('../main/assistant/orchestration');
 const { ProviderRegistry } = require('../main/assistant/provider-registry');
 const { ConfigStore } = require('../main/config-store');
 const {
@@ -29,7 +32,11 @@ const {
   createImagePreviewCache, defaultImagePreviewEncode, previewImageFile, listDirectoryFiles, listTerminalFiles
 } = require('../main/files-operations');
 const { createMonitoringSession, collectMonitoringSample, MONITOR_INTERVAL_MS } = require('../main/monitoring');
+const { listSshHosts } = require('../main/ssh-hosts');
 const { collectTerminalMetadata, defaultShell, defaultStartupCwd, shellDisplayName, shellSpawnArgs, reportTerminalCwd } = require('../main/terminal-metadata');
+const { createWorkspaceProjects } = require('../main/workspace-projects');
+const { createProjectSearch } = require('../main/project-search');
+const { trustedProjectCwd } = require('../main/project-file-preview');
 const { ensureThemesDirectory, readCustomThemes } = require('../main/themes');
 
 const PROJECT_ROOT = path.join(__dirname, '..', '..');
@@ -45,11 +52,36 @@ const NODE_MODULES_ROOT = path.join(PROJECT_ROOT, 'node_modules');
 // host's point of view.
 const HOST = process.env.EDEX_WEB_BIND || '127.0.0.1';
 const PORT = Number.parseInt(process.env.EDEX_WEB_PORT, 10) || 3040;
-const TOKEN = process.env.EDEX_WEB_TOKEN || crypto.randomUUID();
+const MIN_PINNED_TOKEN_LENGTH = 32;
+// A pinned token is a shell credential. Refuse the obvious ways it ends up
+// guessable: too short, or a placeholder copied verbatim out of an example
+// (the old docker-compose.yml shipped `change-me-to-a-real-secret` as a
+// fallback, which made every unconfigured install share one public token).
+function pinnedTokenProblem(token) {
+  if (token.length < MIN_PINNED_TOKEN_LENGTH) return `shorter than ${MIN_PINNED_TOKEN_LENGTH} characters`;
+  if (/change-?me|placeholder|example|secret/i.test(token)) return 'a placeholder value';
+  return null;
+}
+const PINNED_TOKEN = process.env.EDEX_WEB_TOKEN;
+if (PINNED_TOKEN) {
+  const problem = pinnedTokenProblem(PINNED_TOKEN);
+  if (problem) {
+    console.error(`EDEX_WEB_TOKEN is ${problem}. Use a random secret, e.g. \`openssl rand -hex 32\`, or unset it to get a generated one.`);
+    process.exit(1);
+  }
+}
+const TOKEN = PINNED_TOKEN || crypto.randomUUID();
 const SHELL = process.env.EDEX_WEB_SHELL || defaultShell();
 const TOKEN_COOKIE = 'edex_web_token';
+const authorizeRequest = createRequestAuth({
+  token: TOKEN,
+  cookieName: TOKEN_COOKIE,
+  origins: configuredOrigins(process.env.EDEX_WEB_ORIGINS, PORT)
+});
 const TERMINAL_METADATA_INTERVAL_MS = 500;
-const MAX_TERMINALS_PER_CONNECTION = 8;
+// Jak w main.js: obszary zachowują żywe PTY, więc limit połączenia musi
+// pomieścić kilka obszarów (24 pane na obszar, 99 identyfikatorów tty-XX).
+const MAX_TERMINALS_PER_CONNECTION = 99;
 const FILE_WATCH_DEBOUNCE_MS = 200;
 
 // Electron keeps its config/themes under Electron's own userData directory
@@ -74,16 +106,8 @@ const MIME_TYPES = new Map([
 fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
 ensureThemesDirectory(THEMES_DIR);
 
-// One shared instance for the whole process — settings and assistant
-// conversations are server-wide, not per-browser-tab (there's exactly one
-// "web" user; each connection is just another tab open on the same session,
-// same as two Electron windows would share one app-wide config on disk).
-// LocalCliBridge (Electron's `search --lms` CLI shortcut, wired into the PTY
-// environment) has no web equivalent and is intentionally left out — see the
-// phase report.
 const configStore = new ConfigStore(DATA_DIR);
 const providerRegistry = new ProviderRegistry([new OllamaProvider(), new LMStudioProvider()]);
-const assistantService = new AssistantService({ registry: providerRegistry, configStore });
 
 function validSessionId(value) {
   return typeof value === 'string' && /^tty-[0-9]{2}$/.test(value) ? value : null;
@@ -94,36 +118,6 @@ function validSessionId(value) {
 // EDEX_WEB_TOKEN). It is accepted as a `?token=` query param on first visit,
 // then remembered via an HttpOnly cookie so later navigations/reloads and
 // the WS upgrade don't need to carry it in the URL.
-
-function parseCookies(header) {
-  const cookies = new Map();
-  if (typeof header !== 'string') return cookies;
-  for (const part of header.split(';')) {
-    const separatorIndex = part.indexOf('=');
-    if (separatorIndex === -1) continue;
-    const key = part.slice(0, separatorIndex).trim();
-    const value = part.slice(separatorIndex + 1).trim();
-    if (key) cookies.set(key, decodeURIComponent(value));
-  }
-  return cookies;
-}
-
-function timingSafeTokenEquals(candidate) {
-  if (typeof candidate !== 'string' || candidate.length === 0) return false;
-  const expected = Buffer.from(TOKEN);
-  const actual = Buffer.from(candidate);
-  if (expected.length !== actual.length) return false;
-  return crypto.timingSafeEqual(expected, actual);
-}
-
-function extractRequestToken(req, requestUrl) {
-  const queryToken = requestUrl.searchParams.get('token');
-  if (timingSafeTokenEquals(queryToken)) return queryToken;
-  const cookies = parseCookies(req.headers.cookie);
-  const cookieToken = cookies.get(TOKEN_COOKIE);
-  if (timingSafeTokenEquals(cookieToken)) return cookieToken;
-  return null;
-}
 
 // --- Static file serving + CSP/script-injection transform on index.html ---
 
@@ -190,12 +184,12 @@ function serveStatic(req, res, pathname) {
 // --- HTTP server --------------------------------------------------------
 
 const server = http.createServer((req, res) => {
-  const requestUrl = new URL(req.url, `http://${req.headers.host}`);
-  const token = extractRequestToken(req, requestUrl);
-  if (!token) {
+  const authorized = authorizeRequest(req);
+  if (!authorized) {
     res.writeHead(401, { 'content-type': 'text/plain; charset=utf-8' }).end('Unauthorized.');
     return;
   }
+  const { requestUrl, token } = authorized;
   if (requestUrl.searchParams.has('token')) {
     res.setHeader('set-cookie', `${TOKEN_COOKIE}=${encodeURIComponent(token)}; HttpOnly; SameSite=Strict; Path=/`);
   }
@@ -211,8 +205,7 @@ const server = http.createServer((req, res) => {
 const wss = new WebSocketServer({ noServer: true });
 
 server.on('upgrade', (req, socket, head) => {
-  const requestUrl = new URL(req.url, `http://${req.headers.host}`);
-  if (requestUrl.pathname !== '/ws' || !extractRequestToken(req, requestUrl)) {
+  if (!authorizeRequest(req, { websocket: true })) {
     socket.destroy();
     return;
   }
@@ -233,6 +226,7 @@ function createConnectionState(ws) {
     terminals: new Map(),
     metadataStates: new Map(),
     activeSessionId: null,
+    projectSearch: createProjectSearch(),
     metadataTick: 0,
     metadataTimer: null,
     metadataInFlight: false,
@@ -240,8 +234,7 @@ function createConnectionState(ws) {
     monitoringTimer: null,
     monitoringInFlight: false,
     fileWatcher: null,
-    imagePreviewCache: createImagePreviewCache(),
-    assistantRequests: new Map()
+    imagePreviewCache: createImagePreviewCache()
   };
 }
 
@@ -297,6 +290,10 @@ function disposeTerminal(state, sessionId) {
   const terminal = state.terminals.get(sessionId);
   if (!terminal) return;
   state.terminals.delete(sessionId);
+  if (state.activeSessionId === sessionId) {
+    state.activeSessionId = null;
+    state.projectSearch.cancel();
+  }
   state.metadataStates.delete(sessionId);
   try {
     terminal.kill();
@@ -310,8 +307,7 @@ function disposeConnection(state) {
   clearInterval(state.monitoringTimer);
   for (const sessionId of [...state.terminals.keys()]) disposeTerminal(state, sessionId);
   disposeFileWatcher(state);
-  for (const controller of state.assistantRequests.values()) controller.abort();
-  state.assistantRequests.clear();
+  state.projectSearch.cancel();
 }
 
 async function publishTerminalMetadata(state) {
@@ -421,44 +417,6 @@ async function handleFilesMkdir(state, [parentPath, name]) {
   return { status: 'ok', target: destination };
 }
 
-// --- assistantApi -------------------------------------------------------
-// Reuses AssistantService/ProviderRegistry exactly as src/main.js does —
-// only the transport differs (WS push instead of webContents.send). Requests
-// are tracked per-connection in state.assistantRequests so a cancel or a
-// dropped socket only ever aborts that browser tab's own in-flight request.
-
-async function handleAssistantStart(state, [request = {}]) {
-  const config = configureCloudProviders(configStore, providerRegistry);
-  const provider = config.selection.hudProvider;
-  const model = config.selection.models[provider];
-  requireConfiguredCloudProvider(provider, config);
-  if (!model) throw new Error(`No active model selected for ${provider}.`);
-  const requestId = typeof request.requestId === 'string' && /^[a-zA-Z0-9-]{1,80}$/.test(request.requestId)
-    ? request.requestId
-    : `hud-${crypto.randomUUID()}`;
-  if (state.assistantRequests.has(requestId)) throw new Error('Assistant request ID is already active.');
-  const controller = new AbortController();
-  state.assistantRequests.set(requestId, controller);
-  const onEvent = (assistantEvent) => pushEvent(state.ws, 'assistant:event', assistantEvent);
-  try {
-    return await assistantService.run({
-      requestId,
-      conversationId: request.conversationId,
-      prompt: request.prompt,
-      mode: request.mode,
-      surface: 'hud',
-      provider,
-      model
-    }, { signal: controller.signal, onEvent });
-  } catch (error) {
-    const failure = assistantErrorPayload(error);
-    onEvent({ requestId, ...failure });
-    return { ok: false, requestId, error: failure };
-  } finally {
-    state.assistantRequests.delete(requestId);
-  }
-}
-
 async function handleTerminalStart(state, args) {
   const [sessionId, dimensions = {}] = args;
   const id = validSessionId(sessionId);
@@ -468,16 +426,27 @@ async function handleTerminalStart(state, args) {
 
   const cols = Number.isInteger(dimensions.cols) ? Math.min(Math.max(dimensions.cols, 2), 500) : 80;
   const rows = Number.isInteger(dimensions.rows) ? Math.min(Math.max(dimensions.rows, 1), 300) : 24;
+  const requestedCwd = validDirectoryPath(dimensions.cwd);
+  let startupCwd = null;
+  if (requestedCwd) {
+    try {
+      if (fs.statSync(requestedCwd).isDirectory()) startupCwd = requestedCwd;
+    } catch {
+      // Fall back to defaultStartupCwd if saved directory no longer exists.
+    }
+  }
+  if (!startupCwd) startupCwd = defaultStartupCwd();
   const terminal = pty.spawn(SHELL, shellSpawnArgs(), {
     name: 'xterm-256color',
     cols,
     rows,
-    cwd: defaultStartupCwd(),
-    env: { ...process.env, SHELL, TERM: 'xterm-256color', COLORTERM: 'truecolor' }
+    cwd: startupCwd,
+    env: { ...sanitizePtyEnv(process.env), SHELL, TERM: 'xterm-256color', COLORTERM: 'truecolor' }
   });
 
   state.terminals.set(id, terminal);
-  state.metadataStates.set(id, { cwd: null, cwdSource: null, cwdCheckedAt: 0, commandStartedAt: null, commandName: null, shellPath: SHELL });
+  state.activeSessionId ??= id;
+  state.metadataStates.set(id, { cwd: null, startupCwd, cwdSource: null, cwdCheckedAt: 0, commandStartedAt: null, commandName: null, shellPath: SHELL });
 
   terminal.onData((data) => pushEvent(state.ws, 'terminal:data', { sessionId: id, data }));
   terminal.onExit(({ exitCode, signal }) => {
@@ -488,10 +457,18 @@ async function handleTerminalStart(state, args) {
   return { started: true, sessionId: id, pid: terminal.pid, shell: SHELL, shellName: shellDisplayName(SHELL) };
 }
 
+function activeProjectCwd(state, sessionId) {
+  const terminal = state.terminals.get(validSessionId(sessionId));
+  if (!terminal || state.activeSessionId !== sessionId) throw Error('Brak aktywnej sesji terminala.');
+  return trustedProjectCwd(terminal, state.metadataStates.get(sessionId)?.startupCwd);
+}
+
 // api:method -> handler(state, args). Handlers that don't need a reply
 // (write/resize/close/setActive/stop/cancel/reset — the "send"-style calls
 // in src/preload.js) still just return a value here; the client only awaits
 // them when it sent a request `id` in the first place, see web-preload.js.
+const workspaceProjects = createWorkspaceProjects();
+
 const HANDLERS = {
   'terminalApi:start': (state, args) => handleTerminalStart(state, args),
   'terminalApi:write': (state, [sessionId, data]) => {
@@ -510,7 +487,9 @@ const HANDLERS = {
   },
   'terminalApi:setActive': (state, [sessionId]) => {
     const id = validSessionId(sessionId);
-    if (id && state.terminals.has(id)) state.activeSessionId = id;
+    if (!id || !state.terminals.has(id) || state.activeSessionId === id) return;
+    state.projectSearch.cancel();
+    state.activeSessionId = id;
   },
   'terminalApi:reportCwd': (state, [sessionId, cwd]) => {
     const id = validSessionId(sessionId);
@@ -531,6 +510,45 @@ const HANDLERS = {
     state.monitoringTimer = null;
   },
 
+  ...Object.fromEntries(['status', 'diff'].map(method => ['gitApi:' + method, (state, [sessionId, file, cached]) => {
+    const id = validSessionId(sessionId);
+    if (!id || !state.terminals.has(id)) throw Error('Invalid terminal session ID.');
+    const meta = state.metadataStates.get(id);
+    return require('../main/git-status')[method](meta?.processCwd || meta?.cwd, file, cached);
+  }])),
+  ...Object.fromEntries(['stage', 'unstage'].map(method => ['gitApi:' + method, (state, [sessionId, file]) => {
+    const id = validSessionId(sessionId);
+    if (!id || !state.terminals.has(id)) throw Error('Invalid terminal session ID.');
+    const meta = state.metadataStates.get(id);
+    return require('../main/git-status')[method](meta?.processCwd || meta?.cwd, file);
+  }])),
+  'gitApi:commitPreview': (state, [sessionId]) => {
+    const id = validSessionId(sessionId);
+    if (!id || !state.terminals.has(id)) throw Error('Invalid terminal session ID.');
+    const meta = state.metadataStates.get(id);
+    return require('../main/git-status').commitPreview(meta?.processCwd || meta?.cwd);
+  },
+  'gitApi:commit': (state, [sessionId, message]) => {
+    const id = validSessionId(sessionId);
+    if (!id || !state.terminals.has(id)) throw Error('Invalid terminal session ID.');
+    const meta = state.metadataStates.get(id);
+    return require('../main/git-status').commit(meta?.processCwd || meta?.cwd, message);
+  },
+  // Remote Git needs the session's own `ssh <alias>` process, which the web
+  // server cannot inspect; the renderer hides the view behind gitRemote: false.
+  ...Object.fromEntries(['remote', 'remoteStatus', 'remoteDiff'].map(method => ['gitApi:' + method, () => {
+    throw Error('Zdalny Source Control wymaga aplikacji na macOS.');
+  }])),
+  'searchApi:project': (state, [sessionId, query, options]) => (
+    state.projectSearch.search(activeProjectCwd(state, sessionId), query, options, sessionId)
+  ),
+  'searchApi:preview': (state, [sessionId, id, file]) => (
+    state.projectSearch.preview(activeProjectCwd(state, sessionId), sessionId, id, file)
+  ),
+  'searchApi:cancel': (state) => {
+    state.projectSearch.cancel();
+    return { status: 'ok' };
+  },
   'filesApi:list': (state, args) => handleFilesList(state, args),
   'filesApi:preview': (state, [filePath]) => previewImageFile(filePath, state.imagePreviewCache, defaultImagePreviewEncode),
   // No shell.openPath/showItemInFolder outside Electron — gated client-side
@@ -551,37 +569,38 @@ const HANDLERS = {
   'filesApi:chooseDirectory': () => ({ status: 'cancelled' }),
   'filesApi:confirm': () => ({ confirmed: false }),
   'filesApi:unwatch': (state) => disposeFileWatcher(state),
+  // Obszary robocze: tworzenie/klonowanie działa też w podglądzie WWW, ale
+  // natywny wybór folderu nie — renderer pokazuje wtedy pole na ścieżkę.
+  'projectsApi:defaultLocation': () => workspaceProjects.defaultLocation(),
+  'projectsApi:chooseDirectory': () => ({ status: 'cancelled' }),
+  'projectsApi:inspect': (_state, [input]) => workspaceProjects.inspect(input?.root),
+  'projectsApi:create': (_state, [input]) => workspaceProjects.create(input || {}),
+  'projectsApi:clone': (_state, [input]) => workspaceProjects.clone(input || {}),
 
   'themesApi:listCustom': () => readCustomThemes(THEMES_DIR),
+  'sshApi:listHosts': () => ({ status: 'ok', hosts: listSshHosts() }),
 
   'settingsApi:get': () => configStore.getPublic(),
+  'appApi:getVersion': () => appVersion,
   'settingsApi:update': (state, [patch]) => {
     const updated = configStore.update(patch);
     configureCloudProviders(configStore, providerRegistry);
     return updated;
   },
 
-  'assistantApi:listModels': (state, [provider]) => {
+  'settingsApi:listModels': (state, [provider]) => {
     const config = configureCloudProviders(configStore, providerRegistry);
     requireConfiguredCloudProvider(provider, config);
     return providerRegistry.listModels(provider);
   },
-  'assistantApi:testProvider': async (state, [providerId]) => {
+  'settingsApi:testProvider': async (state, [providerId]) => {
     const config = configureCloudProviders(configStore, providerRegistry);
     requireConfiguredCloudProvider(providerId, config);
     const provider = providerRegistry.get(providerId);
     if (typeof provider.testConnection === 'function') return provider.testConnection();
     const models = await provider.listModels();
     return { ok: true, modelCount: models.length };
-  },
-  'assistantApi:start': (state, args) => handleAssistantStart(state, args),
-  'assistantApi:cancel': (state, [requestId]) => {
-    if (typeof requestId === 'string') state.assistantRequests.get(requestId)?.abort();
-  },
-  'assistantApi:reset': (state, [conversationId]) => {
-    if (typeof conversationId === 'string') assistantService.resetConversation(conversationId);
-  },
-  'assistantApi:openSource': () => ({ opened: false })
+  }
 };
 
 wss.on('connection', (ws) => {

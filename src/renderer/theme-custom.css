@@ -1,0 +1,289 @@
+/* Runtime appearance layer. Values come from theme.js (config.json or a JSON
+   preset); this file contains only composition and component polish. Loaded
+   last so hard-coded legacy Tron/Signal values cannot defeat user settings. */
+:root {
+  --panel-color: #061116;
+  --border-color: var(--cyan);
+  --control-height: 30px;
+  --ui-font-size: 13px;
+  --ui-font-weight: 500;
+  --density: 1;
+  --shell-padding: 14px;
+  --workspace-gap: 14px;
+  --panel-glow:
+    0 0 calc(9px * var(--glow-strength)) rgb(var(--cyan-rgb) / calc(.18 * var(--glow-strength))),
+    inset 0 0 calc(7px * var(--glow-strength)) rgb(var(--cyan-rgb) / calc(.055 * var(--glow-strength)));
+  --glow-title:
+    0 0 calc(3px * var(--glow-strength)) rgb(var(--cyan-bright-rgb) / calc(.55 * var(--glow-strength))),
+    0 0 calc(9px * var(--glow-strength)) rgb(var(--cyan-rgb) / calc(.18 * var(--glow-strength)));
+  --glow-label: 0 0 calc(4px * var(--glow-strength)) rgb(var(--cyan-dim-rgb) / calc(.24 * var(--glow-strength)));
+}
+
+[data-theme-style="signal"] {
+  --panel-color: var(--s-surface);
+  --border-color: var(--s-border);
+}
+
+[data-theme-style] body {
+  padding: var(--shell-padding);
+  font-size: var(--ui-font-size);
+  font-weight: var(--ui-font-weight);
+}
+
+[data-theme-style] .app-shell {
+  height: calc(100dvh - (2 * var(--shell-padding)));
+  row-gap: calc(12px * var(--density));
+}
+
+[data-theme-style] .workspace { gap: var(--workspace-gap); }
+.space-sm { gap: calc(8px * var(--density)); }
+
+/* Opacity is applied to the surface, never to the whole element: text and
+   controls therefore keep their contrast at every transparency setting. */
+[data-theme-style] .panel.hud-frame {
+  border: var(--panel-border);
+  border-radius: var(--radius-panel);
+  background-color: var(--surface-panel);
+  box-shadow: var(--panel-glow);
+}
+[data-theme-style] .terminal-panel.panel.hud-frame,
+[data-theme-style] .settings-panel.panel.hud-frame {
+  border-radius: var(--radius-panel);
+}
+[data-theme-style] .terminal-panel.panel.hud-frame {
+  background: var(--surface-panel);
+}
+[data-theme-style] .files-panel {
+  border-radius: var(--radius-panel);
+}
+
+[data-fx-grid="false"] body { background-image: none; }
+[data-theme-style="signal"][data-fx-grid="true"] body {
+  background-image:
+    linear-gradient(color-mix(in srgb, var(--s-border) 32%, transparent) 1px, transparent 1px),
+    linear-gradient(90deg, color-mix(in srgb, var(--s-border) 32%, transparent) 1px, transparent 1px);
+  background-size: 40px 40px;
+}
+[data-fx-brackets="false"] .hud-frame { background-image: none; }
+[data-fx-vignette="false"] .vignette { display: none; }
+[data-fx-vignette="true"] .vignette { display: block; }
+[data-fx-scanlines="false"] .scanlines { display: none; }
+[data-fx-scanlines="true"] body.scanlines-on .scanlines { display: block; }
+
+/* One radius and one control height across every major component family. */
+[data-theme-style] :is(.top-action, .icon-action, .text-action, .view-mode-btn, .process-sort-btn,
+  .status-chip, .primary-action, .subscription-badge, .theme-size, .wt-btn) {
+  min-height: var(--control-height);
+  border-radius: var(--radius-control);
+}
+[data-theme-style] :is(.hud-select, .hud-input, .tty-rename-input, .file-filter__input,
+  .workspace-credentials input, .wt-dialog input, .wt-dialog select, .wt-dialog textarea) {
+  border-radius: var(--radius-control);
+}
+[data-theme-style] :is(.settings-panel, .command-palette, .search-panel, .subscription-dialog,
+  .workspace-conversation-dialog, .wt-dialog, .file-preview) {
+  border-radius: var(--radius-panel);
+}
+[data-theme-style] :is(.theme-preview, .file-image-preview, .workspace-add-menu, .tty-rename-popover) {
+  border-radius: var(--radius-control);
+}
+
+/* Letterspacing and case are design tokens, not an accidental inheritance of
+   the original sci-fi HUD. Signal defaults to original case and zero tracking. */
+[data-theme-style] :is(.hud-label, .field-label, .file-statusbar, .theme-note) {
+  letter-spacing: var(--label-tracking);
+}
+[data-theme-style] .hud-title { letter-spacing: var(--hud-title-spacing); }
+[data-label-case="original"] :is(.hud-label, .hud-title, .field-label) { text-transform: none; }
+[data-label-case="uppercase"] :is(.hud-label, .hud-title, .field-label) { text-transform: uppercase; }
+
+/* Signal: calm, readable defaults. The old 8–10 px micro-labels and 23 px
+   buttons are deliberately overridden instead of merely swapping the font. */
+[data-theme-style="signal"] :is(.top-action, .icon-action, .text-action,
+  .view-mode-btn, .process-sort-btn, .status-chip, .primary-action) {
+  padding: 5px 11px;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 550;
+  line-height: 1.25;
+}
+[data-theme-style="signal"] .top-hud__content { padding-inline: 14px; }
+[data-theme-style="signal"] .brand-lockup .hud-title {
+  font-size: 13px;
+  font-weight: 680;
+}
+[data-theme-style="signal"] .brand-lockup .hud-label,
+[data-theme-style="signal"] .session-telemetry,
+[data-theme-style="signal"] .shell-status,
+[data-theme-style="signal"] .bottom-hud .hud-label {
+  font-size: 11px;
+  letter-spacing: var(--label-tracking);
+}
+[data-theme-style="signal"] .app-version { font-size: 11px; }
+[data-theme-style="signal"] .terminal-heading { padding: 7px 9px; }
+[data-theme-style="signal"] :is(.tty-tab, .tty-pane-chip) {
+  min-height: 29px;
+  min-height: var(--control-height);
+  padding: 4px 9px;
+  border-radius: var(--radius-control);
+  font: 500 12px/1.35 var(--font-ui);
+}
+[data-theme-style="signal"] #filesPanel :is(.view-mode-btn, #filesClose, .status-chip) {
+  min-height: var(--control-height);
+  padding: 4px 10px;
+  border-radius: var(--radius-control);
+  font: 550 12px/1.3 var(--font-ui);
+}
+[data-theme-style="signal"] #filesSectionTitle,
+[data-theme-style="signal"] .files-panel .file-section-heading h2 {
+  font: 650 13px/1.35 var(--font-display);
+  letter-spacing: var(--hud-title-spacing);
+}
+[data-theme-style="signal"] .file-heading-meta,
+[data-theme-style="signal"] .file-statusbar,
+[data-theme-style="signal"] .file-browser__cwd {
+  font-size: 11px;
+  line-height: 1.4;
+}
+[data-theme-style="signal"] .file-row {
+  padding: 5px 6px;
+  border-radius: calc(var(--radius-control) * .65);
+  font-size: 12px;
+  line-height: 1.4;
+}
+[data-theme-style="signal"] .file-marker { font-size: 9px; }
+[data-theme-style="signal"] .file-toolbar { padding-top: 12px; }
+[data-theme-style="signal"] .workspace-add-menu button:not([hidden]) {
+  min-height: 34px;
+  font: 500 12px/1.35 var(--font-ui);
+}
+
+/* SETTINGS / Wygląd ------------------------------------------------------ */
+[data-theme-style] .theme-grid {
+  grid-template-columns: minmax(140px, 32%) minmax(0, 1fr);
+}
+[data-theme-style="signal"] .settings-panel.panel.hud-frame {
+  width: min(780px, 100%);
+}
+.theme-section .field-label {
+  font-size: 11px;
+  line-height: 1.35;
+}
+.theme-subheading {
+  margin: 18px 0 10px;
+  color: var(--text-secondary);
+  font: 600 11px/1.3 var(--font-ui);
+  letter-spacing: var(--label-tracking);
+  text-transform: uppercase;
+}
+.theme-subheading:first-of-type { margin-top: 0; }
+.theme-range {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 48px;
+  align-items: center;
+  gap: 10px;
+}
+.theme-range input[type="range"] {
+  width: 100%;
+  min-width: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.theme-range output {
+  color: var(--text-primary);
+  font: 500 11px/1 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.theme-toggle-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 14px;
+}
+.theme-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+  color: var(--text-primary);
+  font: 500 12px/1.3 var(--font-ui);
+  cursor: pointer;
+}
+.theme-toggle input { accent-color: var(--accent); }
+.theme-config-note {
+  margin: 12px 0 0;
+  color: var(--text-secondary);
+  font: 11px/1.5 var(--font-mono);
+}
+.theme-preview { border-radius: var(--radius-control); }
+.theme-preview__hud {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: -2px -3px 12px;
+  padding: 9px 10px;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-control);
+  background: var(--surface-panel);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+}
+.theme-preview__hud > span {
+  color: var(--text-secondary);
+  font-size: 10px;
+  letter-spacing: var(--label-tracking);
+}
+.theme-preview__hud > strong { font-family: var(--font-display); font-size: 12px; }
+.theme-preview__hud > button {
+  min-height: 26px;
+  margin-left: auto;
+  padding: 3px 9px;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-control);
+  background: var(--surface-active);
+  color: var(--text-primary);
+  font: 550 11px var(--font-ui);
+}
+.theme-footer .theme-note { max-width: 60%; }
+
+@media (max-width: 620px) {
+  .theme-toggle-grid { grid-template-columns: 1fr; }
+  .theme-preview__hud > span { display: none; }
+}
+
+/* Use the workspace UI face for telemetry, with stable columns during sampling. */
+[data-theme-style="signal"] #systemGroup {
+  --font-mono: var(--font-ui);
+  --font-hud-label: var(--font-ui);
+  --font-hud: var(--font-ui);
+  font-family: var(--font-ui);
+  font-variant-numeric: tabular-nums;
+}
+[data-theme-style="signal"] #systemGroup .column-clock {
+  font: 550 30px/1.05 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+}
+[data-theme-style="signal"] #systemGroup .hud-title {
+  font: 650 13px/1.25 var(--font-ui);
+}
+[data-theme-style="signal"] #systemGroup .hud-label {
+  font-family: var(--font-ui);
+  font-size: 10px;
+  letter-spacing: .02em;
+}
+[data-theme-style="signal"] #systemGroup .metric-value {
+  font: 550 20px/1.15 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+}
+[data-theme-style="signal"] #systemGroup :is(.metric-value--small, .network-status-item strong, .memory-amount) {
+  font: 550 12px/1.25 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+}
+[data-theme-style="signal"] #systemGroup .process-row {
+  font: 500 11px/1.25 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+}
+[data-theme-style="signal"] #systemGroup .process-sort-btn {
+  font-size: 10px;
+  padding-inline: 5px;
+}

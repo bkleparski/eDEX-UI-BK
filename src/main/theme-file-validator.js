@@ -15,6 +15,65 @@ const MAX_NAME_LENGTH = 32;
 const SAFE_NAME_PATTERN = /^[\p{L}\p{N} .,'_-]+$/u;
 const CUSTOM_THEME_ID_PREFIX = 'CUSTOM:';
 
+const APPEARANCE_ENUMS = Object.freeze({
+  style: ['tron', 'signal'],
+  mode: ['dark', 'light'],
+  uiFont: ['mona', 'chakra', 'orbitron'],
+  proseFont: ['mona', 'chakra'],
+  displayFont: ['mona', 'chakra', 'orbitron'],
+  codeFont: ['geist', 'neon', 'argon', 'xenon', 'krypton', 'jetbrains', 'fira', 'plex'],
+  terminalFont: ['geist', 'neon', 'argon', 'xenon', 'krypton', 'jetbrains', 'fira', 'plex'],
+  density: ['compact', 'comfortable', 'spacious'],
+  labelCase: ['uppercase', 'original']
+});
+const APPEARANCE_RANGES = Object.freeze({
+  terminalFontSize: [11, 16],
+  uiFontSize: [11, 18],
+  uiFontWeight: [400, 700],
+  panelRadius: [0, 24],
+  controlRadius: [0, 16],
+  controlHeight: [26, 42],
+  panelOpacity: [10, 100],
+  borderOpacity: [0, 100],
+  glowStrength: [0, 100],
+  labelSpacing: [0, 20],
+  titleSpacing: [0, 30],
+  shellPadding: [0, 24],
+  workspaceGap: [0, 24]
+});
+const APPEARANCE_FLAGS = Object.freeze(['grid', 'brackets', 'vignette', 'scanlines']);
+
+// Shared by config.json and userData/themes/*.json. Unknown keys are dropped,
+// numeric values are clamped and malformed optional fields simply fall back to
+// the active preset in the renderer. This keeps hand-edited JSON useful without
+// allowing arbitrary CSS or unexpected values into the UI.
+function normalizeAppearance(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const result = {};
+  for (const [key, choices] of Object.entries(APPEARANCE_ENUMS)) {
+    if (choices.includes(value[key])) result[key] = value[key];
+  }
+  for (const key of ['accent', 'terminalColor']) {
+    if (typeof value[key] === 'string' && value[key].length > 0 && value[key].length <= 64) {
+      result[key] = value[key];
+    }
+  }
+  for (const [key, [minimum, maximum]] of Object.entries(APPEARANCE_RANGES)) {
+    const numeric = Number(value[key]);
+    if (value[key] !== '' && Number.isFinite(numeric)) {
+      result[key] = Math.round(Math.min(maximum, Math.max(minimum, numeric)));
+    }
+  }
+  for (const key of APPEARANCE_FLAGS) {
+    if (typeof value[key] === 'boolean') result[key] = value[key];
+  }
+  if ([1_000, 10_000, 50_000, 100_000].includes(Number(value.terminalScrollback))) {
+    result.terminalScrollback = Number(value.terminalScrollback);
+  }
+  if (typeof value.clipboardWrite === 'boolean') result.clipboardWrite = value.clipboardWrite;
+  return result;
+}
+
 function isRgbTriplet(value) {
   return Array.isArray(value) && value.length === 3
     && value.every((channel) => Number.isInteger(channel) && channel >= 0 && channel <= 255);
@@ -56,7 +115,7 @@ function validateThemeFile(data) {
     terminalColor = { foreground: rgbColor(source.foreground), cursor: rgbColor(source.cursor) };
   }
 
-  return {
+  const result = {
     name,
     tokens: {
       '--cyan': rgbColor(accent.cyan),
@@ -71,6 +130,12 @@ function validateThemeFile(data) {
     // custom theme author to specify two colour pairs for one look.
     terminalColor: terminalColor || { foreground: rgbColor(accent.cyan), cursor: rgbColor(accent.cyanBright) }
   };
+  if (data.appearance !== undefined) {
+    const appearance = normalizeAppearance(data.appearance);
+    if (!appearance) return null;
+    result.appearance = appearance;
+  }
+  return result;
 }
 
 module.exports = {
@@ -78,5 +143,6 @@ module.exports = {
   MAX_NAME_LENGTH,
   SAFE_NAME_PATTERN,
   isRgbTriplet,
+  normalizeAppearance,
   validateThemeFile
 };

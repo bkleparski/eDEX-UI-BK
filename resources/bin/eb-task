@@ -1,0 +1,21 @@
+#!/bin/sh
+set -eu
+
+script=$0
+while [ -L "$script" ]; do
+  target=$(/usr/bin/readlink "$script")
+  case "$target" in
+    /*) script=$target ;;
+    *) script="$(/usr/bin/dirname "$script")/$target" ;;
+  esac
+done
+bin=$(CDPATH= cd -- "$(/usr/bin/dirname "$script")" && pwd -P)
+resources=$(/usr/bin/dirname "$bin")
+mac_runtime="$resources/../MacOS/EBARTNET-UI"
+if [ -x "$mac_runtime" ] && [ -f "$resources/app.asar" ]; then
+  exec /usr/bin/env ELECTRON_RUN_AS_NODE=1 "$mac_runtime" "$resources/app.asar/src/main/windows-tasks/cli.js" "$@"
+fi
+if [ -n "${EDEX_TASK_ELECTRON:-}" ]; then
+  exec /usr/bin/env ELECTRON_RUN_AS_NODE=1 "$EDEX_TASK_ELECTRON" "$resources/../src/main/windows-tasks/cli.js" "$@"
+fi
+exec node "$resources/../src/main/windows-tasks/cli.js" "$@"

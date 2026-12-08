@@ -3,11 +3,11 @@
 /* exported
   PASTE_PREVIEW_LINES, beginSplitterDrag, beginTTYRename, closeActivePane, closeTTYSession,
   closeTerminalSearch, commitTTYRename, confirmPasteWarning, createPaneChip, createSplitter,
-  enterPaneZoom, exitPaneZoom, focusPaneInDirection, getTerminalSearchSessionId,
+  enterPaneZoom, exitPaneZoom, focusPaneInDirection, getPasteWarningSessionId, getTerminalSearchSessionId,
   getTtyContextSessionId, getTtyRenameSessionId, getZoomedSessionId,
   handleTerminalPasteCapture, hidePasteWarning, hideTTYContextMenu, hideTTYRename,
   initializePasteWarning, initializeTTYContextMenu, initializeTerminalSearch,
-  openTerminalSearch, paneLabel, paneZoomPath, pasteWarningSessionId, pasteWarningText,
+  openTerminalSearch, paneLabel, paneZoomPath, pasteClipboardImage, pasteWarningSessionId, pasteWarningText,
   positionTTYOverlay, positionTerminalSearchBar, removePaneContainer, renderPaneChips,
   renderTabLabel, renderTerminalTabLabel, resetTTYName, runTerminalSearch, showPasteWarning,
   showTTYContextMenu, splitActivePane, splitPaneContainer, terminalSearchDecorations,
@@ -19,9 +19,10 @@ let terminalSearchSessionId = null;
 let zoomedSessionId = null;
 let ttyContextSessionId = null;
 let ttyRenameSessionId = null;
+let ttyRenameScope = null;
 
-// Minimal read accessors for renderer.js core (switchTerminalSession /
-// handleTerminalExit need to know these without owning them).
+// Minimal read accessors for tabs.js (switchTerminalSession / handleTerminalExit
+// need to know these without owning them).
 function getTerminalSearchSessionId() {
   return terminalSearchSessionId;
 }
@@ -113,6 +114,29 @@ function removePaneContainer(container) {
   parent.replaceWith(survivor);
 }
 
+// Moving a pane reuses the same two layout operations as closing and
+// splitting: detach (and collapse the source split) then attach next to the
+// target pane. The container — and therefore the live xterm/PTY — survives.
+(() => {
+  window.paneLayoutApi = Object.freeze({
+    canSplit(target, direction) {
+      function measure(node) {
+        if (node === target) return direction === 'row' ? [2, 1] : [1, 2];
+        if (!node.classList.contains('terminal-split')) return [1, 1];
+        const [aw, ah] = measure(node.firstElementChild);
+        const [bw, bh] = measure(node.lastElementChild);
+        return node.dataset.direction === 'row' ? [aw + bw, Math.max(ah, bh)] : [Math.max(aw, bw), ah + bh];
+      }
+      let root = target;
+      while (root.parentElement?.classList.contains('terminal-split')) root = root.parentElement;
+      const [width, height] = measure(root);
+      return width <= 4 && height <= 3;
+    },
+    detach(container) { removePaneContainer(container); },
+    attach(target, container, direction) { splitPaneContainer(target, container, direction); }
+  });
+})();
+
 // Search highlights are painted in the theme's accent, matching the HUD
 // chrome rather than the terminal's own (independently chosen) text color —
 // decorations need plain #RRGGBB, so read the resolved custom properties.
@@ -137,7 +161,7 @@ function terminalSearchOptions(extra = {}) {
 }
 
 function positionTerminalSearchBar() {
-  const session = terminalSessions.get(terminalSearchSessionId);
+  const session = window.tabsApi.sessions.get(terminalSearchSessionId);
   const bar = document.getElementById('terminalSearchBar');
   if (!session || !session.container.isConnected) return;
   const rect = session.container.getBoundingClientRect();
@@ -154,7 +178,7 @@ function updateTerminalSearchCount(resultIndex, resultCount) {
 }
 
 function runTerminalSearch(direction = 'next', extra = {}) {
-  const session = terminalSessions.get(terminalSearchSessionId);
+  const session = window.tabsApi.sessions.get(terminalSearchSessionId);
   const input = document.getElementById('terminalSearchInput');
   if (!session) return;
   const term = input.value;
@@ -168,12 +192,12 @@ function runTerminalSearch(direction = 'next', extra = {}) {
 }
 
 // One shared bar bound to whichever pane was active when it opened — switching
-// panes closes it (see switchTerminalSession/handleTerminalExit) rather than
+// panes closes it (see tabs.js switchTerminalSession/handleTerminalExit) rather than
 // tracking per-pane state, which keeps this simple like iTerm2's own find bar.
 function openTerminalSearch() {
-  const session = terminalSessions.get(activeSessionId);
+  const session = window.tabsApi.activeSession();
   if (!session) return;
-  terminalSearchSessionId = activeSessionId;
+  terminalSearchSessionId = window.tabsApi.activeSessionId;
   const bar = document.getElementById('terminalSearchBar');
   bar.hidden = false;
   bar.setAttribute('aria-hidden', 'false');
@@ -190,7 +214,7 @@ function closeTerminalSearch({ refocusTerminal = true } = {}) {
   bar.hidden = true;
   bar.setAttribute('aria-hidden', 'true');
   bar.classList.remove('is-empty');
-  terminalSessions.get(terminalSearchSessionId)?.searchAddon.clearDecorations();
+  window.tabsApi.sessions.get(terminalSearchSessionId)?.searchAddon.clearDecorations();
   terminalSearchSessionId = null;
   if (refocusTerminal) focusTerminal();
 }
@@ -220,6 +244,10 @@ const PASTE_PREVIEW_LINES = 5;
 let pasteWarningSessionId = null;
 let pasteWarningText = '';
 
+function getPasteWarningSessionId() {
+  return pasteWarningSessionId;
+}
+
 function showPasteWarning(session, text) {
   pasteWarningSessionId = session.id;
   pasteWarningText = text;
@@ -237,21 +265,46 @@ function showPasteWarning(session, text) {
   document.getElementById('pasteWarningCancel').focus();
 }
 
-function hidePasteWarning() {
+function hidePasteWarning(options = {}) {
   const popover = document.getElementById('pasteWarningPopover');
   if (popover.hidden) return;
   popover.hidden = true;
   popover.setAttribute('aria-hidden', 'true');
   pasteWarningSessionId = null;
   pasteWarningText = '';
-  focusTerminal();
+  if (options?.refocusTerminal !== false) focusTerminal();
 }
 
 function confirmPasteWarning() {
-  const session = terminalSessions.get(pasteWarningSessionId);
+  const session = window.tabsApi.sessions.get(pasteWarningSessionId);
   const text = pasteWarningText;
   hidePasteWarning();
   session?.terminal.paste(text);
+}
+
+async function pasteClipboardImage(session) {
+  if (!session?.online || typeof window.clipboardApi?.saveImage !== 'function') return;
+  try {
+    const result = await window.clipboardApi.saveImage();
+    if (result?.status === 'ok' && result.filePath) {
+      const payload = `${quoteShellPath(result.filePath)} `;
+      session.used = true;
+      window.terminalApi.write(session.id, payload);
+      const sizeKb = Math.max(1, Math.round((result.bytes || 0) / 1024));
+      showClipboardToast(`OBRAZ → ${result.fileName || 'paste.png'} (${sizeKb} KB)`);
+      session.terminal.focus();
+    } else if (result?.status === 'too-large') {
+      showClipboardToast('OBRAZ W SCHOWKU PRZEKRACZA LIMIT 20 MB', 'warn');
+    } else if (result?.status === 'unsupported') {
+      showClipboardToast('WKLEJANIE OBRAZÓW TYLKO W APLIKACJI DESKTOP', 'warn');
+    } else if (result?.status === 'empty') {
+      showClipboardToast('BRAK OBRAZU W SCHOWKU', 'warn');
+    } else if (result?.status === 'error') {
+      showClipboardToast('NIE UDAŁO SIĘ ZAPISAĆ OBRAZU ZE SCHOWKA', 'warn');
+    }
+  } catch {
+    showClipboardToast('NIE UDAŁO SIĘ ZAPISAĆ OBRAZU ZE SCHOWKA', 'warn');
+  }
 }
 
 // Only the terminal's own hidden textarea goes through this gate — anything
@@ -261,10 +314,22 @@ function confirmPasteWarning() {
 function handleTerminalPasteCapture(event) {
   const target = event.target;
   if (!target?.classList?.contains('xterm-helper-textarea')) return;
-  const session = [...terminalSessions.values()].find((candidate) => candidate.terminal.textarea === target);
+  const session = [...window.tabsApi.sessions.values()].find((candidate) => candidate.terminal.textarea === target);
   if (!session) return;
   const text = event.clipboardData?.getData('text/plain') ?? '';
-  if (!text) return;
+  if (!text) {
+    const items = Array.from(event.clipboardData?.items || []);
+    const types = Array.from(event.clipboardData?.types || []);
+    const hasImageItem = items.some((item) => typeof item.type === 'string' && item.type.startsWith('image/'));
+    const hasImageType = types.some((type) => type.startsWith('image/'));
+    const hasNonImageFile = items.some((item) => item.kind === 'file' && item.type && !item.type.startsWith('image/'));
+    if ((hasImageItem || hasImageType) && !hasNonImageFile && typeof window.clipboardApi?.saveImage === 'function') {
+      event.preventDefault();
+      event.stopPropagation();
+      pasteClipboardImage(session);
+    }
+    return;
+  }
   event.preventDefault();
   event.stopPropagation();
   const lineCount = text.split(/\r\n|\r|\n/).length;
@@ -287,14 +352,14 @@ function initializePasteWarning() {
 // Geometric navigation beats tree walking here: it does the right thing for
 // any nesting depth, the same way ⌥⌘arrows behave in iTerm2.
 function focusPaneInDirection(direction) {
-  const current = terminalSessions.get(activeSessionId);
+  const current = window.tabsApi.activeSession();
   if (!current) return;
   const source = current.container.getBoundingClientRect();
   const sourceX = source.left + source.width / 2;
   const sourceY = source.top + source.height / 2;
   let best = null;
   let bestScore = Infinity;
-  for (const session of visibleSessions()) {
+  for (const session of window.tabsApi.visibleSessions()) {
     if (session === current) continue;
     const rect = session.container.getBoundingClientRect();
     const deltaX = rect.left + rect.width / 2 - sourceX;
@@ -311,7 +376,7 @@ function focusPaneInDirection(direction) {
     }
   }
   if (!best) return;
-  switchTerminalSession(best.id);
+  window.tabsApi.switchSession(best.id);
   document.body.dataset.paneNavigationCount = String((Number(document.body.dataset.paneNavigationCount) || 0) + 1);
 }
 
@@ -328,12 +393,12 @@ function paneZoomPath(container, tabView) {
 
 function toggleActivePaneZoom() {
   if (zoomedSessionId) exitPaneZoom();
-  else enterPaneZoom(activeSessionId);
+  else enterPaneZoom(window.tabsApi.activeSessionId);
 }
 
 function enterPaneZoom(sessionId) {
-  const session = terminalSessions.get(sessionId);
-  const tab = session && terminalTabs.get(session.tabId);
+  const session = window.tabsApi.sessions.get(sessionId);
+  const tab = session && window.tabsApi.tabs.get(session.tabId);
   if (!session || !tab) return;
   zoomedSessionId = sessionId;
   for (const element of paneZoomPath(session.container, tab.view)) element.classList.add('is-zoom-path');
@@ -344,11 +409,11 @@ function enterPaneZoom(sessionId) {
 
 function exitPaneZoom() {
   if (!zoomedSessionId) return;
-  const session = terminalSessions.get(zoomedSessionId);
-  const tab = session && terminalTabs.get(session.tabId);
+  const session = window.tabsApi.sessions.get(zoomedSessionId);
+  const tab = session && window.tabsApi.tabs.get(session.tabId);
   zoomedSessionId = null;
   // The session (or its tab) may already be gone by the time this runs, e.g.
-  // when called from handleTerminalExit — the path elements went with it.
+  // when called from tabs.js handleTerminalExit — the path elements went with it.
   if (session && tab) {
     for (const element of paneZoomPath(session.container, tab.view)) element.classList.remove('is-zoom-path');
     tab.view.classList.remove('is-zoomed');
@@ -358,13 +423,31 @@ function exitPaneZoom() {
 }
 
 async function splitActivePane(direction) {
-  const session = terminalSessions.get(activeSessionId);
+  const session = window.tabsApi.activeSession();
   if (!session) return null;
-  return createTerminalSession({ tabId: session.tabId, splitFrom: session.id, direction });
+  let origin = session.container;
+  if (direction === 'cycle') {
+    // Each group starts with a row. Fill its right column, then its left.
+    // A completed group starts the next cycle inside the focused pane.
+    const row = origin.closest('.terminal-split[data-direction="row"]');
+    const left = row?.firstElementChild;
+    const right = row?.lastElementChild;
+    if (right?.matches('.terminal-instance')) {
+      origin = right;
+      direction = 'column';
+    } else if (left?.matches('.terminal-instance') && right.matches('.terminal-split[data-direction="column"]')) {
+      origin = left;
+      direction = 'column';
+    } else {
+      direction = 'row';
+    }
+  }
+  return createTerminalSession({ tabId: session.tabId, splitFrom: origin.dataset.sessionId,
+    initialCwd: session.lastCwd || window.tabsApi.library.active()?.root, direction });
 }
 
 function closeActivePane() {
-  if (activeSessionId) closeTTYSession(activeSessionId);
+  if (window.tabsApi.activeSessionId) closeTTYSession(window.tabsApi.activeSessionId);
 }
 
 function positionTTYOverlay(element, anchorX, anchorY, offset = 6) {
@@ -392,30 +475,60 @@ function hideTTYRename() {
   popover.hidden = true;
   popover.setAttribute('aria-hidden', 'true');
   ttyRenameSessionId = null;
+  ttyRenameScope = null;
   document.body.dataset.ttyRenameOpen = 'false';
 }
 
-function paneLabel(session) {
-  return session.manualName || session.autoContext || '~';
+function workerTooltip(session) {
+  return [session.herdrWorkerName, 'workspace ' + session.herdrWorkspaceId, 'panel ' + session.herdrPaneId]
+    .filter(Boolean).join(' · ');
 }
 
-// An unsplit tab carries the name itself; a split one hands the names over to
-// its pane chips and keeps only the number.
+function paneLabel(session) {
+  return window.herdrWorkerLabel?.(session)
+    || session.manualName || session.processAgent || session.titleAgent || session.autoContext || '~';
+}
+
+// The tab owns its manual name in either layout. Pane chips keep independent
+// names when the tab is split.
 function renderTabLabel(tabId) {
-  const tab = terminalTabs.get(tabId);
+  const tab = window.tabsApi.tabs.get(tabId);
   if (!tab) return;
-  const sessions = tabSessions(tabId);
-  const session = terminalSessions.get(tab.activePaneId) || sessions[0] || null;
+  const sessions = window.tabsApi.tabSessions(tabId);
+  const session = window.tabsApi.sessions.get(tab.activePaneId) || sessions[0] || null;
   const split = sessions.length > 1;
-  const context = session ? paneLabel(session) : '~';
+  const context = tab.manualName || (session ? paneLabel(session) : '~');
   const contextElement = tab.button.querySelector('.tty-context');
   contextElement.textContent = context;
-  contextElement.hidden = split;
+  contextElement.hidden = split && !tab.manualName && !session?.herdrPaneId;
+  let indicator = tab.button.querySelector('.agent-status');
+  const state = session?.agentState;
+  if (state) {
+    if (!indicator) {
+      indicator = document.createElement('span');
+      indicator.className = 'agent-status';
+      indicator.setAttribute('role', 'img');
+      tab.button.append(indicator);
+    }
+    indicator.dataset.state = state;
+    indicator.title = `Agent — ${window.agentStatusApi.labels[state]}`;
+    indicator.setAttribute('aria-label', indicator.title);
+  } else {
+    indicator?.remove();
+  }
   tab.button.dataset.context = context;
-  tab.button.dataset.manualName = session?.manualName || '';
+  tab.button.dataset.manualName = tab.manualName || '';
+  tab.button.dataset.herdrWorker = String(Boolean(session?.herdrPaneId));
   tab.button.dataset.sessionId = session?.id || '';
   tab.button.dataset.paneCount = String(sessions.length);
-  tab.button.title = session ? session.manualName || session.autoTitle || context : context;
+  tab.button.title = tab.manualName || (session?.herdrPaneId
+    ? workerTooltip(session)
+    : session ? session.manualName || session.processAgent || session.titleAgent || session.autoTitle || context : context);
+  if (tab.closeButton) {
+    tab.closeButton.hidden = split;
+    const padded = String(tab.number).padStart(2, '0');
+    tab.closeButton.setAttribute('aria-label', `Zamknij zakładkę ${padded} (${context})`);
+  }
   // Only an unsplit tab needs the marker on the tab button itself — a split
   // tab's own chip carries it instead (below).
   tab.button.classList.toggle('is-zoomed', !split && session?.id === zoomedSessionId);
@@ -424,10 +537,27 @@ function renderTabLabel(tabId) {
   // at within an otherwise-focused tab — the per-chip badge below pinpoints
   // which pane it actually is.
   tab.button.classList.toggle('has-notification', sessions.some((item) => item.completedCommandBadge));
+  for (const pane of sessions) {
+    const workerLabel = window.herdrWorkerLabel?.(pane);
+    if (pane.herdrHeading && pane.herdrHeadingLabel) {
+      pane.herdrHeading.hidden = !workerLabel;
+      pane.herdrHeadingLabel.textContent = workerLabel || '';
+      if (pane.herdrStatus) pane.herdrStatus.textContent = workerLabel
+        ? window.agentStatusApi?.labels[pane.agentState] || 'Połączony' : '';
+      pane.herdrHeading.title = pane.herdrPaneId
+        ? workerTooltip(pane)
+        : '';
+      pane.container.classList.toggle('has-herdr-heading', Boolean(workerLabel));
+      pane.container.classList.toggle('is-herdr-worker-active', pane.id === window.tabsApi.activeSessionId);
+    }
+  }
   renderPaneChips(tab, sessions, split);
 }
 
 function createPaneChip(sessionId) {
+  const group = document.createElement('span');
+  group.className = 'tty-pane-group';
+  group.dataset.sessionId = sessionId;
   const chip = document.createElement('button');
   chip.className = 'tty-pane-chip hud-label';
   chip.type = 'button';
@@ -439,20 +569,35 @@ function createPaneChip(sessionId) {
   const name = document.createElement('span');
   name.className = 'tty-pane-name';
   chip.append(branch, name);
-  chip.addEventListener('click', () => switchTerminalSession(sessionId));
+  chip.addEventListener('click', () => {
+    window.workbenchUi?.showTerminal();
+    window.tabsApi.switchSession(sessionId);
+  });
   chip.addEventListener('contextmenu', (event) => {
     event.preventDefault();
     event.stopPropagation();
     showTTYContextMenu(sessionId, event.clientX, event.clientY);
   });
-  return chip;
+  const close = document.createElement('button');
+  close.className = 'tty-pane-close';
+  close.type = 'button';
+  close.textContent = '×';
+  close.title = 'Zamknij panel';
+  close.setAttribute('aria-label', 'Zamknij panel terminala');
+  close.addEventListener('click', event => {
+    event.preventDefault();
+    event.stopPropagation();
+    closeTTYSession(sessionId);
+  });
+  group.append(chip, close);
+  return group;
 }
 
 // Chips are reused across metadata ticks — rebuilding them every second would
 // drop the focus ring mid-click.
 function renderPaneChips(tab, sessions, split) {
-  const existing = new Map([...tab.group.querySelectorAll('.tty-pane-chip')]
-    .map((chip) => [chip.dataset.sessionId, chip]));
+  const existing = new Map([...tab.group.querySelectorAll('.tty-pane-group')]
+    .map(group => [group.dataset.sessionId, group]));
   if (!split) {
     existing.forEach((chip) => chip.remove());
     sessions.forEach((session) => { session.chip = null; });
@@ -460,14 +605,19 @@ function renderPaneChips(tab, sessions, split) {
   }
   let previous = tab.button;
   for (const session of sessions) {
-    let chip = existing.get(session.id);
-    if (chip) existing.delete(session.id);
-    else chip = createPaneChip(session.id);
-    if (previous.nextElementSibling !== chip) previous.after(chip);
-    previous = chip;
+    let group = existing.get(session.id);
+    if (group) existing.delete(session.id);
+    else group = createPaneChip(session.id);
+    if (previous.nextElementSibling !== group) previous.after(group);
+    previous = group;
+    const chip = group.querySelector('.tty-pane-chip');
     const label = paneLabel(session);
     chip.querySelector('.tty-pane-name').textContent = label;
-    chip.title = session.manualName || session.autoTitle || label;
+    group.querySelector('.tty-pane-close').setAttribute('aria-label', 'Zamknij panel terminala ' + label);
+    chip.title = session.herdrPaneId
+      ? workerTooltip(session)
+      : session.manualName || session.processAgent || session.titleAgent || session.autoTitle || label;
+    chip.dataset.herdrWorker = String(Boolean(session.herdrPaneId));
     chip.dataset.manualName = session.manualName || '';
     chip.classList.toggle('is-active', session.id === tab.activePaneId);
     chip.classList.toggle('is-zoomed', session.id === zoomedSessionId);
@@ -482,14 +632,42 @@ function renderTerminalTabLabel(session) {
   if (session) renderTabLabel(session.tabId);
 }
 
-function showTTYContextMenu(sessionId, clientX, clientY) {
-  const session = terminalSessions.get(sessionId);
+function terminalMenuTargets(session, scope) {
+  const tabs = window.tabsApi;
+  const groups = scope === 'tab'
+    ? [...tabs.tabs.keys()].map(id => tabs.tabSessions(id))
+    : tabs.tabSessions(session.tabId).map(pane => [pane]);
+  const index = groups.findIndex(group => group.includes(session));
+  if (index < 0) return {};
+  const pristine = pane => pane.online && !pane.used && !pane.manualName && !pane.foregroundBusy
+    && !pane.herdrPaneId && !pane.processAgent && !pane.sshAlias;
+  const live = groups => groups.flat().filter(pane => !pane.closing);
+  return {
+    close: live([groups[index]]),
+    'close-others': live(groups.filter((_, n) => n !== index)),
+    'close-left': live(groups.slice(0, index)),
+    'close-right': live(groups.slice(index + 1)),
+    'close-unmodified': live(groups.filter(group => group.every(pristine)
+      && (scope !== 'tab' || !tabs.tabs.get(group[0]?.tabId)?.manualName))),
+    'close-all': live(groups)
+  };
+}
+
+function showTTYContextMenu(sessionId, clientX, clientY, scope = 'pane') {
+  const session = window.tabsApi.sessions.get(sessionId);
   if (!session || session.closing) return;
   hideTTYRename();
   const menu = document.getElementById('ttyContextMenu');
   const autoName = menu.querySelector('[data-action="auto-name"]');
   ttyContextSessionId = sessionId;
-  autoName.hidden = !session.manualName;
+  menu.dataset.scope = scope;
+  const tab = window.tabsApi.tabs.get(session.tabId);
+  autoName.hidden = scope === 'tab' ? !tab.manualName && !(window.tabsApi.tabSessions(tab.id).length === 1 && session.manualName) : !session.manualName;
+  menu.querySelector('[data-action="rename"]').textContent = scope === 'tab' ? 'Zmień nazwę karty…' : 'Zmień nazwę panelu…';
+  const targets = terminalMenuTargets(session, scope);
+  for (const [action, list] of Object.entries(targets)) {
+    menu.querySelector('[data-action="' + action + '"]').disabled = !list.length;
+  }
   menu.hidden = false;
   menu.setAttribute('aria-hidden', 'false');
   document.body.dataset.ttyContextMenuOpen = 'true';
@@ -498,15 +676,23 @@ function showTTYContextMenu(sessionId, clientX, clientY) {
   menu.querySelector('[data-action="rename"]').focus({ preventScroll: true });
 }
 
-function beginTTYRename(sessionId) {
-  const session = terminalSessions.get(sessionId);
+function beginTTYRename(sessionId, scope = 'pane') {
+  const session = window.tabsApi.sessions.get(sessionId);
   if (!session || session.closing) return;
+  const renameScope = scope === 'tab' ? 'tab' : 'pane';
+  const tab = window.tabsApi.tabs.get(session.tabId);
+  if (!tab) return;
   hideTTYContextMenu();
   ttyRenameSessionId = sessionId;
+  ttyRenameScope = renameScope;
   const popover = document.getElementById('ttyRenamePopover');
   const input = document.getElementById('ttyRenameInput');
-  const tabRect = (session.chip || session.tab).getBoundingClientRect();
-  input.value = (session.manualName || session.autoContext || '').slice(0, 24);
+  const anchor = renameScope === 'tab' ? tab.button : (session.chip || session.tab);
+  const tabRect = anchor.getBoundingClientRect();
+  const initialName = renameScope === 'tab'
+    ? tab.manualName || (window.tabsApi.tabSessions(tab.id).length === 1 ? session.manualName : null)
+    : session.manualName || session.processAgent || session.titleAgent || session.autoContext;
+  input.value = (initialName || '').slice(0, 24);
   popover.hidden = false;
   popover.setAttribute('aria-hidden', 'false');
   document.body.dataset.ttyRenameOpen = 'true';
@@ -516,27 +702,45 @@ function beginTTYRename(sessionId) {
 }
 
 function commitTTYRename() {
-  const session = terminalSessions.get(ttyRenameSessionId);
+  const session = window.tabsApi.sessions.get(ttyRenameSessionId);
   if (!session) {
     hideTTYRename();
     return;
   }
+  const scope = ttyRenameScope;
+  const tab = window.tabsApi.tabs.get(session.tabId);
   const input = document.getElementById('ttyRenameInput');
   const manualName = input.value.trim().replace(/\s+/g, ' ').slice(0, 24).trimEnd();
-  session.manualName = manualName || null;
+  if (scope === 'tab' && tab) {
+    tab.manualName = manualName || null;
+  } else {
+    session.manualName = manualName || null;
+  }
   renderTerminalTabLabel(session);
+  window.workspacesUi?.render();
+  window.tabsApi.saveNow();
   document.body.dataset.ttyRenameCount = String((Number(document.body.dataset.ttyRenameCount) || 0) + 1);
   document.body.dataset.ttyLastRenamedSession = session.id;
-  document.body.dataset.ttyLastManualName = session.manualName || '';
+  document.body.dataset.ttyLastRenamedScope = scope || 'pane';
+  document.body.dataset.ttyLastManualName = scope === 'tab' && tab
+    ? tab.manualName || '' : session.manualName || '';
   hideTTYRename();
   focusTerminal();
 }
 
-function resetTTYName(sessionId) {
-  const session = terminalSessions.get(sessionId);
+function resetTTYName(sessionId, scope = 'pane') {
+  const session = window.tabsApi.sessions.get(sessionId);
   if (!session) return;
-  session.manualName = null;
+  const tab = window.tabsApi.tabs.get(session.tabId);
+  if (scope === 'tab' && tab) {
+    tab.manualName = null;
+    if (window.tabsApi.tabSessions(tab.id).length === 1) session.manualName = null;
+  } else {
+    session.manualName = null;
+  }
   renderTerminalTabLabel(session);
+  window.workspacesUi?.render();
+  window.tabsApi.saveNow();
   document.body.dataset.ttyAutoNameResetCount = String(
     (Number(document.body.dataset.ttyAutoNameResetCount) || 0) + 1
   );
@@ -545,13 +749,18 @@ function resetTTYName(sessionId) {
 }
 
 function closeTTYSession(sessionId) {
-  const session = terminalSessions.get(sessionId);
+  const session = window.tabsApi.sessions.get(sessionId);
   if (!session || session.closing) return;
   session.closing = true;
   // Only the last pane takes its tab down with it, so keep the tab clickable
   // while siblings survive — the closing pane's own chip is what greys out.
-  if (tabSessions(session.tabId).length === 1) session.tab.disabled = true;
-  else if (session.chip) session.chip.disabled = true;
+  if (window.tabsApi.tabSessions(session.tabId).length === 1) {
+    session.tab.disabled = true;
+    const tab = window.tabsApi.tabs.get(session.tabId);
+    if (tab?.closeButton) tab.closeButton.disabled = true;
+  } else if (session.chip) {
+    session.chip.disabled = true;
+  }
   document.body.dataset.ttyContextCloseCount = String(
     (Number(document.body.dataset.ttyContextCloseCount) || 0) + 1
   );
@@ -559,6 +768,11 @@ function closeTTYSession(sessionId) {
   hideTTYContextMenu();
   hideTTYRename();
   window.terminalApi.close(sessionId);
+  // Gdy PTY jeszcze nie wystartował lub start zawiódł, main nie wyśle onExit —
+  // posprzątaj sesję od razu, żeby nie blokowała slotu z limitu MAX_SESSIONS.
+  if (!session.online || session.failed) {
+    window.tabsApi.handleExit(sessionId);
+  }
 }
 
 function initializeTTYContextMenu() {
@@ -569,9 +783,26 @@ function initializeTTYContextMenu() {
     const action = event.target.closest('[data-action]')?.dataset.action;
     const sessionId = ttyContextSessionId;
     if (!action || !sessionId) return;
-    if (action === 'rename') beginTTYRename(sessionId);
-    else if (action === 'auto-name') resetTTYName(sessionId);
-    else if (action === 'close') closeTTYSession(sessionId);
+    const session = window.tabsApi.sessions.get(sessionId);
+    if (!session || session.closing) return hideTTYContextMenu();
+    const scope = menu.dataset.scope;
+    if (action === 'rename') beginTTYRename(sessionId, scope);
+    else if (action === 'auto-name') resetTTYName(sessionId, scope);
+    else {
+      const targets = terminalMenuTargets(session, scope)[action] || [];
+      hideTTYContextMenu();
+      for (const pane of targets) closeTTYSession(pane.id);
+    }
+  });
+
+  menu.addEventListener('keydown', event => {
+    const items = [...menu.querySelectorAll('button:not([hidden]):enabled')];
+    const index = items.indexOf(document.activeElement);
+    const positions = { ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: items.length - 1 };
+    if (!Object.hasOwn(positions, event.key) || !items.length) return;
+    event.preventDefault();
+    event.stopPropagation();
+    items[(positions[event.key] + items.length) % items.length].focus();
   });
 
   input.addEventListener('keydown', (event) => {

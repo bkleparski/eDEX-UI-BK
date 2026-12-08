@@ -10,6 +10,31 @@ const os = require('node:os');
 const path = require('node:path');
 const { safeLabel } = require('./format-utils');
 
+const { processAgent } = require('../renderer/agent-names');
+const execFileAsync = require('node:util').promisify(execFile);
+
+async function foregroundAgent(info, terminal, state, now) {
+  const direct = processAgent(info.command);
+  const commandWrapper = process.platform === 'darwin' && /^(?:bash|sh)$/.test(info.name);
+  const runtime = /^(?:node|bun|python[0-9.]*|\d+\.\d+\..*)$/.test(info.name);
+  if (direct || !terminal.pid || !(commandWrapper || runtime)) {
+    state.agentProbe = null;
+    return direct;
+  }
+  if (state.agentProbe?.name === info.name && now - state.agentProbe.at < 1000) return state.agentProbe.agent;
+  let agent = null;
+  try {
+    const ps = async (pid, field) => (await execFileAsync('ps', ['-ww', '-p', String(pid), '-o', field + '='],
+      { timeout: 500, maxBuffer: 128 * 1024 })).stdout.trim();
+    const group = await ps(terminal.pid, 'tpgid');
+    if (group !== String(terminal.pid) && /^[1-9]\d*$/.test(group)) agent = processAgent(await ps(group, 'args')) || processAgent(await ps(group, 'comm'));
+  } catch {
+    // The foreground job may have exited between samples.
+  }
+  state.agentProbe = { name: info.name, at: now, agent };
+  return agent;
+}
+
 const SLOW_COMMAND_THRESHOLD_MS = 15_000;
 
 // A bare directory scan of PATH, no child process — used to find pwsh.exe
@@ -225,8 +250,43 @@ function reportTerminalCwd(state, value, now = Date.now()) {
   return true;
 }
 
+function readHerdrWorkerMetadata(state) {
+  const filePath = state?.herdrMetadataFile;
+  if (typeof filePath !== 'string') return {};
+  try {
+    const stat = fs.lstatSync(filePath);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 2_048
+        || (typeof process.getuid === 'function' && stat.uid !== process.getuid())
+        || (stat.mode & 0o077) !== 0) return {};
+    const value = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    const validId = id => typeof id === 'string' && id.length > 0 && id.length <= 256
+      && /^[a-zA-Z0-9._:-]+$/.test(id);
+    if (!validId(value?.herdrPaneId) || !validId(value?.herdrWorkspaceId)) return {};
+    const agentNames = ['Codex', 'Claude', 'Antigravity', 'Agy', 'Pi', 'OpenCode', 'Gemini',
+      'Aider', 'Cursor', 'Copilot', 'Kimi', 'Qwen', 'Goose', 'Amp'];
+    const displayName = typeof value.agentName === 'string'
+      && agentNames.find(name => name.toLowerCase() === value.agentName.toLowerCase());
+    return {
+      herdrPaneId: value.herdrPaneId,
+      herdrWorkspaceId: value.herdrWorkspaceId,
+      ...(validId(value.herdrMachineId) && { herdrMachineId: value.herdrMachineId }),
+      ...(typeof value.herdrHandoffToken === 'string'
+        && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value.herdrHandoffToken)
+        && { herdrHandoffToken: value.herdrHandoffToken }),
+      ...(typeof value.herdrAgentName === 'string' && /^worker-(?:[0-9a-z]|_[a-z]){1,12}$/.test(value.herdrAgentName)
+        && { herdrWorkerName: value.herdrAgentName }),
+      ...(value.state && { herdrAttached: value.state === 'attached' }),
+      ...(displayName && { herdrAgentName: displayName })
+    };
+  } catch {
+    return {};
+  }
+}
+
 async function collectTerminalMetadata(terminal, state, now, platform = process.platform) {
   const processInfo = processIdentity(terminal.process, { platform, shellPath: state.shellPath });
+  const agentName = await foregroundAgent(processInfo, terminal, state, now);
+  if (agentName) processInfo.idle = false;
   if (processInfo.idle && state.cwdSource !== 'osc7' && (!state.cwd || now - state.cwdCheckedAt >= 1_000)) {
     state.cwdCheckedAt = now;
     try {
@@ -234,14 +294,36 @@ async function collectTerminalMetadata(terminal, state, now, platform = process.
     } catch {
       // Preserve the last known directory if lsof is temporarily unavailable.
     }
+  } else if (processInfo.idle && state.cwdSource === 'osc7' && now - (state.processCwdCheckedAt || 0) >= 1_000) {
+    // OSC 7 steruje etykietą, ale pochodzi z niezaufanego outputu terminala.
+    // Katalog do zapisu sesji (restore) odpytujemy osobno z procesu PTY.
+    state.processCwdCheckedAt = now;
+    try {
+      state.processCwd = await terminalWorkingDirectory(terminal);
+    } catch {
+      // Zostaw ostatni znany katalog procesu.
+    }
   }
   const completedCommand = detectCompletedCommand(state, processInfo, now);
+  const herdrWorker = readHerdrWorkerMetadata(state);
+  if (herdrWorker.herdrHandoffToken) state.herdrHandoffToken = herdrWorker.herdrHandoffToken;
+  const { herdrHandoffToken, ...rendererWorkerMetadata } = herdrWorker;
+  if (rendererWorkerMetadata.herdrPaneId) state.herdrWorkerContext = {
+    ...rendererWorkerMetadata,
+    ...(herdrHandoffToken && { herdrHandoffToken })
+  };
 
   return {
+    agentName,
+    ...(rendererWorkerMetadata.herdrAttached !== false && !processInfo.idle && rendererWorkerMetadata),
+    shellIdle: platform !== 'win32' && processInfo.idle,
     processName: processInfo.name,
     command: processInfo.command,
     idle: processInfo.idle,
     cwd: state.cwd || null,
+    cwdSource: state.cwd ? (state.cwdSource || 'pty') : null,
+    // Katalog wolno zapisać do sesji tylko z procesu PTY, nigdy z OSC 7.
+    persistableCwd: state.cwdSource === 'osc7' ? (state.processCwd || null) : (state.cwd || null),
     // Idle with a known cwd shows the compacted path; idle with no cwd
     // (win32 today — see terminalWorkingDirectory above) falls back to the
     // process name, same as the non-idle case, instead of a misleading '~'.
@@ -278,6 +360,7 @@ module.exports = {
   terminalWorkingDirectory,
   processIdentity,
   compactWorkingDirectory,
+  readHerdrWorkerMetadata,
   detectCompletedCommand,
   collectTerminalMetadata,
   sanitizeReportedCwd,

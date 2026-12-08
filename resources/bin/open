@@ -1,0 +1,8 @@
+#!/bin/sh
+# Preserve the platform opener for files, options and explicit application choices.
+if [ "$#" -eq 1 ] && [ -n "$EDEX_BROWSER_SESSION" ]; then
+  case "$1" in
+    [hH][tT][tT][pP]://*|[hH][tT][tT][pP][sS]://*) exec "$(dirname "$0")/eb-open" "$1" ;;
+  esac
+fi
+exec /usr/bin/open "$@"

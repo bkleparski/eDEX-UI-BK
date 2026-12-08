@@ -8,7 +8,7 @@ const path = require('node:path');
 const {
   defaultShell, defaultStartupCwd, shellDisplayName, shellSpawnArgs, win32ShellArgs, processIdentity,
   terminalWorkingDirectory,
-  collectTerminalMetadata, sanitizeReportedCwd, reportTerminalCwd
+  collectTerminalMetadata, sanitizeReportedCwd, reportTerminalCwd, readHerdrWorkerMetadata
 } = require('../src/main/terminal-metadata');
 
 // These tests run on whatever CI/dev machine executes `npm run test:unit`
@@ -171,13 +171,15 @@ test('collectTerminalMetadata stops polling lsof/procfs once a session has an os
   const terminal = { pid: undefined, process: 'zsh' };
 
   const osc7State = { cwd: '/reported/by/osc7', cwdSource: 'osc7', cwdCheckedAt: 0, commandStartedAt: null, commandName: null };
-  await collectTerminalMetadata(terminal, osc7State, 12345);
+  const osc7Meta = await collectTerminalMetadata(terminal, osc7State, 12345);
   assert.equal(osc7State.cwdCheckedAt, 0, 'lookup must not run once osc7 has reported');
   assert.equal(osc7State.cwd, '/reported/by/osc7');
+  assert.equal(osc7Meta.cwdSource, 'osc7');
 
-  const lookupState = { cwd: '/reported/by/osc7', cwdSource: null, cwdCheckedAt: 0, commandStartedAt: null, commandName: null };
-  await collectTerminalMetadata(terminal, lookupState, 12345);
+  const lookupState = { cwd: '/reported/by/pty', cwdSource: null, cwdCheckedAt: 0, commandStartedAt: null, commandName: null };
+  const lookupMeta = await collectTerminalMetadata(terminal, lookupState, 12345);
   assert.equal(lookupState.cwdCheckedAt, 12345, 'lookup runs as normal without an osc7 report');
+  assert.equal(lookupMeta.cwdSource, 'pty');
 });
 
 test('shellDisplayName uppercases the shell basename and strips .exe case-insensitively', () => {
@@ -270,4 +272,33 @@ test('defaultStartupCwd falls back to the home directory when no candidate is a 
   withEnv({ EBARTNET_UI_CWD: path.join(home, 'does-not-exist') }, () => {
     assert.equal(defaultStartupCwd(home), home);
   });
+});
+
+test('collectTerminalMetadata przy OSC 7 odpytuje osobno katalog procesu do persystencji', async () => {
+  const terminal = { pid: undefined, process: 'zsh' };
+  const state = { cwd: '/reported/by/osc7', cwdSource: 'osc7', cwdCheckedAt: 0, processCwd: '/from/pty', processCwdCheckedAt: 0, commandStartedAt: null, commandName: null };
+  const meta = await collectTerminalMetadata(terminal, state, 12345);
+  assert.equal(state.processCwdCheckedAt, 12345, 'katalog procesu odpytywany mimo OSC 7');
+  assert.equal(meta.cwd, '/reported/by/osc7', 'etykieta nadal z OSC 7');
+  assert.equal(meta.persistableCwd, '/from/pty', 'do zapisu tylko katalog procesu');
+  const plain = { cwd: '/pty', cwdSource: null, cwdCheckedAt: 99999999, commandStartedAt: null, commandName: null };
+  assert.equal((await collectTerminalMetadata(terminal, plain, 12345)).persistableCwd, '/pty');
+});
+
+test('Herdr pane metadata is accepted only from a private file with valid identifiers', t => {
+  const directory = makeTempDir();
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const file = path.join(directory, 'worker.json');
+  const state = { herdrMetadataFile: file };
+  assert.deepEqual(readHerdrWorkerMetadata(state), {});
+  fs.writeFileSync(file, JSON.stringify({
+    herdrPaneId: 'pane-1', herdrWorkspaceId: 'workspace-1', herdrMachineId: 'coding', agentName: 'Codex'
+  }), { mode: 0o600 });
+  assert.deepEqual(readHerdrWorkerMetadata(state), {
+    herdrPaneId: 'pane-1', herdrWorkspaceId: 'workspace-1', herdrMachineId: 'coding', herdrAgentName: 'Codex'
+  });
+  fs.writeFileSync(file, JSON.stringify({ herdrPaneId: '../unsafe', herdrWorkspaceId: 'workspace-1' }), { mode: 0o600 });
+  assert.deepEqual(readHerdrWorkerMetadata(state), {});
+  fs.chmodSync(file, 0o644);
+  assert.deepEqual(readHerdrWorkerMetadata(state), {});
 });
