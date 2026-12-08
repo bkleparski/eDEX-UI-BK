@@ -130,7 +130,7 @@
       "output": "dist"
     },
     "mac": {
-      "bundleVersion": "0.4.21.41",
+      "bundleVersion": "0.4.21.42",
       "entitlements": "build/entitlements.mac.plist",
       "extendInfo": {
         "NSMicrophoneUsageDescription": "EBARTNET-UI potrzebuje mikrofonu do funkcji głosowych programów uruchamianych w terminalu."

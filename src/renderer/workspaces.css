@@ -220,7 +220,8 @@ body.telemetry-panel-hidden .workspace:has(#workspacesPanel:not([hidden])):has(#
   background: var(--surface-active);
 }
 
-.wsx-row-icon { font-size: 14px; }
+.wsx-row-icon { position: relative; font-size: 14px; }
+.wsx-owner-avatar { position: absolute; inset: 0 auto auto 0; width: 20px; height: 20px; border-radius: 4px; background: var(--surface-active); }
 .wsx-row-name { display: block; font-size: 11px; letter-spacing: .04em; }
 .wsx-row-path,
 .wsx-row-meta {

@@ -69,7 +69,7 @@ function createWorkspacesUi(options = {}) {
   let openWorkspaceMenu = null;
   let draggingWorkspaceId = null;
   let deferredRender = false;
-  const repoCounts = new Map();
+  const projectInfo = new Map();
   const WORKSPACE_DRAG_TYPE = 'application/x-edex-workspace-id';
 
   function setMessage(node, message) {
@@ -138,6 +138,16 @@ function createWorkspacesUi(options = {}) {
       icon.className = 'wsx-row-icon';
       icon.textContent = workspace.root ? '▤' : '◇';
       icon.setAttribute('aria-hidden', 'true');
+      const info = projectInfo.get(workspace.root);
+      if (info?.githubOwner) {
+        const avatar = doc.createElement('img');
+        avatar.className = 'wsx-owner-avatar';
+        avatar.alt = '';
+        avatar.referrerPolicy = 'no-referrer';
+        avatar.addEventListener('error', () => avatar.remove(), { once: true });
+        avatar.src = 'https://avatars.githubusercontent.com/' + encodeURIComponent(info.githubOwner) + '?s=64';
+        icon.append(avatar);
+      }
 
       const body = doc.createElement('span');
       const name = doc.createElement('span');
@@ -149,7 +159,7 @@ function createWorkspacesUi(options = {}) {
       root.title = workspace.root || '';
       const meta = doc.createElement('span');
       meta.className = 'wsx-row-meta';
-      const count = workspace.root ? repoCounts.get(workspace.root) : null;
+      const count = info?.repositories;
       meta.textContent = Number.isInteger(count) ? repoLabel(count)
         : (workspace.root ? '' : 'Terminal bez przypisanego katalogu');
 
@@ -349,9 +359,9 @@ function createWorkspacesUi(options = {}) {
     await Promise.all(roots.map(async (root) => {
       try {
         const info = await projects.inspect({ root });
-        if (info?.root === root && Number.isInteger(info.repositories)) repoCounts.set(root, info.repositories);
-        else repoCounts.delete(root);
-      } catch { repoCounts.delete(root); }
+        if (info?.root === root && Number.isInteger(info.repositories)) projectInfo.set(root, info);
+        else projectInfo.delete(root);
+      } catch { projectInfo.delete(root); }
     }));
     renderList();
   }

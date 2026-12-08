@@ -98,6 +98,16 @@ function createWorkspaceProjects(deps = {}) {
     if (!root || !await isDirectory(root)) throw new Error('Folder nie istnieje lub nie jest katalogiem.');
     const entries = await fsp.readdir(root, { withFileTypes: true });
     let repositories = entries.some(entry => entry.name === '.git' && (entry.isFile() || entry.isDirectory())) ? 1 : 0;
+    let githubOwner;
+    if (repositories) {
+      try {
+        const { stdout } = await run('git', ['config', '--get', 'remote.origin.url'], {
+          cwd: root, env: gitEnvironment(), timeout: WORKSPACE_PROJECT_GIT_TIMEOUT_MS, maxBuffer: 8192
+        });
+        const match = stdout.trim().match(/^(?:https?:\/\/(?:[^/@]+@)?github\.com\/|ssh:\/\/(?:git@)?github\.com(?::22)?\/|git@github\.com:)([a-z0-9][a-z0-9-]{0,38})\/[a-z0-9._-]+\/?$/i);
+        githubOwner = match?.[1];
+      } catch { /* Local repositories can have no origin. */ }
+    }
     for (const entry of entries.filter(entry => entry.name !== '.git').slice(0, WORKSPACE_PROJECT_MAX_ENTRIES)) {
       if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
       try {
@@ -105,7 +115,7 @@ function createWorkspaceProjects(deps = {}) {
         repositories += 1;
       } catch { /* nie jest repozytorium */ }
     }
-    return { root, name: path.basename(root), repositories };
+    return { root, name: path.basename(root), repositories, ...(githubOwner && { githubOwner }) };
   }
 
   async function create(payload = {}) {
