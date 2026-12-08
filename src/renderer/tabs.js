@@ -49,6 +49,11 @@ function createTabsStore(deps = {}) {
   }
   const paneLayout = () => deps.paneLayout
     || (typeof window !== 'undefined' ? window.paneLayoutApi : null);
+  const getHerdrWorkerLabel = (session) => {
+    const fn = deps.herdrWorkerLabel
+      || (typeof window !== 'undefined' ? window.herdrWorkerLabel : null);
+    return typeof fn === 'function' ? fn(session) : null;
+  };
 
   const testMode = 'testMode' in deps
     ? deps.testMode
@@ -84,6 +89,7 @@ function createTabsStore(deps = {}) {
     renderTabLabel: (tabId) => (deps.renderTabLabel || renderTabLabel)(tabId),
     showTTYContextMenu: (sessionId, x, y) => (deps.showTTYContextMenu || showTTYContextMenu)(sessionId, x, y, 'tab'),
     closeTTYSession: (sessionId) => (deps.closeTTYSession || closeTTYSession)(sessionId),
+    closeTTYTab: (tabId) => (deps.closeTTYTab || confirmCloseTTYTab)(tabId),
     getFileBrowserMode: () => (deps.getFileBrowserMode || getFileBrowserMode)(),
     resumeLiveFileBrowser: (opts) => (deps.resumeLiveFileBrowser || resumeLiveFileBrowser)(opts),
     refreshFileBrowser: () => (deps.refreshFileBrowser || refreshFileBrowser)(),
@@ -448,7 +454,9 @@ function createTabsStore(deps = {}) {
     closeButton.textContent = '×';
     closeButton.addEventListener('click', (event) => {
       event.stopPropagation?.();
-      for (const session of tabSessions(tabId)) ui.closeTTYSession(session.id);
+      // Zamykanie karty idzie przez potwierdzenie (pracujący agent) i kończy
+      // aplikację, gdy to ostatni terminal — patrz confirmCloseTTYTab.
+      ui.closeTTYTab(tabId);
     });
 
     // Once a tab is split, every pane gets its own chip in the bar so it can be
@@ -594,6 +602,7 @@ function createTabsStore(deps = {}) {
       return sessions ? [...sessions.values()] : [];
     },
     workspaceSessionName(id, session) {
+      if (!session) return null;
       const active = id === library.state.activeId;
       const stash = stashedWorkspaces.get(id);
       const tab = (active ? tabMap : stash?.tabs)?.get(session.tabId);
@@ -602,7 +611,15 @@ function createTabsStore(deps = {}) {
         const split = [...sessions.values()].some(other => other !== session && other.tabId === session.tabId);
         if (!split) return tab.manualName;
       }
-      return session.manualName;
+      const autoProcess = session.foregroundBusy && session.autoContext && session.autoContext !== '~'
+        ? session.autoContext
+        : null;
+      return getHerdrWorkerLabel(session)
+        || session.manualName
+        || session.processAgent
+        || session.titleAgent
+        || autoProcess
+        || null;
     },
     workspaceTerminalCount(id) {
       return id === library.state.activeId ? sessionMap.size : stashedWorkspaces.get(id)?.sessions.size || 0;

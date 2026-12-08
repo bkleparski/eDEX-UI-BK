@@ -42,6 +42,7 @@ const {
   reportTerminalCwd, readHerdrWorkerMetadata
 } = require('./main/terminal-metadata');
 const { BACKGROUND_CONCURRENCY, mapWithConcurrency, selectBackgroundSessions } = require('./main/metadata-scheduler');
+const { installApplicationMenu } = require('./main/app-menu');
 const { ensureThemesDirectory, readCustomThemes } = require('./main/themes');
 const { createWorkspaceProjects } = require('./main/workspace-projects');
 const { registerWorkspaceTools } = require('./main/workspace-tools');
@@ -86,6 +87,7 @@ let providerRegistry;
 let localCliBridge;
 let smokeTimeout;
 let gracefulShutdownStarted = false;
+
 let workspaceTestOwner;
 let workspaceTestCwd;
 
@@ -1112,6 +1114,16 @@ function createWindow() {
   window.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   window.webContents.session.setPermissionCheckHandler(() => false);
 
+  // Czerwony krzyzyk nie kończy aplikacji — ukrywa okno (standard macOS).
+  // Dock wznawia je przez 'activate' z żywymi agentami; prawdziwe wyjście idzie
+  // przez ⌘Q/menu.
+  window.on('close', (event) => {
+    if (!isAutomatedTest && !gracefulShutdownStarted) {
+      event.preventDefault();
+      window.hide();
+    }
+  });
+
   const firstPaint = new Promise(resolve => window.once('ready-to-show', resolve));
   const hudReady = new Promise(resolve => {
     window.webContents.ipc.on('window:hud-ready', event => {
@@ -1203,8 +1215,16 @@ function migrateLegacyUserData() {
 
 app.whenReady().then(async () => {
   if (!isAutomatedTest) {
-    if (process.platform === 'darwin') require('eb-macos-quit-hold')();
+    // Menu aplikacji „posiada" ⌘W/⌘Q i przekazuje je dalej (app-menu.js).
+    installApplicationMenu(require('electron'), {
+      onQuit: () => app.quit(),
+      onCloseTerminal: () => {
+        const [window] = BrowserWindow.getAllWindows();
+        window?.webContents.send('app:close-terminal');
+      }
+    });
     installMicrophoneMenu(require('electron'));
+    if (process.platform === 'darwin') require('eb-macos-quit-hold')();
   }
   if (isStorageTest) {
     try {
@@ -1284,7 +1304,15 @@ app.whenReady().then(async () => {
   createWindow();
 
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    // Kliknięcie ikony Docka wznawia ukryte okno (czerwony krzyzyk je ukrywa)
+    // albo tworzy nowe, gdy nie ma żadnego.
+    const [window] = BrowserWindow.getAllWindows();
+    if (window) {
+      if (!window.isVisible()) window.show();
+      window.focus();
+    } else {
+      createWindow();
+    }
   });
 }).catch(() => {
   // Never include provider keys or raw configuration/parser errors in logs.
@@ -1295,6 +1323,13 @@ app.whenReady().then(async () => {
 });
 
 app.on('window-all-closed', () => {
+  app.quit();
+});
+
+// Zamknięcie ostatniego terminala po potwierdzeniu w rendererze.
+ipcMain.on('app:request-quit', (event, payload = {}) => {
+  if (!isTrustedSender(event)) return;
+  if (payload.confirmed !== true) return;
   app.quit();
 });
 

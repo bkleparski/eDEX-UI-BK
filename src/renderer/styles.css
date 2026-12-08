@@ -1597,6 +1597,20 @@ body.booting .boot-content--bottom {
   color: var(--text-bright);
 }
 
+/* OSC 9;4 task progress on the tab (WezTerm tab-bar pattern) — a plain
+   percent that keeps counting while another pane is focused. */
+.tty-progress {
+  flex: 0 0 auto;
+  color: var(--accent-bright);
+  font-size: 8px;
+  letter-spacing: .1em;
+}
+
+.tty-progress[data-state="error"],
+.tty-progress[data-state="paused"] {
+  color: var(--amber);
+}
+
 /* On the tab button itself, not nested in .tty-context — that span is
    hidden once the tab is split, but the badge must stay visible either way
    (it can mean "some other pane in here finished", not just this tab's own
@@ -3726,6 +3740,23 @@ body.files-resizing {
 .workspace-dialog::backdrop { background: var(--surface-backdrop); }
 .workspace-dialog form { display: grid; gap: var(--space-md); }
 .workspace-dialog button { color: inherit; background: var(--surface-field); border: 1px solid var(--border-control); }
+
+/* Potwierdzenia destrukcyjne (confirm-dialog.js) — „Zamknij mimo to" na
+   --amber, jak stany ostrzeżeń w całym HUD-zie. */
+.confirm-dialog-title { margin: 0; }
+.confirm-dialog-message {
+  margin: 0;
+  max-width: 32rem;
+  color: var(--text-primary);
+  font-size: 11px;
+  line-height: 1.6;
+}
+.confirm-dialog-actions { display: flex; justify-content: flex-end; gap: var(--space-md); }
+.workspace-dialog button.confirm-dialog-danger {
+  background: var(--amber);
+  border-color: var(--amber);
+  color: var(--surface-popover);
+}
 
 .scm-panel {
   position: fixed;

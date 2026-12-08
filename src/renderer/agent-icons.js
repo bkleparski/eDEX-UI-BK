@@ -22,6 +22,8 @@
       + '<path fill="currentColor" opacity=".45" stroke="none" d="M8 11h8v6H8z"/>',
     claude: '<path fill="#de8866" stroke="none" fill-rule="evenodd" d="M5 5h14v5h3v5h-3v3h-2v3h-2v-3h-2v3h-2v-3H9v3H7v-3H5v-3H2v-5h3z M8 8v3h2V8z M15 8v3h2V8z"/>',
     gemini: '<path d="M12 3.2c.7 4.6 4.2 8.1 8.8 8.8-4.6.7-8.1 4.2-8.8 8.8-.7-4.6-4.2-8.1-8.8-8.8 4.6-.7 8.1-4.2 8.8-8.8z"/>',
+    nvidia: '<path fill="#76b900" stroke="none" fill-rule="evenodd" d="M3 12c2.2-3.7 5.5-5.8 9-5.8 3.9 0 7.1 2.2 9 5.8-1.9 3.6-5.1 5.8-9 5.8-3.5 0-6.8-2.1-9-5.8Zm9-3.2a3.2 3.2 0 1 0 0 6.4 3.2 3.2 0 0 0 0-6.4Z"/>'
+      + '<circle cx="12" cy="12" r="1.4" fill="#76b900" stroke="none"/>',
     // Zapasowa: punkt w okręgu.
     default: '<circle cx="12" cy="12" r="8.2"/>'
       + '<circle cx="12" cy="12" r="3.1" fill="currentColor" stroke="none"/>',
@@ -47,6 +49,7 @@
     if (id.includes('opencode')) return 'opencode';
     if (id.includes('claude') || id.includes('anthropic')) return 'claude';
     if (id.includes('gemini')) return 'gemini';
+    if (id.includes('nvidia')) return 'nvidia';
     return 'default';
   }
 

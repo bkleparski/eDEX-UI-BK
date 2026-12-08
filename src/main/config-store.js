@@ -13,7 +13,8 @@ const CONFIG_FILE_NAME = 'config.json';
 const CHAT_PROVIDER_IDS = Object.keys(CHAT_PROVIDERS);
 const PROVIDERS = new Set(Object.values(PROVIDER_IDS));
 const LOCAL_PROVIDERS = new Set([PROVIDER_IDS.OLLAMA, PROVIDER_IDS.LM_STUDIO]);
-const SECRET_KEYS = Object.freeze(['braveApiKey', 'openRouterApiKey', 'openCodeGoApiKey', 'hermesApiKey']);
+const REQUIRED_SECRET_KEYS = Object.freeze(['braveApiKey', 'openRouterApiKey', 'openCodeGoApiKey', 'hermesApiKey']);
+const SECRET_KEYS = Object.freeze([...REQUIRED_SECRET_KEYS, 'nvidiaApiKey']);
 
 function defaultConfig(platform = process.platform) {
   return {
@@ -27,7 +28,8 @@ function defaultConfig(platform = process.platform) {
       braveApiKey: '',
       openRouterApiKey: '',
       openCodeGoApiKey: '',
-      hermesApiKey: ''
+      hermesApiKey: '',
+      nvidiaApiKey: ''
     },
     endpoints: { hermesUrl: '' },
     selection: {
@@ -111,7 +113,8 @@ function publicConfig(config) {
       braveConfigured: Boolean(config.secrets.braveApiKey),
       openRouterConfigured: Boolean(config.secrets.openRouterApiKey),
       openCodeGoConfigured: Boolean(config.secrets.openCodeGoApiKey),
-      hermesConfigured: Boolean(config.secrets.hermesApiKey)
+      hermesConfigured: Boolean(config.secrets.hermesApiKey),
+      nvidiaConfigured: Boolean(config.secrets.nvidiaApiKey)
     }
   };
 }
@@ -269,7 +272,8 @@ class ConfigStore {
     }
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)
         || Object.keys(parsed).some((key) => !SECRET_KEYS.includes(key))
-        || SECRET_KEYS.some((key) => typeof parsed[key] !== 'string' || parsed[key].length > 4_096)) {
+        || REQUIRED_SECRET_KEYS.some((key) => typeof parsed[key] !== 'string' || parsed[key].length > 4_096)
+        || SECRET_KEYS.some((key) => parsed[key] !== undefined && (typeof parsed[key] !== 'string' || parsed[key].length > 4_096))) {
       throw new Error('Encrypted configuration contains invalid secrets.');
     }
     return parsed;

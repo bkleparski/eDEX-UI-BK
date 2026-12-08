@@ -401,6 +401,7 @@ test('inwentarz skrótów w createActionRegistry = klawisze sprzed refaktoru, be
     'pane.split-right': ['Mod+KeyD'],
     'pane.split-down': ['Mod+Shift+KeyD'],
     'pane.close': ['Mod+Shift+KeyW'],
+    'terminal.close': ['Mod+KeyW'],
     'view.toggle-scanlines': ['Mod+Shift+KeyL'],
     'files.toggle-dotfiles': ['Mod+Shift+Period'],
     'view.toggle-system': ['Mod+Digit1'],

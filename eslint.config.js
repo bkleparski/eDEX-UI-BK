@@ -55,6 +55,8 @@ const rendererSharedGlobals = {
   closeTerminalSearch: 'readonly',
   commitFileRename: 'readonly',
   commitTTYRename: 'readonly',
+  confirmCloseActiveTTY: 'readonly',
+  confirmCloseTTYTab: 'readonly',
   confirmPasteWarning: 'readonly',
   copyPathsToClipboard: 'readonly',
   createFileIcon: 'readonly',
@@ -330,12 +332,16 @@ module.exports = [
     rules: rendererRules
   },
   {
-    files: ['src/renderer/osc7-cwd.js', 'src/renderer/agent-status.js', 'src/renderer/agent-names.js', 'src/renderer/browser-split.js'],
+    files: ['src/renderer/osc7-cwd.js', 'src/renderer/osc94-progress.js', 'src/renderer/agent-status.js', 'src/renderer/agent-names.js', 'src/renderer/browser-split.js'],
     languageOptions: {
       sourceType: 'script',
       ecmaVersion: 'latest',
       globals: {
         ...rendererEnvGlobals,
+        // agent-status.js resolves the shared osc94-progress.js parser via
+        // require() in node:test, where no <script> tag loads it — dead code
+        // in the browser, same story as the `module` guard above.
+        require: 'readonly',
         ...withoutOwn('parseOsc7Cwd', 'persistableTerminalCwd', 'shouldPersistTerminalCwd')
       }
     },
@@ -414,7 +420,8 @@ module.exports = [
         ...rendererEnvGlobals,
         ...withoutOwn(
           'PASTE_PREVIEW_LINES', 'beginSplitterDrag', 'beginTTYRename', 'closeActivePane',
-          'closeTTYSession', 'closeTerminalSearch', 'commitTTYRename', 'confirmPasteWarning',
+          'closeTTYSession', 'closeTerminalSearch', 'commitTTYRename', 'confirmCloseActiveTTY',
+          'confirmCloseTTYTab', 'confirmPasteWarning',
           'createPaneChip', 'createSplitter', 'enterPaneZoom', 'exitPaneZoom', 'focusPaneInDirection',
           'getPasteWarningSessionId', 'getTerminalSearchSessionId', 'getTtyContextSessionId', 'getTtyRenameSessionId',
           'getZoomedSessionId', 'handleTerminalPasteCapture', 'hidePasteWarning', 'hideTTYContextMenu',
@@ -516,7 +523,8 @@ module.exports = [
     // globals (terminalSessions, activeSessionId, ...) are no longer declared.
     files: [
       'src/renderer/settings-ui.js', 'src/renderer/agent-environment-settings.js', 'src/renderer/filesystem-ui.js', 'src/renderer/theme-ui.js', 'src/renderer/windows-tasks.js', 'src/renderer/pane-move.js',
-      'src/renderer/herdr-sessions.js', 'src/renderer/source-control.js', 'src/renderer/workspace-tools.js', 'src/renderer/provider-settings.js', 'src/renderer/chat-format.js', 'src/renderer/agent-icons.js', 'src/renderer/project-search.js', 'src/renderer/command-palette.js', 'src/renderer/ssh-launcher.js', 'src/renderer/actions.js', 'src/renderer/tabs.js', 'src/renderer/workspaces-ui.js'
+      'src/renderer/herdr-sessions.js', 'src/renderer/source-control.js', 'src/renderer/workspace-tools.js', 'src/renderer/provider-settings.js', 'src/renderer/chat-format.js', 'src/renderer/agent-icons.js', 'src/renderer/project-search.js', 'src/renderer/command-palette.js', 'src/renderer/ssh-launcher.js', 'src/renderer/actions.js', 'src/renderer/tabs.js', 'src/renderer/workspaces-ui.js',
+      'src/renderer/confirm-dialog.js'
     ],
     languageOptions: {
       sourceType: 'script',

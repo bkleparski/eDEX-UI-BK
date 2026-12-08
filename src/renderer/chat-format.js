@@ -11,6 +11,7 @@
   const LABELS = {
     ready: 'Gotowy',
     'login-required': 'Wymaga logowania',
+    'api-key-required': 'Wymaga klucza API',
     missing: 'Nie zainstalowano',
     unavailable: 'Niedostępny'
   };
@@ -300,7 +301,7 @@
   }
 
   const usableProviders = list => (Array.isArray(list) ? list : []).filter(usable);
-  const candidateProviders = list => (Array.isArray(list) ? list : []).filter(p => p.installed && !p.enabled);
+  const candidateProviders = list => (Array.isArray(list) ? list : []).filter(p => (p.installed || p.requiresApiKey) && !p.enabled);
 
   function modelList(provider) {
     return (provider?.models || []).filter(model => model && typeof model.id === 'string' && model.id);

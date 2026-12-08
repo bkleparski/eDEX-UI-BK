@@ -16,7 +16,9 @@ test('agent titles and shell restoration', () => {
 test('progress and project status only accept known values', () => {
   const update = createAgentTracker();
   for (const [value, expected] of [['1;50', 'working'], ['2;10', 'error'], ['3', 'working'],
-    ['4;25', 'waiting'], ['1;101', 'waiting'], ['0', null]]) {
+    // Percents above 100 are clamped like in terminals (ConEmu's legacy
+    // 101-200 "green" band folds into the clamp) — see osc94-progress.js.
+    ['4;25', 'waiting'], ['1;101', 'working'], ['0', null], ['5;10', null], ['1;5x', null]]) {
     assert.equal(update(9, '4;' + value), expected);
   }
   assert.equal(update(7501, 'done;<img>'), 'done');
@@ -24,6 +26,18 @@ test('progress and project status only accept known values', () => {
     assert.equal(update(7501, invalid), 'done');
   }
   assert.equal(update('title', 'zsh'), 'done');
+});
+
+test('isSessionBusy: proces na pierwszym planie albo agent w pracy/czekaniu', () => {
+  const { isSessionBusy } = require('../../src/renderer/agent-status');
+  assert.equal(isSessionBusy({ foregroundBusy: true, agentState: null }), true);
+  assert.equal(isSessionBusy({ foregroundBusy: false, agentState: 'working' }), true);
+  assert.equal(isSessionBusy({ foregroundBusy: false, agentState: 'waiting' }), true);
+  for (const session of [{ foregroundBusy: false, agentState: 'idle' },
+    { foregroundBusy: false, agentState: 'done' }, { foregroundBusy: false, agentState: 'error' },
+    { foregroundBusy: false, agentState: null }, null]) {
+    assert.equal(isSessionBusy(session), false);
+  }
 });
 
 test('notifications share a per-session rate limit', () => {

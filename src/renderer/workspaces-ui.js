@@ -70,6 +70,7 @@ function createWorkspacesUi(options = {}) {
   let draggingWorkspaceId = null;
   let deferredRender = false;
   const projectInfo = new Map();
+  const sessionButtons = new Map();
   const WORKSPACE_DRAG_TYPE = 'application/x-edex-workspace-id';
 
   function setMessage(node, message) {
@@ -124,6 +125,7 @@ function createWorkspacesUi(options = {}) {
     }
     const list = elements.list;
     list.textContent = '';
+    sessionButtons.clear();
     const workspaces = library.state.workspaces;
     for (const workspace of workspaces) {
       const item = doc.createElement('li');
@@ -284,7 +286,10 @@ function createWorkspacesUi(options = {}) {
           terminal.type = 'button';
           terminal.className = 'wsx-terminal';
           terminal.dataset.sessionId = session.id;
-          terminal.textContent = tabs.workspaceSessionName(workspace.id, session) || 'Terminal ' + (index + 1);
+          const label = tabs.workspaceSessionName(workspace.id, session) || 'Terminal ' + (index + 1);
+          terminal.textContent = label;
+          terminal.title = label;
+          sessionButtons.set(session.id, { button: terminal, workspaceId: workspace.id, index });
           if (workspace.id === library.state.activeId && session.id === tabs.activeSessionId && !chats.some(chat => chat.selected) && !browsers.some(browser => browser.selected)) {
             terminal.setAttribute('aria-current', 'true');
           }
@@ -346,6 +351,15 @@ function createWorkspacesUi(options = {}) {
       }
       list.append(item);
     }
+  }
+
+  function syncTerminalLabel(session) {
+    if (!isOpen || !session) return;
+    const entry = sessionButtons.get(session.id);
+    if (!entry) return;
+    const label = tabs.workspaceSessionName(entry.workspaceId, session) || 'Terminal ' + (entry.index + 1);
+    if (entry.button.textContent !== label) entry.button.textContent = label;
+    if (entry.button.title !== label) entry.button.title = label;
   }
 
   function positionWorkspaceMenu(menu, anchor) {
@@ -689,6 +703,7 @@ function createWorkspacesUi(options = {}) {
     pickFolder,
     assignDirectory,
     render: renderList,
+    syncTerminalLabel,
     state: () => ({ isOpen, busy, dialogMode, location, workspaces: library.state.workspaces.length })
   });
 }

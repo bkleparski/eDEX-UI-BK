@@ -1,4 +1,6 @@
 macOS: przytrzymaj ⌘Q przez 1,5 sekundy, aby zakończyć aplikację. Wcześniejsze puszczenie skrótu chowa pasek „CMD+Q ZAMYKANIE”.
+Czat i Ustawienia: dostawca NVIDIA (domyślnie Kimi K3.1 Pro) z szyfrowanym kluczem API.
+Obszary robocze: nazwy terminali na lewej liście aktualizują się na żywo jak górne karty (agenci, Herdr, aktywny proces).
 Czat: filtry widoczności modeli w menu wyboru (ukrywanie dostawców i pojedynczych modeli).
 Ustawienia: boczna nawigacja i podglądy trybu jasnego i ciemnego. Obszary robocze: avatar właściciela repozytorium GitHub.
 Panel obszarów roboczych pokazuje otwarte czaty i pozwala wrócić do rozmowy.

@@ -602,6 +602,20 @@
           <div><button value="ok">OK</button> <button value="cancel" formnovalidate>Anuluj</button></div>
         </form>
       </dialog>
+
+      <!-- Potwierdzenie destrukcyjnych akcji (confirm-dialog.js): zamykanie
+           terminala/aplikacji z pracującymi procesami. -->
+      <dialog id="confirmDialog" aria-labelledby="confirmDialogTitle" class="workspace-dialog hud-frame">
+        <form method="dialog">
+          <h2 id="confirmDialogTitle" class="hud-label confirm-dialog-title"></h2>
+          <p id="confirmDialogMessage" class="confirm-dialog-message"></p>
+          <div class="confirm-dialog-actions">
+            <button value="cancel" formnovalidate>Anuluj</button>
+            <button value="ok" class="confirm-dialog-danger">Zamknij mimo to</button>
+          </div>
+        </form>
+      </dialog>
+
       <div class="tty-rename-popover hud-frame" id="ttyRenamePopover" aria-hidden="true" hidden>
         <label class="hud-label" for="ttyRenameInput">TTY NAME</label>
         <input class="tty-rename-input" id="ttyRenameInput" type="text" maxlength="24"
@@ -930,6 +944,7 @@
 
     <script src="platform-utils.js"></script>
     <script src="agent-names.js"></script>
+    <script src="osc94-progress.js"></script>
     <script src="agent-status.js"></script>
     <script src="osc7-cwd.js"></script>
     <script src="osc52-clipboard.js"></script>
@@ -947,6 +962,7 @@
     <script src="tabs.js"></script>
     <script src="herdr-workers.js"></script>
     <script src="terminal-panes.js"></script>
+    <script src="confirm-dialog.js"></script>
     <script src="pane-move.js"></script>
     <script src="file-browser.js"></script>
     <script src="renderer.js"></script>

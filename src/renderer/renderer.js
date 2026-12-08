@@ -510,6 +510,11 @@ function registerShortcutActions() {
   register({ id: 'pane.split-right', title: 'Pane: dodaj kolejny terminal w układzie 2×2', defaultKeys: ['Mod+KeyD'], run: split('cycle') });
   register({ id: 'pane.split-down', title: 'Pane: podziel jeden pod drugim', defaultKeys: ['Mod+Shift+KeyD'], run: split('column') });
   register({ id: 'pane.close', title: 'Pane: zamknij', defaultKeys: ['Mod+Shift+KeyW'], run: closeActivePane });
+  // ⌘W zamyka pojedynczy terminal (z ostrzeżeniem przy pracującym agencie);
+  // zamknięcie ostatniego terminala kończy aplikację. Akcelerator obsługuje
+  // też menu aplikacji (app-menu.js -> app:close-terminal), a w trybie web
+  // ten rejestr jest jedyną ścieżką.
+  register({ id: 'terminal.close', title: 'Terminal: zamknij', defaultKeys: ['Mod+KeyW'], run: () => confirmCloseActiveTTY() });
   register({ id: 'view.toggle-scanlines', title: 'Widok: scanlines', defaultKeys: ['Mod+Shift+KeyL'], run: toggleScanlines });
   register({
     id: 'files.toggle-dotfiles',
@@ -878,7 +883,10 @@ async function createTerminalSession({
     closing: false,
     online: false,
     failed: false,
-    completedCommandBadge: false
+    completedCommandBadge: false,
+    // OSC 9;4 task progress (see osc94-progress.js): shown on the tab label.
+    progress: null,
+    progressUpdatedAt: 0
   };
   const trackAgent = window.agentStatusApi.createAgentTracker();
   const updateAgent = (channel, payload) => {
@@ -891,9 +899,27 @@ async function createTerminalSession({
   terminal.onTitleChange((title) => {
     session.titleAgent = window.titleAgent(title);
     updateAgent('title', title);
-    renderTabLabel(tab.id);
+    renderTerminalTabLabel(session);
   });
-  for (const channel of [9, 777, 7501]) {
+  // OSC 9 doubles as ConEmu's notification channel, but its 9;4 sub-command
+  // is the progress report (WezTerm's pane:get_progress() pattern): capture
+  // the state + percent so the tab label can mirror task progress even while
+  // another pane is focused.
+  terminal.parser.registerOscHandler(9, (payload) => {
+    updateAgent(9, payload);
+    const progress = window.osc94Progress.parseOsc94(payload);
+    if (progress) {
+      const next = progress.state === 'none' ? null : progress;
+      const current = session.progress;
+      if (!current !== !next || (next && (current.state !== next.state || current.percent !== next.percent))) {
+        session.progress = next;
+        session.progressUpdatedAt = performance.now();
+        renderTerminalTabLabel(session);
+      }
+    }
+    return true;
+  });
+  for (const channel of [777, 7501]) {
     terminal.parser.registerOscHandler(channel, (payload) => {
       updateAgent(channel, payload);
       return true;

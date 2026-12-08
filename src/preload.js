@@ -25,7 +25,11 @@ if (process.platform === 'darwin') {
 
 contextBridge.exposeInMainWorld('appApi', Object.freeze({
   hudReady: () => ipcRenderer.send('window:hud-ready'),
-  getVersion: () => ipcRenderer.invoke('app:get-version')
+  getVersion: () => ipcRenderer.invoke('app:get-version'),
+  // confirmed=true: renderer potwierdził już zamykanie (dialog/⌘Q z procesami),
+  // więc before-quit nie pyta ponownie.
+  quit: (confirmed) => ipcRenderer.send('app:request-quit', { confirmed }),
+  onCloseTerminal: (callback) => subscribe('app:close-terminal', callback)
 }));
 
 contextBridge.exposeInMainWorld('subscriptionUsageApi', Object.freeze({
@@ -199,6 +203,7 @@ contextBridge.exposeInMainWorld('workspaceToolsApi', Object.freeze({
   listProviders: (workspace, refresh = false) => workspaceInvoke('providers-list', workspace, { refresh }),
   listProviderSettings: workspace => workspaceInvoke('providers-settings', workspace),
   enableProvider: (workspace, providerId, enabled) => workspaceInvoke('provider-enable', workspace, { providerId, enabled }),
+  saveProviderApiKey: (workspace, providerId, apiKey) => workspaceInvoke('provider-api-key', workspace, { providerId, apiKey }),
   openChat: (workspace, sessionId, { providerId, model, chatId, conversationId } = {}) => (
     workspaceInvoke('chat-open', workspace, { sessionId, providerId, model, chatId, conversationId })
   ),

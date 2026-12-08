@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const { createTabsStore, allocateFreeSessionNumber } = require('../../src/renderer/tabs.js');
+const { createWorkspacesUi } = require('../../src/renderer/workspaces-ui.js');
 const {
   WORKSPACE_SESSION_VERSION,
   WORKSPACE_SESSION_STORAGE_KEY,
@@ -124,7 +125,8 @@ function createFixture({ testMode = null } = {}) {
   // Testy przełączania obszarów nadpisują fabrykę sesji, żeby odtworzenie
   // zapisanego układu tworzyło fałszywe PTY w aktywnym obszarze.
   const hooks = {
-    createTerminalSession: async () => { calls.respawn += 1; return null; }
+    createTerminalSession: async () => { calls.respawn += 1; return null; },
+    herdrWorkerLabel: () => null
   };
   const store = createTabsStore({
     testMode,
@@ -171,6 +173,11 @@ function createFixture({ testMode = null } = {}) {
     renderTabLabel: () => {},
     showTTYContextMenu: () => {},
     closeTTYSession: (id) => calls.closedSessions.push(id),
+    // Potwierdzenie i zamykanie aplikacji zostają w terminal-panes.js; fixture
+    // odwzorowuje sam efekt: zamknięcie wszystkich sesji karty.
+    closeTTYTab: (tabId) => {
+      for (const session of store.tabSessions(tabId)) calls.closedSessions.push(session.id);
+    },
     getFileBrowserMode: () => 'live',
     resumeLiveFileBrowser: () => {},
     refreshFileBrowser: () => {},
@@ -178,6 +185,7 @@ function createFixture({ testMode = null } = {}) {
     focusTerminal: () => { calls.focusTerminal += 1; },
     fitActiveTerminal: () => { calls.fitActiveTerminal += 1; },
     createTerminalSession: (opts) => hooks.createTerminalSession(opts),
+    herdrWorkerLabel: (session) => hooks.herdrWorkerLabel(session),
     releaseWebgl: () => {}
   });
 
@@ -524,4 +532,138 @@ test('lista terminali pokazuje nazwę karty pojedynczej i nazwy paneli po podzia
   assert.equal(store.workspaceSessionName(store.library.state.activeId, session), 'akt-windows');
   makeSession(tab, { id: 'tty-02' });
   assert.equal(store.workspaceSessionName(store.library.state.activeId, session), 'panel');
+});
+
+test('workspaceSessionName odzwierciedla agenta, proces na pierwszym planie i Herdr jak górny pasek, a bezczynny shell zostawia domyślny', async () => {
+  const { store, makeSession, hooks } = createFixture();
+  hooks.createTerminalSession = async () => {
+    const number = store.allocateSessionNumber();
+    return makeSession(store.createTab(), { id: `tty-${String(number).padStart(2, '0')}` });
+  };
+  const activeId = store.library.state.activeId;
+  const tab = store.createTab();
+  const session = makeSession(tab, { id: 'tty-01' });
+
+  // Bezczynny shell z CWD nie nadpisuje domyślnego „Terminal N”.
+  session.foregroundBusy = false;
+  session.autoContext = 'demo/example';
+  assert.equal(store.workspaceSessionName(activeId, session), null);
+
+  // Zwykły proces na pierwszym planie (np. ssh, vim).
+  session.foregroundBusy = true;
+  session.autoContext = 'ssh';
+  assert.equal(store.workspaceSessionName(activeId, session), 'ssh');
+
+  // Agent z tytułu OSC wygrywa z nazwą procesu, a processAgent z titleAgent.
+  session.titleAgent = 'Claude';
+  assert.equal(store.workspaceSessionName(activeId, session), 'Claude');
+  session.processAgent = 'Agy';
+  assert.equal(store.workspaceSessionName(activeId, session), 'Agy');
+
+  // Ręczna nazwa panelu i etykieta Herdr zachowują kolejność z paneLabel().
+  session.manualName = 'moje-tty';
+  assert.equal(store.workspaceSessionName(activeId, session), 'moje-tty');
+  hooks.herdrWorkerLabel = (s) => (s.id === 'tty-01' ? 'W02 · Codex' : null);
+  assert.equal(store.workspaceSessionName(activeId, session), 'W02 · Codex');
+
+  // Ręczna nazwa pojedynczej karty wygrywa nawet z Herdr (jak w renderTabLabel).
+  tab.manualName = 'gl-karta';
+  assert.equal(store.workspaceSessionName(activeId, session), 'gl-karta');
+
+  // Po odłożeniu obszaru w tle nazwa nadal działa dla jego sesji.
+  store.switchSession('tty-01');
+  const other = store.library.add('drugi', false);
+  assert.equal(await store.changeWorkspace(other.id), true);
+  assert.equal(store.workspaceSessionName(activeId, session), 'gl-karta');
+  tab.manualName = null;
+  hooks.herdrWorkerLabel = () => null;
+  session.manualName = null;
+  assert.equal(store.workspaceSessionName(activeId, session), 'Agy');
+});
+
+test('workspacesUi.syncTerminalLabel aktualizuje nazwę terminala na liście bocznej bez przebudowy DOM', async () => {
+  const { store, makeSession, hooks } = createFixture();
+  hooks.createTerminalSession = async () => {
+    const number = store.allocateSessionNumber();
+    return makeSession(store.createTab(), { id: `tty-${String(number).padStart(2, '0')}` });
+  };
+  const ids = [
+    'workspacesPanel', 'workspacesToggle', 'workspacesAdd', 'workspacesClose',
+    'workspacesAddMenu', 'workspacesList', 'workspacesError', 'workspacesStatus',
+    'workspacesDialog', 'workspacesForm', 'workspacesDialogTitle', 'workspacesValueLabel',
+    'workspacesValueInput', 'workspacesLocationBlock', 'workspacesLocation',
+    'workspacesLocationChange', 'workspacesLocationInput', 'workspacesDialogError',
+    'workspacesDialogClose', 'workspacesDialogCancel', 'workspacesDialogSubmit'
+  ];
+  const byId = new Map(ids.map((id) => [id, createFakeElement('div')]));
+  byId.get('workspacesAddMenu').hidden = true;
+  byId.get('workspacesList').textContent = '';
+  // Minimalny mock: textContent = '' czyści children w liście jak w przeglądarce.
+  const listEl = byId.get('workspacesList');
+  let listText = '';
+  Object.defineProperty(listEl, 'textContent', {
+    get: () => listText,
+    set: (value) => {
+      listText = String(value);
+      if (!listText) listEl.children = [];
+    }
+  });
+  const doc = {
+    body: createFakeElement('body'),
+    createElement: (tag) => createFakeElement(tag),
+    getElementById: (id) => byId.get(id) || null,
+    addEventListener: () => {}
+  };
+  const win = { addEventListener: () => {} };
+
+  const tab1 = store.createTab();
+  const s1 = makeSession(tab1, { id: 'tty-01' });
+  const tab2 = store.createTab();
+  const s2 = makeSession(tab2, { id: 'tty-02' });
+  store.switchSession('tty-02');
+
+  const ui = createWorkspacesUi({
+    window: win,
+    document: doc,
+    tabsApi: store,
+    projectsApi: {
+      defaultLocation: async () => ({ location: '/tmp' }),
+      inspect: async () => ({})
+    },
+    libraryApi: { refresh: () => {}, manage: async () => {}, switchTo: (id) => store.changeWorkspace(id) },
+    nativeDialogs: false
+  });
+  const findTerminalButton = (sessionId) => {
+    const stack = [...listEl.children];
+    while (stack.length) {
+      const node = stack.shift();
+      if (node.dataset?.sessionId === sessionId) return node;
+      if (node.children?.length) stack.push(...node.children);
+    }
+    return null;
+  };
+
+  const btn1 = findTerminalButton('tty-01');
+  const btn2 = findTerminalButton('tty-02');
+  assert.equal(btn1.textContent, 'Terminal 1');
+  assert.equal(btn2.textContent, 'Terminal 2');
+
+  s1.processAgent = 'Agy';
+  s2.processAgent = 'Claude';
+  ui.syncTerminalLabel(s1);
+  ui.syncTerminalLabel(s2);
+
+  // Ten sam węzeł DOM, zaktualizowana etykieta i tooltip.
+  assert.equal(findTerminalButton('tty-01'), btn1);
+  assert.equal(btn1.textContent, 'Agy');
+  assert.equal(btn1.title, 'Agy');
+  assert.equal(btn2.textContent, 'Claude');
+  assert.equal(btn2.title, 'Claude');
+
+  // Powrót do bezczynnego shella przywraca numerację.
+  s2.processAgent = null;
+  s2.foregroundBusy = false;
+  s2.autoContext = 'demo/example';
+  ui.syncTerminalLabel(s2);
+  assert.equal(btn2.textContent, 'Terminal 2');
 });

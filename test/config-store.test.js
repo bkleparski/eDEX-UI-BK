@@ -91,7 +91,8 @@ test('ConfigStore writes secrets atomically with owner-only permissions and neve
     braveConfigured: true,
     openRouterConfigured: true,
     openCodeGoConfigured: true,
-    hermesConfigured: false
+    hermesConfigured: false,
+    nvidiaConfigured: false
   });
   assert.equal(JSON.stringify(visible).includes('secret'), false);
   const filePath = path.join(directory, 'config.json');
@@ -151,7 +152,8 @@ test('desktop codec migrates plaintext settings to encrypted storage and reloads
   const filePath = path.join(directory, 'config.json');
   fs.writeFileSync(filePath, JSON.stringify({ version: 1, secrets: {
     braveApiKey: 'existing-brave-value', openRouterApiKey: 'existing-router-value',
-    openCodeGoApiKey: 'existing-go-value', hermesApiKey: 'existing-hermes-value'
+    openCodeGoApiKey: 'existing-go-value', hermesApiKey: 'existing-hermes-value',
+    nvidiaApiKey: 'existing-nvidia-value'
   } }));
   const store = new ConfigStore(directory, { secretStorage: testSecretStorage() });
   const config = store.get();

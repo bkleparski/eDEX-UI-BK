@@ -2,7 +2,8 @@
 
 /* exported
   PASTE_PREVIEW_LINES, beginSplitterDrag, beginTTYRename, closeActivePane, closeTTYSession,
-  closeTerminalSearch, commitTTYRename, confirmPasteWarning, createPaneChip, createSplitter,
+  closeTerminalSearch, commitTTYRename, confirmCloseActiveTTY, confirmCloseTTYTab,
+  confirmPasteWarning, createPaneChip, createSplitter,
   enterPaneZoom, exitPaneZoom, focusPaneInDirection, getPasteWarningSessionId, getTerminalSearchSessionId,
   getTtyContextSessionId, getTtyRenameSessionId, getZoomedSessionId,
   handleTerminalPasteCapture, hidePasteWarning, hideTTYContextMenu, hideTTYRename,
@@ -516,6 +517,29 @@ function renderTabLabel(tabId) {
   } else {
     indicator?.remove();
   }
+  // OSC 9;4 task progress (WezTerm tab-bar pattern): the tab mirrors the
+  // focused pane's report, or the freshest one from a background pane — a long
+  // task keeps counting on its tab while you work in another panel.
+  let progressBadge = tab.button.querySelector('.tty-progress');
+  const progressEntry = window.osc94Progress?.pickTabProgress(
+    sessions.map((item) => ({ sessionId: item.id, progress: item.progress, updatedAt: item.progressUpdatedAt })),
+    tab.activePaneId
+  );
+  const progressLabel = window.osc94Progress?.progressBadgeLabel(progressEntry?.progress) || null;
+  if (progressLabel) {
+    if (!progressBadge) {
+      progressBadge = document.createElement('span');
+      progressBadge.className = 'tty-progress';
+      progressBadge.setAttribute('role', 'img');
+      contextElement.after(progressBadge);
+    }
+    progressBadge.textContent = progressLabel;
+    progressBadge.dataset.state = progressEntry.progress.state;
+    progressBadge.title = `Postęp zadania — ${progressLabel}`;
+    progressBadge.setAttribute('aria-label', progressBadge.title);
+  } else {
+    progressBadge?.remove();
+  }
   tab.button.dataset.context = context;
   tab.button.dataset.manualName = tab.manualName || '';
   tab.button.dataset.herdrWorker = String(Boolean(session?.herdrPaneId));
@@ -587,7 +611,7 @@ function createPaneChip(sessionId) {
   close.addEventListener('click', event => {
     event.preventDefault();
     event.stopPropagation();
-    closeTTYSession(sessionId);
+    confirmCloseTTYSession(sessionId);
   });
   group.append(chip, close);
   return group;
@@ -629,7 +653,9 @@ function renderPaneChips(tab, sessions, split) {
 }
 
 function renderTerminalTabLabel(session) {
-  if (session) renderTabLabel(session.tabId);
+  if (!session) return;
+  renderTabLabel(session.tabId);
+  window.workspacesUi?.syncTerminalLabel?.(session);
 }
 
 function terminalMenuTargets(session, scope) {
@@ -775,6 +801,54 @@ function closeTTYSession(sessionId) {
   }
 }
 
+// Ostrzeżenie przy zamykaniu terminala z pracującym agentem (⌘W, ✕ karty/
+// panelu) — wzór okna „Zamknąć działające procesy?" z podglądu: pytanie +
+// „Anuluj" / „Zamknij mimo to".
+function confirmTTYCloseQuestion() {
+  return window.confirmDialogApi.show({
+    title: 'Zamknąć działające procesy?',
+    message: 'Ten terminal ma uruchomione procesy. Zamknięcie zatrzyma pracę '
+      + 'w ostatnich widokach tych uruchomień i zakończy wszystkie sesje terminala. Zamknąć mimo to?'
+  });
+}
+
+// Zamknięcie ostatniego terminala kończy całą aplikację (zamykanie świadome —
+// naturalne wyjście powłoki zachowuje dotychczasowy respawn). Zwraca true,
+// gdy aplikacja właśnie się kończy.
+function quitIfLastTerminal(closedIds) {
+  const tabs = window.tabsApi;
+  if (!window.appApi?.quit) return false;
+  const closing = new Set(closedIds);
+  if (tabs.allSessions().some((session) => !closing.has(session.id))) return false;
+  tabs.beginShutdown();
+  window.appApi.quit(true);
+  return true;
+}
+
+async function confirmCloseTTYSession(sessionId) {
+  const session = window.tabsApi.sessions.get(sessionId);
+  if (!session || session.closing) return;
+  if (window.agentStatusApi.isSessionBusy(session) && !await confirmTTYCloseQuestion()) return;
+  closeTTYSession(sessionId);
+  quitIfLastTerminal([sessionId]);
+}
+
+async function confirmCloseTTYTab(tabId) {
+  const sessions = window.tabsApi.tabSessions(tabId);
+  if (!sessions.length) return;
+  const ids = sessions.map((session) => session.id);
+  if (sessions.some((session) => window.agentStatusApi.isSessionBusy(session))
+    && !await confirmTTYCloseQuestion()) return;
+  for (const id of ids) closeTTYSession(id);
+  quitIfLastTerminal(ids);
+}
+
+function confirmCloseActiveTTY() {
+  return window.tabsApi.activeSessionId
+    ? confirmCloseTTYSession(window.tabsApi.activeSessionId)
+    : Promise.resolve();
+}
+
 function initializeTTYContextMenu() {
   const menu = document.getElementById('ttyContextMenu');
   const input = document.getElementById('ttyRenameInput');
@@ -792,6 +866,9 @@ function initializeTTYContextMenu() {
       const targets = terminalMenuTargets(session, scope)[action] || [];
       hideTTYContextMenu();
       for (const pane of targets) closeTTYSession(pane.id);
+      // Zamknięcie wszystkich sesji z menu kontekstowego też kończy aplikację,
+      // gdy nie zostaje ani jeden terminal.
+      quitIfLastTerminal(targets.map((pane) => pane.id));
     }
   });
 
@@ -832,3 +909,5 @@ function initializeTTYContextMenu() {
     hideTTYRename();
   });
 }
+
+window.appApi?.onCloseTerminal?.(() => confirmCloseActiveTTY());

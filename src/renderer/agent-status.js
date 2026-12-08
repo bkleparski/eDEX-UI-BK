@@ -17,6 +17,23 @@ const agentLabels = Object.freeze({
   done: 'Zakończono', error: 'Błąd'
 });
 
+// OSC 9;4 progress parser is shared with the tab progress badge
+// (osc94-progress.js, loaded before this file — see index.html).
+const osc94 = (typeof window !== 'undefined' && window.osc94Progress) || require('./osc94-progress.js');
+const progressAgentStates = Object.freeze({
+  none: null, normal: 'working', error: 'error', indeterminate: 'working', paused: 'waiting'
+});
+
+// Czy terminal ma „żywą" pracę: proces na pierwszym planie albo agent, który
+// zgłasza pracę/czekanie (OSC 9;4, 7501, tytuł). Stany 'done'/'error'/'idle'
+// nie blokują zamykania — to wyłącznie domknięcie.
+function isSessionBusy(session) {
+  if (!session) return false;
+  return Boolean(session.foregroundBusy)
+    || session.agentState === 'working'
+    || session.agentState === 'waiting';
+}
+
 function createAgentTracker(now = () => performance.now()) {
   let lastNotification = -Infinity;
   let source = null;
@@ -33,10 +50,8 @@ function createAgentTracker(now = () => performance.now()) {
         next = agentTitleRules.states.find(([, rule]) => rule.test(value))?.[0] || 'idle';
       } else if (source === channel) next = null;
     } else if (channel === 9 && /^4(?:;|$)/.test(value)) {
-      const progress = /^4;([0-4])(?:;(\d{1,3}))?$/.exec(value);
-      if (progress && !(Number(progress[2]) > 100)) {
-        next = [null, 'working', 'error', 'working', 'waiting'][Number(progress[1])];
-      }
+      const progress = osc94.parseOsc94(value);
+      if (progress) next = progressAgentStates[progress.state];
     } else if (channel === 7501) {
       // Project convention: OSC 7501;state[;description]. Ignore description.
       const token = value.split(';', 1)[0];
@@ -56,6 +71,6 @@ function createAgentTracker(now = () => performance.now()) {
   };
 }
 
-const agentStatusApi = { createAgentTracker, labels: agentLabels };
+const agentStatusApi = { createAgentTracker, isSessionBusy, labels: agentLabels };
 if (typeof window !== 'undefined') window.agentStatusApi = agentStatusApi;
 if (typeof module !== 'undefined') module.exports = agentStatusApi;

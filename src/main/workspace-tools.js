@@ -8,13 +8,14 @@ const {
 } = require('./codex-chat');
 const { AgyChat } = require('./agy-chat');
 const { OpenCodeChat } = require('./opencode-chat');
+const { NvidiaChat } = require('./nvidia-chat');
 const { listAgyConversations, validateAgyConversationId, agyResumeCommand } = require('./agy-conversations');
 const { WorkspaceProviders, PROVIDERS, MODEL_ID } = require('./workspace-providers');
 const { WorkspaceBrowser } = require('./workspace-browser');
 const { BrowserCredentials } = require('./browser-credentials');
 
 
-const chatTypes = Object.freeze({ codex: CodexChat, agy: AgyChat, opencode: OpenCodeChat });
+const chatTypes = Object.freeze({ codex: CodexChat, agy: AgyChat, opencode: OpenCodeChat, nvidia: NvidiaChat });
 const conversationAdapters = Object.freeze({
   codex: {
     list: (cwd, launch, version) => listCodexConversations(cwd, launch, version),
@@ -41,7 +42,8 @@ function registerWorkspaceTools({ requireTrustedSender, activeProjectCwd, launch
   const resuming = new Set();
   const enabledProviders = new Set(configStore?.get().chatProviders || ['codex']);
   const version = app.getVersion();
-  const registry = providers || new WorkspaceProviders({ version, launchCodex: launch });
+  const getApiKey = id => (id === 'nvidia' ? configStore?.get().secrets?.nvidiaApiKey || '' : '');
+  const registry = providers || new WorkspaceProviders({ version, launchCodex: launch, getApiKey });
 
   function disposeSlot(slot) {
     slot?.chat?.dispose();
@@ -127,7 +129,9 @@ function registerWorkspaceTools({ requireTrustedSender, activeProjectCwd, launch
       throw Error('Nieprawidłowe ustawienie dostawcy czatu.');
     }
     const provider = registry.localStatus(providerId);
-    if (enabled && !provider.installed) throw Error('Najpierw zainstaluj lokalne CLI dostawcy.');
+    if (enabled && !provider.installed) {
+      throw Error(provider.requiresApiKey ? 'Najpierw dodaj klucz API dostawcy.' : 'Najpierw zainstaluj lokalne CLI dostawcy.');
+    }
     const next = new Set(enabledProviders);
     if (enabled) next.add(providerId);
     else next.delete(providerId);
@@ -142,6 +146,28 @@ function registerWorkspaceTools({ requireTrustedSender, activeProjectCwd, launch
     return { ...provider, enabled };
   });
 
+  handle('provider-api-key', async ({ payload }) => {
+    const { providerId, apiKey } = payload;
+    if (providerId !== 'nvidia' || typeof apiKey !== 'string' || apiKey.length > 4_096) {
+      throw Error('Nieprawidłowy klucz API dostawcy.');
+    }
+    const trimmed = apiKey.trim();
+    const next = new Set(enabledProviders);
+    if (trimmed) next.add(providerId);
+    else next.delete(providerId);
+    configStore?.update({ secrets: { nvidiaApiKey: trimmed }, chatProviders: [...next] });
+    if (trimmed) enabledProviders.add(providerId);
+    else {
+      enabledProviders.delete(providerId);
+      for (const owner of owners.values()) for (const item of owner.entries.values()) {
+        for (const slot of item.chats.values()) if (slot.providerId === providerId) slot.chat?.cancel();
+      }
+    }
+    registry.invalidate?.(providerId);
+    const inspected = await registry.inspect(providerId, true);
+    return { ...inspected, enabled: enabledProviders.has(providerId) };
+  });
+
   function validateChoice(providerId, model) {
     if (typeof providerId !== 'string' || !Object.hasOwn(chatTypes, providerId)) throw Error('Nieznany dostawca czatu.');
     if (model !== null && (typeof model !== 'string' || !MODEL_ID.test(model))) throw Error('Nieprawidłowy identyfikator modelu.');
@@ -150,11 +176,16 @@ function registerWorkspaceTools({ requireTrustedSender, activeProjectCwd, launch
 
   async function checkProvider(providerId, model) {
     const provider = await registry.inspect(providerId);
+    if (provider.status === 'api-key-required') throw Error('Dodaj klucz API dostawcy w Ustawieniach.');
     if (!provider.installed) throw Error('Nie znaleziono lokalnego CLI dostawcy.');
-    if (provider.status === 'login-required') throw Error('Zaloguj się do lokalnego CLI dostawcy.');
-    if (provider.status !== 'ready') throw Error('Lokalne CLI dostawcy jest obecnie niedostępne.');
+    if (provider.status === 'login-required') {
+      throw Error(provider.requiresApiKey ? 'Nieprawidłowy klucz API dostawcy. Sprawdź go w Ustawieniach.' : 'Zaloguj się do lokalnego CLI dostawcy.');
+    }
+    if (provider.status !== 'ready') {
+      throw Error(provider.requiresApiKey ? 'API dostawcy jest obecnie niedostępne.' : 'Lokalne CLI dostawcy jest obecnie niedostępne.');
+    }
     if (model && !provider.models.some(candidate => candidate.id === model)) {
-      throw Error('Wybrany model nie jest dostępny w lokalnym CLI.');
+      throw Error(provider.requiresApiKey ? 'Wybrany model nie jest dostępny w API dostawcy.' : 'Wybrany model nie jest dostępny w lokalnym CLI.');
     }
   }
 
@@ -168,7 +199,9 @@ function registerWorkspaceTools({ requireTrustedSender, activeProjectCwd, launch
     const chat = new Chat({
       cwd, chatId, model, conversationId,
       publish: value => { if (slot.chat === chat) send('chat', value); },
-      tempRoot: app.getPath('temp'), version, launch: providerId === 'codex' ? launch : launchAgent
+      tempRoot: app.getPath('temp'), version,
+      launch: providerId === 'codex' ? launch : launchAgent,
+      getApiKey: () => getApiKey(providerId)
     });
     return chat;
   }

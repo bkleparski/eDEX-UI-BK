@@ -69,12 +69,13 @@ test('discovery returns CLI-reported model names and auth status with no model t
   assert.deepEqual(result.map(({ id, version, status, defaultModel }) => ({ id, version, status, defaultModel })), [
     { id: 'codex', version: '1.2.3', status: 'ready', defaultModel: 'codex-default' },
     { id: 'agy', version: '1.2.3', status: 'ready', defaultModel: null },
-    { id: 'opencode', version: '1.2.3', status: 'ready', defaultModel: null }
+    { id: 'opencode', version: '1.2.3', status: 'ready', defaultModel: null },
+    { id: 'nvidia', version: null, status: 'api-key-required', defaultModel: null }
   ]);
   assert.deepEqual(result.map(provider => provider.models.map(model => model.name)), [
-    ['Default', 'Alternate'], ['Neon (Low)', 'Neon (High)'], ['google/gemini-4-neon', 'anthropic/claude-sonnet-5-5']
+    ['Default', 'Alternate'], ['Neon (Low)', 'Neon (High)'], ['google/gemini-4-neon', 'anthropic/claude-sonnet-5-5'], []
   ]);
-  assert.deepEqual(result.map(provider => provider.id), ['codex', 'agy', 'opencode']);
+  assert.deepEqual(result.map(provider => provider.id), ['codex', 'agy', 'opencode', 'nvidia']);
   assert.deepEqual(result[0].models[0].efforts, [
     { id: 'medium', description: 'Balanced' }, { id: 'high', description: 'Deep' }
   ]);
@@ -84,7 +85,7 @@ test('discovery returns CLI-reported model names and auth status with no model t
   assert.equal(registry.localStatus('codex').status, 'ready');
   assert.equal(invocations, 5);
   agyLoggedIn = false;
-  assert.deepEqual((await registry.list(true)).map(provider => provider.status), ['ready', 'login-required', 'ready']);
+  assert.deepEqual((await registry.list(true)).map(provider => provider.status), ['ready', 'login-required', 'ready', 'api-key-required']);
   assert.equal(invocations, 10);
   agyInstalled = false;
   assert.equal(registry.localStatus('agy').status, 'missing');

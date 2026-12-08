@@ -4,8 +4,9 @@ const { homedir } = require('node:os');
 const { CodexTransport, launchCodex } = require('./codex-transport');
 const { initializeCodex } = require('./codex-chat');
 const { resolveCli, runCli } = require('./local-agent-process');
+const { NVIDIA_BASE_URL, DEFAULT_NVIDIA_MODEL, FEATURED_NVIDIA_MODELS } = require('./nvidia-chat');
 
-const PROVIDERS = Object.freeze({ codex: 'Codex', agy: 'Antigravity', opencode: 'OpenCode' });
+const PROVIDERS = Object.freeze({ codex: 'Codex', agy: 'Antigravity', opencode: 'OpenCode', nvidia: 'NVIDIA' });
 const MODEL_ID = /^[a-zA-Z0-9][a-zA-Z0-9._:/+@-]{0,127}$/;
 const EFFORT_ID = /^[a-z]{3,16}$/;
 const CACHE_MS = 60_000;
@@ -87,11 +88,64 @@ async function opencodeCatalog(cwd, executable, run) {
   return { status: result.models.length ? 'ready' : 'unavailable', ...result };
 }
 
+async function nvidiaCatalog(apiKey, baseUrl, fetchImpl) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8_000);
+  try {
+    const response = await fetchImpl(`${String(baseUrl || NVIDIA_BASE_URL).replace(/\/+$/, '')}/models`, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${apiKey}`, Accept: 'application/json' },
+      signal: controller.signal
+    });
+    if (response.status === 401 || response.status === 403) return { status: 'login-required' };
+    if (!response.ok) return { status: 'unavailable' };
+    const body = await response.json();
+    const remote = Array.isArray(body?.data) ? body.data : [];
+    const featuredLabels = new Map(FEATURED_NVIDIA_MODELS.map(item => [item.id, item.name]));
+    const remoteIds = new Set(remote.map(item => item?.id).filter(id => typeof id === 'string'));
+    const prioritized = FEATURED_NVIDIA_MODELS
+      .filter(item => !remoteIds.size || remoteIds.has(item.id) || item.id === DEFAULT_NVIDIA_MODEL)
+      .map(item => ({ id: item.id, name: item.name, isDefault: item.id === DEFAULT_NVIDIA_MODEL }));
+    const rest = remote
+      .filter(item => typeof item?.id === 'string' && !featuredLabels.has(item.id))
+      .map(item => ({ id: item.id, name: item.id, isDefault: false }));
+    const result = catalog([...prioritized, ...rest], item => item);
+    return {
+      status: result.models.length ? 'ready' : 'unavailable',
+      ...result,
+      defaultModel: result.defaultModel || result.models[0]?.id || null
+    };
+  } catch {
+    return { status: 'unavailable' };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 class WorkspaceProviders {
-  constructor({ version, resolve = resolveCli, run = runCli, launchCodex: codex = launchCodex } = {}) {
-    Object.assign(this, { version, resolve, run, codex });
+  constructor({
+    version, resolve = resolveCli, run = runCli, launchCodex: codex = launchCodex,
+    getApiKey = null, fetchImpl = globalThis.fetch, nvidiaBaseUrl = NVIDIA_BASE_URL
+  } = {}) {
+    Object.assign(this, { version, resolve, run, codex, getApiKey, fetchImpl, nvidiaBaseUrl });
     this.cache = new Map();
     this.pending = new Map();
+  }
+
+  invalidate(id) {
+    if (id) {
+      this.cache.delete(id);
+      this.pending.delete(id);
+    } else {
+      this.cache.clear();
+      this.pending.clear();
+    }
+  }
+
+  nvidiaKey() {
+    if (typeof this.getApiKey !== 'function') return '';
+    const value = this.getApiKey('nvidia');
+    return typeof value === 'string' ? value.trim() : '';
   }
 
   inspect(id, refresh = false) {
@@ -109,6 +163,17 @@ class WorkspaceProviders {
   }
 
   async detect(id) {
+    if (id === 'nvidia') {
+      const apiKey = this.nvidiaKey();
+      const record = {
+        id, name: PROVIDERS[id], installed: Boolean(apiKey), requiresApiKey: true,
+        configured: Boolean(apiKey), version: apiKey ? 'API' : null,
+        status: apiKey ? 'unavailable' : 'api-key-required', models: [], defaultModel: null
+      };
+      if (!apiKey) return record;
+      const detected = await nvidiaCatalog(apiKey, this.nvidiaBaseUrl, this.fetchImpl);
+      return { ...record, ...detected };
+    }
     const record = { id, name: PROVIDERS[id], installed: false, version: null, status: 'missing', models: [], defaultModel: null };
     try {
       const executable = this.resolve(id);
@@ -127,6 +192,19 @@ class WorkspaceProviders {
   }
 
   localStatus(id) {
+    if (id === 'nvidia') {
+      const configured = Boolean(this.nvidiaKey());
+      const cached = configured ? this.cache.get(id)?.value : null;
+      return {
+        id,
+        name: PROVIDERS[id],
+        installed: configured,
+        requiresApiKey: true,
+        configured,
+        version: configured ? (cached?.version ?? 'API') : null,
+        status: configured ? cached?.status : 'api-key-required'
+      };
+    }
     const installed = Boolean(this.resolve(id));
     const cached = installed ? this.cache.get(id)?.value : null;
     return {
