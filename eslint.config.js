@@ -524,7 +524,7 @@ module.exports = [
     files: [
       'src/renderer/settings-ui.js', 'src/renderer/agent-environment-settings.js', 'src/renderer/filesystem-ui.js', 'src/renderer/theme-ui.js', 'src/renderer/windows-tasks.js', 'src/renderer/pane-move.js',
       'src/renderer/herdr-sessions.js', 'src/renderer/source-control.js', 'src/renderer/workspace-tools.js', 'src/renderer/provider-settings.js', 'src/renderer/chat-format.js', 'src/renderer/agent-icons.js', 'src/renderer/project-search.js', 'src/renderer/command-palette.js', 'src/renderer/ssh-launcher.js', 'src/renderer/actions.js', 'src/renderer/tabs.js', 'src/renderer/workspaces-ui.js',
-      'src/renderer/confirm-dialog.js'
+      'src/renderer/confirm-dialog.js', 'src/renderer/quit-flow.js'
     ],
     languageOptions: {
       sourceType: 'script',

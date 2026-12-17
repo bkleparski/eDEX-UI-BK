@@ -384,7 +384,7 @@ test('inwentarz skrótów w createActionRegistry = klawisze sprzed refaktoru, be
   const found = Object.fromEntries(registry.list().map((entry) => [entry.id, entry.defaultKeys]));
   assert.deepEqual(found, {
     'ssh.toggle-launcher': ['Mod+Shift+KeyH'],
-    'files.filter': ['Mod+KeyF'],
+    'files.filter': [],
     'files.new-folder': ['Mod+Shift+KeyN'],
     'files.select-all': ['Mod+KeyA'],
     'files.copy-path': ['Mod+Alt+KeyC'],
@@ -396,7 +396,7 @@ test('inwentarz skrótów w createActionRegistry = klawisze sprzed refaktoru, be
     'pane.focus-up': ['Mod+Alt+ArrowUp'],
     'pane.focus-down': ['Mod+Alt+ArrowDown'],
     'pane.zoom': ['Mod+Shift+Enter'],
-    'terminal.search': ['Mod+KeyF'],
+    'terminal.search': [],
     'terminal.clear-scrollback': ['Mod+KeyK'],
     'pane.split-right': ['Mod+KeyD'],
     'pane.split-down': ['Mod+Shift+KeyD'],
@@ -415,5 +415,5 @@ test('inwentarz skrótów w createActionRegistry = klawisze sprzed refaktoru, be
     }
   }
   const shared = registry.conflicts().map(({ keys, ids }) => [keys, [...ids].sort()]);
-  assert.deepEqual(shared, [['Mod+KeyF', ['files.filter', 'terminal.search']]], 'jedyny wspólny skrót to ⌘F (FILES vs terminal)');
+  assert.deepEqual(shared, []);
 });

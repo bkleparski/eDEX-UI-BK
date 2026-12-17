@@ -11,9 +11,10 @@
 // config.json and userData/themes/*.json; this module only maps validated values
 // to CSS custom properties and xterm options. No remote fonts or stylesheets.
 const THEME_STORAGE_KEY = 'edex-ui-bk.theme.v1';
+const isDesktop = window.location?.protocol === 'file:';
 
 const HUD_ACCENTS = [
-  { id: 'cyan', label: 'CYAN / TRON', swatch: '#00e5ff', tokens: {
+  { id: 'cyan', label: 'CYAN', swatch: '#00e5ff', tokens: {
     '--cyan': '#00e5ff', '--cyan-bright': '#8ff8ff', '--cyan-dim': '#087f9c',
     '--cyan-rgb': '0 229 255', '--cyan-bright-rgb': '143 248 255', '--cyan-dim-rgb': '8 127 156'
   } },
@@ -70,14 +71,6 @@ const SCROLLBACK_SIZES = [1_000, 10_000, 50_000, 100_000];
 // Switching a preset resets design decisions, not personal colours or terminal
 // history. Every value can subsequently be changed independently in SETTINGS.
 const STYLE_PRESETS = Object.freeze({
-  tron: Object.freeze({
-    style: 'tron', mode: 'dark', uiFont: 'chakra', proseFont: 'mona', displayFont: 'orbitron',
-    codeFont: 'neon', terminalFont: 'neon', uiFontSize: 13, uiFontWeight: 500,
-    panelRadius: 0, controlRadius: 0, controlHeight: 30, panelOpacity: 28,
-    borderOpacity: 65, glowStrength: 60, labelSpacing: 12, titleSpacing: 20,
-    shellPadding: 14, workspaceGap: 14, density: 'comfortable', labelCase: 'uppercase',
-    grid: true, brackets: true, vignette: true, scanlines: false
-  }),
   signal: Object.freeze({
     style: 'signal', mode: 'dark', uiFont: 'mona', proseFont: 'mona', displayFont: 'mona',
     codeFont: 'geist', terminalFont: 'geist', uiFontSize: 13, uiFontWeight: 500,
@@ -85,11 +78,19 @@ const STYLE_PRESETS = Object.freeze({
     borderOpacity: 62, glowStrength: 0, labelSpacing: 0, titleSpacing: 0,
     shellPadding: 10, workspaceGap: 10, density: 'comfortable', labelCase: 'original',
     grid: false, brackets: false, vignette: false, scanlines: false
+  }),
+  next: Object.freeze({
+    style: 'next', mode: 'dark', uiFont: 'mona', proseFont: 'mona', displayFont: 'mona',
+    codeFont: 'geist', terminalFont: 'geist', uiFontSize: 13, uiFontWeight: 500,
+    panelRadius: 12, controlRadius: 7, controlHeight: 28, panelOpacity: 100,
+    borderOpacity: 74, glowStrength: 0, labelSpacing: 0, titleSpacing: 0,
+    shellPadding: 8, workspaceGap: 8, density: 'compact', labelCase: 'original',
+    grid: false, brackets: false, vignette: false, scanlines: false
   })
 });
 
 const DEFAULT_THEME = Object.freeze({
-  ...STYLE_PRESETS.tron,
+  ...STYLE_PRESETS.next,
   accent: 'cyan', terminalColor: 'cyan', terminalFontSize: 12,
   terminalScrollback: 10_000, clipboardWrite: true
 });
@@ -127,15 +128,15 @@ function choice(value, choices, fallback) {
 
 function normalizeTheme(value) {
   const source = value && typeof value === 'object' ? value : {};
-  const style = source.style === 'signal' ? 'signal' : 'tron';
+  const style = choice(source.style, Object.keys(STYLE_PRESETS), DEFAULT_THEME.style);
   const preset = STYLE_PRESETS[style];
-  const merged = { ...preset, ...source, style };
+  const merged = source.style === 'tron' ? { ...source, ...preset } : { ...preset, ...source, style };
   const accentCatalog = [...HUD_ACCENTS, ...customAccents];
   const terminalColorCatalog = [...TERMINAL_COLORS, ...customTerminalColors];
   const fontIds = TERMINAL_FONTS.map(font => font.id);
   return {
     style,
-    mode: style === 'signal' && merged.mode === 'light' ? 'light' : 'dark',
+    mode: merged.mode === 'light' ? 'light' : 'dark',
     accent: isPlausibleId(merged.accent, accentCatalog) ? merged.accent : DEFAULT_THEME.accent,
     terminalColor: isPlausibleId(merged.terminalColor, terminalColorCatalog)
       ? merged.terminalColor : DEFAULT_THEME.terminalColor,
@@ -208,8 +209,9 @@ function signalColor(color, mode) {
 
 function applyHudTokens(theme) {
   const root = document.documentElement;
-  const signal = theme.style === 'signal';
-  root.dataset.themeStyle = theme.style;
+  root.dataset.themeStyle = 'signal';
+  if (theme.style === 'next') root.dataset.desktopNext = '';
+  else delete root.dataset.desktopNext;
   root.dataset.themeMode = theme.mode;
   root.dataset.labelCase = theme.labelCase;
   for (const effect of ['Glow', 'Grid', 'Brackets', 'Vignette', 'Scanlines']) {
@@ -219,17 +221,8 @@ function applyHudTokens(theme) {
   root.dataset.fxCrt = String(theme.scanlines);
 
   const accent = accentById(theme.accent);
-  for (const [token, value] of Object.entries(accent.tokens)) {
-    if (signal) root.style.removeProperty(token);
-    else root.style.setProperty(token, value);
-  }
-  if (signal) {
-    root.style.setProperty('--s-accent', signalColor(accent.swatch, theme.mode));
-    root.style.setProperty('--s-accent-ink', signalSurfaces[theme.mode].ink);
-  } else {
-    root.style.removeProperty('--s-accent');
-    root.style.removeProperty('--s-accent-ink');
-  }
+  root.style.setProperty('--s-accent', signalColor(accent.swatch, theme.mode));
+  root.style.setProperty('--s-accent-ink', signalSurfaces[theme.mode].ink);
 
   const tokens = {
     '--font-ui': UI_FONTS[theme.uiFont],
@@ -273,24 +266,26 @@ function applyHudTokens(theme) {
 function terminalAppearance(theme = currentTheme) {
   const color = terminalColorById(theme.terminalColor);
   const font = terminalFontById(theme.terminalFont);
-  const signal = theme.style === 'signal';
   return {
-    ...(signal ? { signalMode: theme.mode, background: signalSurfaces[theme.mode].background } : {}),
-    foreground: signal ? signalColor(color.foreground, theme.mode) : color.foreground,
-    cursor: signal ? signalColor(color.cursor, theme.mode) : color.cursor,
+    signalMode: theme.mode, background: signalSurfaces[theme.mode].background,
+    foreground: signalColor(color.foreground, theme.mode),
+    cursor: signalColor(color.cursor, theme.mode),
     fontFamily: font.family,
     fontSize: theme.terminalFontSize,
     scrollback: theme.terminalScrollback
   };
 }
 
+function saveConfig(theme) {
+  return window.settingsApi.update({
+    appearance: { ...theme, ...(isDesktop ? { desktopNextIntroduced: true } : {}) },
+    windowTheme: theme.mode
+  });
+}
+
 function queueConfigSave(theme) {
   if (!window.settingsApi?.update) return;
-  const payload = {
-    appearance: { ...theme },
-    windowTheme: theme.style === 'signal' ? theme.mode : 'tron'
-  };
-  const save = () => window.settingsApi.update(payload).catch(console.error);
+  const save = () => saveConfig(theme).catch(console.error);
   if (typeof window.setTimeout !== 'function') return;
   window.clearTimeout(configSaveTimer);
   configSaveTimer = window.setTimeout(save, 180);
@@ -317,7 +312,7 @@ function applyTheme(theme, { persist = true, notify = true } = {}) {
 
 function setTheme(patch) {
   let next = { ...currentTheme, ...patch };
-  if (STYLE_PRESETS[patch.style] && patch.style !== currentTheme.style) {
+  if (Object.hasOwn(STYLE_PRESETS, patch.style) && patch.style !== currentTheme.style) {
     next = {
       ...next,
       ...STYLE_PRESETS[patch.style],
@@ -333,8 +328,12 @@ function setTheme(patch) {
 function applyPreset(id) {
   const preset = customPresets.find(item => item.id === id);
   if (!preset) return currentTheme;
+  const style = preset.appearance?.style;
+  const changesToOrFromNext = style && style !== currentTheme.style
+    && (style === 'next' || currentTheme.style === 'next');
   return applyTheme({
     ...currentTheme,
+    ...(changesToOrFromNext ? STYLE_PRESETS[style] : {}),
     ...(preset.appearance || {}),
     accent: id,
     terminalColor: id
@@ -371,8 +370,16 @@ async function loadPersistedAppearance() {
   const version = changeVersion;
   try {
     const settings = await window.settingsApi.get();
-    if (settings?.appearance && version === changeVersion) {
-      applyTheme({ ...currentTheme, ...settings.appearance }, { persist: false, notify: true });
+    if (!settings || version !== changeVersion) return;
+    const saved = { ...currentTheme, ...settings.appearance };
+    if (isDesktop && settings.appearance?.desktopNextIntroduced !== true && window.settingsApi.update) {
+      // Write the marker and chosen style together in config.json.
+      const migrated = saved.style === 'next' ? saved : { ...saved, ...STYLE_PRESETS.next, mode: saved.mode };
+      const theme = applyTheme(migrated, { persist: false });
+      saveTheme(theme);
+      await saveConfig(theme);
+    } else if (settings.appearance) {
+      saveTheme(applyTheme(saved, { persist: false }));
     }
   } catch (error) { console.error('Could not load appearance settings:', error); }
 }
@@ -387,8 +394,7 @@ window.themeApi = Object.freeze({
   defaults: DEFAULT_THEME,
   get: () => ({ ...currentTheme }),
   appearance: theme => terminalAppearance(theme),
-  accentColor: (accent, theme = currentTheme) => theme.style === 'signal'
-    ? signalColor(accent.swatch, theme.mode) : accent.swatch,
+  accentColor: (accent, theme = currentTheme) => signalColor(accent.swatch, theme.mode),
   set: setTheme,
   applyPreset,
   reset: () => applyTheme({ ...DEFAULT_THEME }),

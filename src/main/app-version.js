@@ -1,13 +1,12 @@
 'use strict';
 
-// The public version stays `0.4.21` for at most 24 h, while daily fixes
-// increment the macOS build number (`build.mac.bundleVersion`). The HUD must
-// show the full build so two installed copies can be told apart.
+// electron-builder strips build settings and retains extraMetadata at the root.
 function fullVersion(packageJson = require('../../package.json')) {
   const version = typeof packageJson?.version === 'string' ? packageJson.version : '';
-  const build = typeof packageJson?.build?.mac?.bundleVersion === 'string'
-    ? packageJson.build.mac.bundleVersion : '';
-  if (build && (!version || build.startsWith(version + '.'))) return build;
+  const build = packageJson?.build?.mac?.bundleVersion ?? packageJson?.bundleVersion;
+  const base = version.replace(/-dev$/, '');
+  if (typeof build === 'string' && /^\d+\.\d+\.\d+\.\d+$/.test(build)
+      && (!version || build.slice(0, build.lastIndexOf('.')) === base)) return build;
   return version;
 }
 

@@ -1123,3 +1123,17 @@ body.is-resizing-browser * { cursor: col-resize !important; user-select: none; }
 #workspaceEffort { background-image: none; padding-right: 5px; }
 
 .workspace-composer-row .workspace-model-pick { max-width: min(320px, 48vw); }
+
+#workspaceOpenBot { grid-template-rows: auto minmax(0, 1fr); }
+#workspaceOpenBot .workspace-browser-toolbar { display: flex; align-items: center; gap: 8px; padding: 5px 9px; }
+#workspaceOpenBot strong { color: var(--accent); }
+#workspaceOpenBot span { font-size: 11px; opacity: .75; }
+#workspaceOpenBotReload { margin-left: auto; }
+#workspaceOpenBotView { min-height: 0; display: grid; place-items: center; text-align: center; }
+
+.terminal-surface.has-workspace-browser.has-both-tools {
+  grid-template-columns: minmax(0, 1fr) var(--workspace-divider) minmax(0, var(--workspace-browser-width))
+    var(--workspace-divider) minmax(0, var(--openbot-width));
+}
+.terminal-surface.has-both-tools > #workspaceOpenBotDivider { grid-column: 4; }
+.terminal-surface.has-both-tools > #workspaceOpenBot { grid-column: 5; }

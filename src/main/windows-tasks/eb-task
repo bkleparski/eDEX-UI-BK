@@ -1,0 +1,14 @@
+#!/bin/sh
+# Packaged macOS CLI. Resolve the executable inside this bundle only.
+set -eu
+script=$0
+while [ -L "$script" ]; do
+  target=$(/usr/bin/readlink "$script")
+  case "$target" in
+    /*) script=$target ;;
+    *) script="$(/usr/bin/dirname "$script")/$target" ;;
+  esac
+done
+contents=$(CDPATH= cd -- "$(/usr/bin/dirname "$script")/../.." && pwd -P)
+runtime=$(/usr/bin/plutil -extract CFBundleExecutable raw -o - "$contents/Info.plist")
+exec /usr/bin/env ELECTRON_RUN_AS_NODE=1 "$contents/MacOS/$runtime" "$contents/Resources/app.asar/src/main/windows-tasks/cli.js" "$@"

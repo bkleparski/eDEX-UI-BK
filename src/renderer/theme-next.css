@@ -1,0 +1,120 @@
+.brand-next { display: none; }
+
+[data-desktop-next] {
+  --s-window: #0c0f13;
+  --s-hover: #1c232b;
+  --s-border: #343c47;
+  --s-muted: #9da9b7;
+  --next-chrome: #171d25;
+  --next-sidebar: #141920;
+}
+
+[data-desktop-next][data-theme-mode="light"] {
+  --s-window: #e8ecf1;
+  --s-hover: #e5ebf2;
+  --s-border: #bfc9d5;
+  --s-muted: #556171;
+  --next-chrome: #f0f3f7;
+  --next-sidebar: #f6f8fb;
+}
+
+[data-desktop-next] .app-shell { row-gap: 4px; }
+
+[data-desktop-next] .top-hud.panel.hud-frame {
+  background: var(--next-chrome);
+  border-color: var(--s-border);
+}
+
+[data-desktop-next] .brand-lockup {
+  align-items: center;
+  gap: 8px;
+}
+
+[data-desktop-next] .brand-grid { display: none; }
+[data-desktop-next] .brand-next {
+  display: inline-block;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--s-accent);
+  color: var(--s-accent-ink);
+  font: 750 10px/1.35 var(--font-ui);
+  letter-spacing: .08em;
+}
+
+[data-desktop-next] .workspace > :is(.telemetry-panel, .wsx-panel, #herdrSessionsPanel).panel.hud-frame {
+  background-color: var(--next-sidebar);
+}
+
+[data-desktop-next] .wsx-heading h2 {
+  font: 700 12px/1.3 var(--font-ui);
+  color: var(--s-text);
+}
+
+[data-desktop-next] :is(.wsx-row, .wsx-terminal) { border-radius: var(--radius-control); }
+[data-desktop-next] .wsx-row-name {
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: normal;
+}
+[data-desktop-next] :is(.wsx-row-path, .wsx-row-meta) { color: var(--s-muted); }
+
+[data-desktop-next] .wsx-row.is-active {
+  background: var(--s-selection);
+  border-color: var(--s-accent);
+}
+
+[data-desktop-next] .wsx-terminal[aria-current="true"] {
+  background: var(--s-selection);
+  box-shadow: inset 2px 0 var(--s-accent);
+}
+
+[data-desktop-next] .terminal-heading {
+  padding: 4px 8px;
+  background: var(--next-chrome);
+  border-bottom: 1px solid var(--s-border);
+}
+
+[data-desktop-next] #ttyTabs[data-foreground="true"] .tty-tab-group:has(> .tty-tab.is-active[data-pane-count="1"]),
+[data-desktop-next] #ttyTabs[data-foreground="true"] .tty-tab-group:has(> .tty-tab.is-active) .tty-pane-group:has(.tty-pane-chip.is-active),
+[data-desktop-next] .terminal-heading .workspace-tabs .workspace-tab.is-active {
+  background: var(--s-surface);
+  border-color: var(--s-border);
+  box-shadow: inset 0 -2px var(--s-accent);
+}
+
+[data-desktop-next] #ttyTabs[data-foreground="true"] .tty-tab.is-active,
+[data-desktop-next] #ttyTabs[data-foreground="true"] .tty-pane-chip.is-active,
+[data-desktop-next] .terminal-heading .workspace-tabs .workspace-tab.is-active {
+  font-weight: 700;
+}
+
+[data-desktop-next] .browser-tab-item.is-active {
+  box-shadow: inset 0 -2px var(--s-accent);
+}
+
+[data-desktop-next] .terminal-surface { padding: 4px; }
+[data-desktop-next] .terminal-tab-view .terminal-instance::after {
+  border-radius: min(7px, var(--radius-control));
+}
+
+[data-desktop-next] .terminal-tab-view .terminal-instance.is-active-pane::after {
+  content: none;
+}
+
+/* A short edge marker only when more than one pane is visible. */
+[data-desktop-next] .terminal-tab-view:not(.is-zoomed) .terminal-split > .terminal-instance.is-active-pane::after {
+  content: '';
+  inset: 0 auto auto 50%;
+  transform: translateX(-50%);
+  width: min(36px, 30%);
+  height: 2px;
+  border: 0;
+  border-radius: 1px;
+  box-shadow: none;
+  background: color-mix(in srgb, var(--s-accent) 42%, var(--s-border));
+}
+
+[data-desktop-next] .bottom-hud.panel.hud-frame {
+  background: transparent;
+  border-color: transparent;
+}

@@ -80,6 +80,18 @@ test('appearance settings persist as sanitized JSON and survive reload', (t) => 
   assert.throws(() => store.update({ appearance: [] }), /Invalid appearance settings/);
 });
 
+test('Desktop Next migration marker survives saving another style and reloading', (t) => {
+  const directory = temporaryDirectory(t);
+  const store = new ConfigStore(directory);
+  store.update({ appearance: { style: 'next', mode: 'light', desktopNextIntroduced: true } });
+  const migrated = new ConfigStore(directory);
+  assert.equal(migrated.getPublic().appearance.style, 'next');
+  migrated.update({ appearance: { style: 'signal', desktopNextIntroduced: true } });
+  assert.deepEqual(new ConfigStore(directory).getPublic().appearance, {
+    style: 'signal', desktopNextIntroduced: true
+  });
+});
+
 test('ConfigStore writes secrets atomically with owner-only permissions and never exposes values', (t) => {
   const directory = temporaryDirectory(t);
   const store = new ConfigStore(directory);
@@ -342,4 +354,10 @@ test('workspace config removes Claude from stored choices and rejects it in upda
   assert.deepEqual(store.get().chatProviders, ['codex', 'agy', 'opencode']);
   assert.throws(() => store.update({ chatProviders: ['claude'] }), /Invalid chat providers/);
   assert.deepEqual(store.get().chatProviders, ['codex', 'agy', 'opencode']);
+});
+
+test('Removed Tron style is ignored while retaining terminal preferences', t => {
+  const store = new ConfigStore(temporaryDirectory(t));
+  store.update({ appearance: { style: 'tron', terminalScrollback: 50000 } });
+  assert.deepEqual(store.getPublic().appearance, { terminalScrollback: 50000 });
 });

@@ -14,6 +14,7 @@
     <link rel="stylesheet" href="subscription-usage.css">
     <link rel="stylesheet" href="theme-custom.css">
     <link rel="stylesheet" href="workspaces.css">
+    <link rel="stylesheet" href="theme-next.css">
   </head>
   <body class="booting">
     <div class="app-shell" id="appShell">
@@ -21,7 +22,8 @@
         <div class="top-hud__content boot-content boot-content--top">
           <div class="brand-lockup">
             <span class="hud-title">EBARTNET-UI</span>
-            <span class="hud-label">GRID TERMINAL</span>
+            <span class="hud-label brand-grid">GRID TERMINAL</span>
+            <span class="brand-next">NEXT</span>
           </div>
           <div class="session-telemetry hud-label">
             <span id="hudHostname">LOCALHOST</span>
@@ -35,7 +37,10 @@
                   <path d="M7.3 20.5a4.8 4.8 0 0 1-4.1-7.4 4.8 4.8 0 0 1 4.3-7.3 4.8 4.8 0 0 1 8.6 0 4.8 4.8 0 0 1 4.7 7.3 4.8 4.8 0 0 1-4.1 7.4Z"/>
                   <path d="m8.2 10.1 3.1 2.8-3.1 2.8m5 .1h2.7"/>
                 </svg>
-                <span>—</span>
+                <span class="subscription-badge__metrics">
+                  <span class="subscription-badge__line" data-usage-window="weekly"><span class="subscription-badge__prefix">T- </span><span class="subscription-badge__value">—</span></span>
+                  <span class="subscription-badge__line" data-usage-window="fiveHour" hidden><span class="subscription-badge__prefix">5h- </span><span class="subscription-badge__value">—</span></span>
+                </span>
               </button>
               <button class="subscription-badge" type="button" data-usage-provider="agy"
                 aria-label="Antigravity · Gemini · Pozostały limit tygodniowy: brak danych"
@@ -51,7 +56,21 @@
                   </defs>
                   <path d="M2.4 20.3 8.5 6.7a3.8 3.8 0 0 1 7 0l6.1 13.6c-2.8-.7-5-3-7-6.2l-1.6-2.9a1.2 1.2 0 0 0-2 0l-1.6 2.9c-2 3.2-4.2 5.5-7 6.2Z" fill="url(#subscriptionAgyGradient)"/>
                 </svg>
-                <span>—</span>
+                <span class="subscription-badge__metrics">
+                  <span class="subscription-badge__line" data-usage-window="weekly"><span class="subscription-badge__prefix">T- </span><span class="subscription-badge__value">—</span></span>
+                  <span class="subscription-badge__line" data-usage-window="fiveHour" hidden><span class="subscription-badge__prefix">5h- </span><span class="subscription-badge__value">—</span></span>
+                </span>
+              </button>
+              <button class="subscription-badge" type="button" data-usage-provider="claude"
+                aria-label="Claude · Pozostały limit tygodniowy: brak danych"
+                aria-haspopup="dialog" aria-controls="subscriptionUsage" aria-expanded="false">
+                <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path fill="#de8866" fill-rule="evenodd" d="M5 5h14v5h3v5h-3v3h-2v3h-2v-3h-2v3h-2v-3H9v3H7v-3H5v-3H2v-5h3z M8 8v3h2V8z M15 8v3h2V8z"/>
+                </svg>
+                <span class="subscription-badge__metrics">
+                  <span class="subscription-badge__line" data-usage-window="weekly"><span class="subscription-badge__prefix">T- </span><span class="subscription-badge__value">—</span></span>
+                  <span class="subscription-badge__line" data-usage-window="fiveHour" hidden><span class="subscription-badge__prefix">5h- </span><span class="subscription-badge__value">—</span></span>
+                </span>
               </button>
               <button class="subscription-badge" type="button" data-usage-provider="opencode"
                 aria-label="OpenCode Go · Pozostały limit tygodniowy: brak danych"
@@ -60,7 +79,17 @@
                   <path fill-rule="evenodd" d="M2 1h12v14H2zm3 3v8h6V4z"/>
                   <path opacity=".45" d="M5 8h6v4H5z"/>
                 </svg>
-                <span>—</span>
+                <span class="subscription-badge__metrics">
+                  <span class="subscription-badge__line" data-usage-window="weekly"><span class="subscription-badge__prefix">T- </span><span class="subscription-badge__value">—</span></span>
+                  <span class="subscription-badge__line" data-usage-window="fiveHour" hidden><span class="subscription-badge__prefix">5h- </span><span class="subscription-badge__value">—</span></span>
+                </span>
+              </button>
+              <button class="subscription-badge" type="button" data-usage-provider="grok"
+                aria-label="Grok · brak danych" aria-haspopup="dialog" aria-controls="subscriptionUsage" aria-expanded="false">
+                <span class="subscription-badge__metrics">
+                  <span class="subscription-badge__line"><strong>Grok</strong></span>
+                  <span class="subscription-badge__line" data-usage-window="weekly"><span class="subscription-badge__prefix"></span><span class="subscription-badge__value">—</span></span>
+                </span>
               </button>
             </div>
             <button class="top-action hud-label" id="sshToggle" type="button" aria-controls="sshDialog" aria-expanded="false" title="Szybkie połączenie SSH (⇧⌘H)">SSH</button>
@@ -298,8 +327,8 @@
             <h1 class="hud-title" id="terminalPanelTitle">COMMAND GRID</h1>
             <div class="tty-strip">
               <div class="tty-tabs" id="ttyTabs" role="tablist" aria-label="Sesje terminala"></div>
-              <div class="workspace-tabs" id="workspaceTabs" aria-label="Czaty i przeglądarka"></div>
-              <button id="workspaceAdd" class="tty-tab hud-label workspace-add" type="button" aria-label="Nowy widok" aria-expanded="false" aria-controls="workspaceAddMenu" title="Nowy czat, terminal lub przeglądarka" hidden>+</button>
+              <div class="workspace-tabs" id="workspaceTabs" aria-label="Czaty, przeglądarka i OpenBot"></div>
+              <button id="workspaceAdd" class="tty-tab hud-label workspace-add" type="button" aria-label="Nowy widok" aria-expanded="false" aria-controls="workspaceAddMenu" title="Nowy czat, terminal, przeglądarka lub OpenBot" hidden>+</button>
             </div>
             <span class="hud-label clipboard-toast" id="clipboardToast" role="status"
               aria-live="polite" data-tone="ok" hidden></span>
@@ -446,6 +475,18 @@
                 </div>
               </div>
             </section>
+            <div class="workspace-browser-divider" id="workspaceOpenBotDivider" role="separator"
+              aria-orientation="vertical" aria-label="Szerokość OpenBot" tabindex="0"
+              title="Przeciągnij lub użyj strzałek. Dwuklik przywraca domyślny układ." hidden></div>
+            <section class="workspace-browser" id="workspaceOpenBot" aria-label="OpenBot" hidden>
+              <div class="workspace-browser-toolbar">
+                <strong>OpenBot</strong><span>Wszystkie projekty</span>
+                <button class="wb-button" id="workspaceOpenBotReload" type="button" title="Odśwież OpenBot" aria-label="Odśwież OpenBot">↻</button>
+                <button class="wb-button" id="workspaceOpenBotHide" type="button" title="Ukryj OpenBot" aria-label="Ukryj OpenBot">×</button>
+              </div>
+              <div id="workspaceOpenBotView" role="status">Łączenie z OpenBot…</div>
+            </section>
+
           </div>
         </section>
 
@@ -476,7 +517,7 @@
             <div class="file-toolbar__actions">
               <button class="view-mode-btn hud-label" id="filePasteHere" type="button" hidden>WKLEJ TUTAJ</button>
               <button class="view-mode-btn hud-label" id="fileNewFolder" type="button" title="NOWY FOLDER (⇧⌘N)">New</button>
-              <button class="view-mode-btn hud-label" id="fileFilterToggle" type="button" aria-pressed="false" title="FILTRUJ (⌘F)">Find</button>
+              <button class="view-mode-btn hud-label" id="fileFilterToggle" type="button" aria-pressed="false" title="FILTRUJ">Find</button>
             </div>
           </div>
           <div class="file-filter" id="fileFilterBar" hidden>
@@ -529,6 +570,7 @@
         <button class="tty-context-menu__item hud-label" id="workspaceAddTerminal" type="button">Nowy terminal</button>
         <button class="tty-context-menu__item hud-label" id="workspaceAddChat" type="button">Nowy czat</button>
         <button class="tty-context-menu__item hud-label" id="workspaceAddBrowser" type="button">Nowa przeglądarka</button>
+        <button class="tty-context-menu__item hud-label" id="workspaceAddOpenBot" type="button" title="Wspólny panel dla wszystkich projektów">OpenBot</button>
         <button class="tty-context-menu__item hud-label" id="workspaceAddWindows" type="button" hidden>Zadania Windows</button>
       </div>
 
@@ -756,7 +798,7 @@
                 <select id="themePreset" class="hud-select"><option value="">Wybierz preset…</option></select>
               </div>
               <label for="themeStyle" class="field-label hud-label">Styl</label>
-              <select id="themeStyle" class="hud-select"><option value="tron">Tron / GRID</option><option value="signal">Signal</option></select>
+              <select id="themeStyle" class="hud-select"><option value="signal">Signal</option><option value="next">Next</option></select>
               <label for="themeMode" class="field-label hud-label" hidden>Tryb</label>
               <select hidden id="themeMode" class="hud-select"><option value="dark">Ciemny</option><option value="light">Jasny</option></select>
               <div class="theme-field">

@@ -145,7 +145,7 @@
       elements[id].value = String(theme[key]);
       document.getElementById(`${id}Value`).textContent = format(theme[key]);
     }
-    elements.themeMode.disabled = theme.style !== 'signal';
+    elements.themeMode.disabled = false;
     for (const button of document.querySelectorAll('.mode-gallery button')) {
       button.disabled = elements.themeMode.disabled;
       button.setAttribute('aria-pressed', String(button.dataset.mode === (button.disabled ? 'dark' : theme.mode)));

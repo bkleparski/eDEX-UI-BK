@@ -16,6 +16,9 @@ function runShortcutsTest(window) {
   window.webContents.once('did-finish-load', () => {
     setTimeout(async () => {
       const openExternal = shell.openExternal;
+      const openPath = shell.openPath;
+      const openedPaths = [];
+      shell.openPath = async (target) => { openedPaths.push(target); return ''; };
       const openedLinks = [];
       shell.openExternal = async (url) => { openedLinks.push(url); };
       try {
@@ -63,9 +66,28 @@ function runShortcutsTest(window) {
             foreign.remove();
             await wait(300);
 
-            // --- ⌘F poza panelem FILES otwiera wyszukiwanie w terminalu
-            press('KeyF');
-            evidence.cmdFOpensTerminalSearch = visible('terminalSearchBar');
+            if (isMac) {
+              const workspace = window.tabsApi.library.active();
+              const previous = workspace.root;
+              workspace.root = '/tmp/finder-shortcut-test';
+              const library = window.tabsApi.library;
+              const other = library.add('Finder menu test', false, { root: '/tmp/finder-menu-test' });
+              try {
+                press('KeyF');
+                window.workspacesUi.render();
+                const option = [...document.querySelectorAll('.wsx-option')].find(button =>
+                  button.textContent === 'Otwórz katalog w Finderze' &&
+                  button.closest('.wsx-card').textContent.includes(other.name));
+                option.click();
+                evidence.finderMenuKeepsActiveWorkspace = library.active().id === workspace.id;
+              } finally {
+                workspace.root = previous;
+                library.remove(other.id);
+                window.workspacesUi.render();
+              }
+            }
+            window.actionsApi.run('terminal.search');
+            evidence.paletteOpensTerminalSearch = visible('terminalSearchBar');
             pressKey(document.getElementById('terminalSearchInput'), 'Escape');
             evidence.escClosesTerminalSearch = !visible('terminalSearchBar');
             const foreignF = document.createElement('input');
@@ -166,8 +188,8 @@ function runShortcutsTest(window) {
             document.getElementById('fileList').focus();
             evidence.fileListFocused = document.activeElement === document.getElementById('fileList');
 
-            press('KeyF');
-            evidence.cmdFInFilesOpensFilter = visible('fileFilterBar') && !visible('terminalSearchBar');
+            document.getElementById('fileFilterToggle').click();
+            evidence.buttonOpensFilter = visible('fileFilterBar') && !visible('terminalSearchBar');
             pressKey(document.getElementById('fileFilterInput'), 'Escape');
             evidence.escClosesFilter = !visible('fileFilterBar');
             document.getElementById('fileList').focus();
@@ -239,6 +261,10 @@ function runShortcutsTest(window) {
           };
           step().catch(reject);
         })`);
+        if (process.platform === 'darwin') {
+          report.menuOpensClickedRoot = openedPaths.includes('/tmp/finder-menu-test');
+          report.cmdFOpensActiveRoot = openedPaths.includes('/tmp/finder-shortcut-test');
+        }
         report.httpsLinkReachesSystemBrowser = openedLinks.length === 1 && openedLinks[0] === 'https://example.test/terminal';
         console.log(`Shortcuts diagnostics: ${JSON.stringify(report)}`);
         const failures = Object.entries(report).filter(([, value]) => value !== true).map(([key]) => key);
@@ -249,6 +275,7 @@ function runShortcutsTest(window) {
         console.error(`Shortcuts test failed: ${error.message}`);
         process.exitCode = 1;
       } finally {
+        shell.openPath = openPath;
         shell.openExternal = openExternal;
       }
       app.quit();

@@ -1,8 +1,3 @@
 #!/bin/sh
-# Preserve the platform opener for files, options and explicit application choices.
-if [ "$#" -eq 1 ] && [ -n "$EDEX_BROWSER_SESSION" ]; then
-  case "$1" in
-    [hH][tT][tT][pP]://*|[hH][tT][tT][pP][sS]://*) exec "$(dirname "$0")/eb-open" "$1" ;;
-  esac
-fi
+# Use the macOS opener for ordinary links. eb-open explicitly opens an app tab.
 exec /usr/bin/open "$@"

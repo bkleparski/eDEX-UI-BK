@@ -1,5 +1,6 @@
 'use strict';
 
+const { layoutOpenBot, disposeOpenBot } = require('./openbot-panel');
 const fs = require('node:fs/promises');
 const { randomUUID } = require('node:crypto');
 const { app, BrowserWindow, ipcMain, safeStorage } = require('electron');
@@ -71,6 +72,7 @@ function registerWorkspaceTools({ requireTrustedSender, activeProjectCwd, launch
         const cleanup = () => {
           if (owners.get(senderId) === owner) owners.delete(senderId);
           for (const entry of owner.entries.values()) disposeEntry(entry);
+          disposeOpenBot(owner, window);
           owner.entries.clear();
         };
         window.once('closed', cleanup);
@@ -512,6 +514,14 @@ function registerWorkspaceTools({ requireTrustedSender, activeProjectCwd, launch
     chat.attach(attachment);
     chat.connect().catch(() => {});
     return chat.snapshot(true);
+  });
+
+  handle('openbot-focus', ({ owner, workspace }) => {
+    if (owner.active === workspace && owner.openBot?.getVisible()) owner.openBot.webContents.focus();
+  });
+
+  handle('openbot-layout', ({ owner, window, workspace, payload }) => {
+    if (owner.active === workspace) layoutOpenBot(owner, window, payload.bounds, payload.reload);
   });
 
   handle('browser-open', ({ window, owner, workspace, entry, send, payload }) => {

@@ -47,3 +47,16 @@ test('keyboard: Left widens, Right narrows, Shift is a larger step, Home/End jum
   assert.equal(split.keyboardWidth(400, 'End', false, 1000), 710);
   assert.equal(split.keyboardWidth(400, 'Enter', false, 1000), null);
 });
+
+test('three panels keep separate widths and fit the available space', () => {
+  for (const width of [650, 860, 901, 1200, 1363, 2500]) {
+    for (const ratios of [[], [0.7, 0.3], [0.25, 0.6], [1, 0]]) {
+      const { terminal, browser, bot, min } = split.three(width, ...ratios);
+      assert.equal(terminal + browser + bot + 2 * split.DIVIDER, width);
+      assert.ok(Math.min(terminal, browser, bot) >= min);
+    }
+  }
+  assert.equal(split.three(1220, 0.75, 0.4).terminal, 300);
+  assert.equal(split.three(1220, 0.75, 0.4).browser, 420);
+  assert.equal(split.three(1220, 0.75, 0.4).bot, 480);
+});

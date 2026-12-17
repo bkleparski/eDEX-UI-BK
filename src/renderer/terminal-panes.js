@@ -448,7 +448,7 @@ async function splitActivePane(direction) {
 }
 
 function closeActivePane() {
-  if (window.tabsApi.activeSessionId) closeTTYSession(window.tabsApi.activeSessionId);
+  return confirmCloseActiveTTY();
 }
 
 function positionTTYOverlay(element, anchorX, anchorY, offset = 6) {
@@ -825,10 +825,19 @@ function quitIfLastTerminal(closedIds) {
   return true;
 }
 
+async function allowTerminalClose(sessions) {
+  if (sessions.some(session => window.agentStatusApi.isSessionBusy(session))) return confirmTTYCloseQuestion();
+  if (window.tabsApi.allSessions().some(session => !session.closing && !sessions.includes(session))) return true;
+  return window.confirmDialogApi.show({
+    title: 'Zamknąć ostatni terminal?',
+    message: 'Zamknięcie ostatniego terminala zakończy aplikację.'
+  });
+}
+
 async function confirmCloseTTYSession(sessionId) {
   const session = window.tabsApi.sessions.get(sessionId);
   if (!session || session.closing) return;
-  if (window.agentStatusApi.isSessionBusy(session) && !await confirmTTYCloseQuestion()) return;
+  if (!await allowTerminalClose([session]) || session.closing) return;
   closeTTYSession(sessionId);
   quitIfLastTerminal([sessionId]);
 }
@@ -837,8 +846,7 @@ async function confirmCloseTTYTab(tabId) {
   const sessions = window.tabsApi.tabSessions(tabId);
   if (!sessions.length) return;
   const ids = sessions.map((session) => session.id);
-  if (sessions.some((session) => window.agentStatusApi.isSessionBusy(session))
-    && !await confirmTTYCloseQuestion()) return;
+  if (!await allowTerminalClose(sessions)) return;
   for (const id of ids) closeTTYSession(id);
   quitIfLastTerminal(ids);
 }
@@ -853,7 +861,7 @@ function initializeTTYContextMenu() {
   const menu = document.getElementById('ttyContextMenu');
   const input = document.getElementById('ttyRenameInput');
 
-  menu.addEventListener('click', (event) => {
+  menu.addEventListener('click', async (event) => {
     const action = event.target.closest('[data-action]')?.dataset.action;
     const sessionId = ttyContextSessionId;
     if (!action || !sessionId) return;
@@ -865,6 +873,7 @@ function initializeTTYContextMenu() {
     else {
       const targets = terminalMenuTargets(session, scope)[action] || [];
       hideTTYContextMenu();
+      if (!targets.length || !await allowTerminalClose(targets)) return;
       for (const pane of targets) closeTTYSession(pane.id);
       // Zamknięcie wszystkich sesji z menu kontekstowego też kończy aplikację,
       // gdy nie zostaje ani jeden terminal.

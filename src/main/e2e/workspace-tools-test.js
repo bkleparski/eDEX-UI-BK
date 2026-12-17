@@ -9,7 +9,7 @@ const https = require('node:https');
 const os = require('node:os');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
-const { app, nativeImage } = require('electron');
+const { app, nativeImage, shell } = require('electron');
 const { waitForRendererCondition } = require('./visual-test');
 const { BrowserCredentials } = require('../browser-credentials');
 
@@ -339,41 +339,70 @@ async function run(window, ownerFor, cwd) {
       console.log('Source Control standalone GUI: PASS ' + JSON.stringify(initial));
       fs.rmSync(fixture, {recursive:true,force:true}); app.quit(); return;
     }
-    const terminalUrl = root + '/one';
-    const oscLink = '\r\n\x1b]8;;' + terminalUrl + '\x1b\\Kliknij\x1b]8;;\x1b\\';
-    const linkPoint = await js(`(() => new Promise((resolve, reject) => {
-      const { terminal, container } = window.tabsApi.activeSession();
-      terminal.write(${JSON.stringify(oscLink)}, () => {
-      const buffer = terminal.buffer.active;
-      let found;
-      for (let row = 0; row < terminal.rows; row++) {
-        const line = buffer.getLine(buffer.viewportY + row)?.translateToString(true) || '';
-        const column = line.indexOf('Kliknij');
-        if (column >= 0) { found = { row, column }; break; }
+    const isMac = process.platform === 'darwin';
+    const openedExternally = [];
+    const openExternal = shell.openExternal;
+    shell.openExternal = async url => { openedExternally.push(url); };
+    try {
+      for (const kind of ['OSC 8', 'plain']) {
+        const terminalUrl = root + '/one?link=' + encodeURIComponent(kind);
+        const label = kind === 'OSC 8' ? 'Kliknij' : terminalUrl;
+        const link = kind === 'OSC 8'
+          ? '\r\n\x1b]8;;' + terminalUrl + '\x1b\\' + label + '\x1b]8;;\x1b\\'
+          : '\r\n' + label + ' \r\n';
+        const point = await js(`(() => new Promise((resolve, reject) => {
+          const { terminal, container } = window.tabsApi.activeSession();
+          terminal.write(${JSON.stringify(link)}, () => {
+            const buffer = terminal.buffer.active;
+            for (let row = 0; row < terminal.rows; row++) {
+              const line = buffer.getLine(buffer.viewportY + row)?.translateToString(true) || '';
+              const column = line.indexOf(${JSON.stringify(label)});
+              if (column < 0) continue;
+              const rect = container.querySelector('.xterm-screen').getBoundingClientRect();
+              resolve({
+                x: Math.round(rect.left + (column + 2.5) * rect.width / terminal.cols),
+                y: Math.round(rect.top + (row + 0.5) * rect.height / terminal.rows)
+              });
+              return;
+            }
+            reject(Error('Link nie trafił do widocznego bufora xterm.'));
+          });
+        }))()`);
+        for (const external of [true, false]) {
+          const modifiers = external === isMac ? [] : ['alt'];
+          hud.sendInputEvent({ type: 'mouseMove', x: point.x, y: point.y - 20, modifiers });
+          hud.sendInputEvent({ type: 'mouseMove', ...point, modifiers });
+          await wait("window.tabsApi.activeSession().container.querySelector('.xterm-cursor-pointer')",
+            'aktywny link ' + kind);
+          for (const type of ['mouseDown', 'mouseUp']) {
+            hud.sendInputEvent({ type, ...point, button: 'left', clickCount: 1, modifiers });
+          }
+          if (external) {
+            for (let attempt = 0; attempt < 75 && !openedExternally.includes(terminalUrl); attempt++) await delay(40);
+            assert.equal(openedExternally.filter(url => url === terminalUrl).length, 1, kind + ' przez shell.openExternal');
+            assert.deepEqual(await tabs('browser'), []);
+          } else {
+            await wait(el('Address') + '.value === ' + JSON.stringify(terminalUrl), 'adres linku ' + kind + ' w karcie');
+            await waitBrowserVisibility(true);
+            const linkedPage = browser().contents;
+            assert(await waitForRendererCondition(linkedPage, 'location.href === ' + JSON.stringify(terminalUrl)));
+            const linkedPageClosed = once(linkedPage, 'destroyed');
+            await click('BrowserClose');
+            await linkedPageClosed;
+            await wait(`(() => {
+              const session = window.tabsApi.activeSession();
+              const dimensions = session?.fitAddon.proposeDimensions();
+              return dimensions && dimensions.cols === session.terminal.cols && dimensions.rows === session.terminal.rows;
+            })()`, 'ponowne dopasowanie terminala po zamknięciu karty');
+            assert.equal(openedExternally.filter(url => url === terminalUrl).length, 1, kind + ' w karcie bez shell.openExternal');
+          }
+        }
       }
-      if (!found) { reject(Error('Link OSC 8 nie trafił do widocznego bufora xterm.')); return; }
-      const rect = container.querySelector('.xterm-screen').getBoundingClientRect();
-      resolve({
-        x: Math.round(rect.left + (found.column + 2.5) * rect.width / terminal.cols),
-        y: Math.round(rect.top + (found.row + 0.5) * rect.height / terminal.rows),
-        row: found.row, column: found.column, rows: terminal.rows, cols: terminal.cols
-      });
-      });
-    }))()`);
-    await shot('osc8-link-visible');
-    hud.sendInputEvent({ type: 'mouseMove', ...linkPoint });
-    await wait("window.tabsApi.activeSession().container.querySelector('.xterm-cursor-pointer')",
-      'aktywny link OSC 8');
-    for (const type of ['mouseDown', 'mouseUp']) {
-      hud.sendInputEvent({ type, ...linkPoint, button: 'left', clickCount: 1 });
+    } finally {
+      shell.openExternal = openExternal;
     }
-    await wait(el('Address') + '.value === ' + JSON.stringify(terminalUrl), 'adres linku OSC 8 w karcie');
-    await waitBrowserVisibility(true);
-    const linkedPage = browser().contents;
-    assert(await waitForRendererCondition(linkedPage, 'location.href === ' + JSON.stringify(terminalUrl)));
-    const linkedPageClosed = once(linkedPage, 'destroyed');
-    await click('BrowserClose');
-    await linkedPageClosed;
+    console.log('Terminal link routing: PASS (plain and OSC 8, normal and Alt mouse events, shell.openExternal stubbed)');
+    if (process.env.EDEX_LINK_ROUTING_ONLY === '1') return;
     const multi = await js("typeof window.workspaceToolsApi.listProviders === 'function'");
     await choose('Chat');
     await wait(el('Prompt') + ' === document.activeElement', 'fokus pola czatu');

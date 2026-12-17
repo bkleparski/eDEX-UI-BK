@@ -15,9 +15,10 @@ const ID_PATTERN = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
 
 function defaultStorePath() {
   const home = os.homedir();
+  const profile = require('../../../package.json').name;
   return process.platform === 'darwin'
-    ? path.join(home, 'Library', 'Application Support', 'EBARTNET-UI', 'windows-tasks')
-    : path.join(home, '.local', 'share', 'ebartnet-ui', 'windows-tasks');
+    ? path.join(home, 'Library', 'Application Support', profile, 'windows-tasks')
+    : path.join(home, '.local', 'share', profile, 'windows-tasks');
 }
 
 function ensurePrivateDirectory(directory) {

@@ -52,6 +52,17 @@ function createWorkspacesUi(options = {}) {
     return null;
   }
 
+  const supportsFinder = win.edexCapabilities?.platform === 'darwin' && win.edexCapabilities.openFile;
+
+  async function openInFinder(root) {
+    setError(null);
+    try { await win.filesApi.open(root); }
+    catch (error) {
+      setPanel(true);
+      setError('Nie udało się otworzyć katalogu w Finderze: ' + error.message);
+    }
+  }
+
   const MODES = {
     new: { title: 'Nowy projekt', label: 'Nazwa projektu', placeholder: 'my-app', submit: 'Utwórz projekt' },
     folder: { title: 'Folder lokalny', label: 'Ścieżka folderu', placeholder: '/Users/bartek/Projekty', submit: 'Otwórz folder' },
@@ -256,6 +267,17 @@ function createWorkspacesUi(options = {}) {
         await assignDirectory(workspace.id);
       });
       menu.append(assign);
+      if (supportsFinder && workspace.root) {
+        const open = doc.createElement('button');
+        open.type = 'button';
+        open.className = 'wsx-option';
+        open.textContent = 'Otwórz katalog w Finderze';
+        open.addEventListener('click', () => {
+          closeWorkspaceMenu();
+          return openInFinder(workspace.root);
+        });
+        menu.append(open);
+      }
       function toggleOptions(event) {
         event.preventDefault();
         if (openWorkspaceMenu === menu && menu.matches(':popover-open')) { closeWorkspaceMenu(); return; }
@@ -680,6 +702,11 @@ function createWorkspacesUi(options = {}) {
 
   const registry = options.actionsApi || win.actionsApi;
   if (registry?.register) {
+    if (supportsFinder) {
+      registry.register({ id: 'workspaces.open-finder', title: 'Otwórz katalog projektu w Finderze',
+        defaultKeys: ['Mod+KeyF'], when: () => !tabs.switching && Boolean(library.active()?.root),
+        run: () => openInFinder(library.active().root) });
+    }
     registry.register({ id: 'workspaces.panel', title: 'Obszary robocze: pokaż panel', run: () => setPanel(true) });
     registry.register({ id: 'workspaces.new', title: 'Obszary robocze: nowy projekt', when: () => !busy,
       run: () => { setPanel(true); openDialog('new'); } });

@@ -29,6 +29,9 @@
   let selection;
   let layoutFrame;
   let lastBounds;
+  let openBotVisible = false;
+  let openBotSelected = false;
+  let reloadOpenBot = false;
   let browserContextTarget = null;
 
   window.terminalApi?.onData(({ sessionId, data }) => {
@@ -90,6 +93,12 @@
   }
   let dragging = null;
   let splitWidth = readSplit();
+  const THREE_KEY = 'ebartnet.threePanels.v1';
+  let ratios = [];
+  try {
+    const saved = JSON.parse(localStorage.getItem(THREE_KEY));
+    if (Array.isArray(saved) && saved.length === 2 && saved.every(Number.isFinite)) ratios = saved;
+  } catch { /* private storage */ }
   const split = window.browserSplit;
   const SPLIT_KEY = 'edex-ui-bk.browserWidth.v1';
   let tabsKey;
@@ -213,10 +222,16 @@
     const tab = activeChat(state);
     $('Chat').hidden = !tab;
     terminals.hidden = Boolean(tab);
+    const sidePanel = openBotVisible || state.browserOpened;
+    $('OpenBot').hidden = !openBotVisible;
+    const both = Boolean(openBotVisible && state.browserOpened);
     $('Browser').hidden = !state.browserOpened;
-    $('BrowserDivider').hidden = !state.browserOpened;
-    surface.classList.toggle('has-workspace-tool', Boolean(tab || state.browserOpened));
-    surface.classList.toggle('has-workspace-browser', Boolean(state.browserOpened));
+    $('OpenBotDivider').hidden = !both;
+    surface.classList.toggle('has-both-tools', both);
+    $('BrowserDivider').hidden = !sidePanel;
+    $('BrowserDivider').setAttribute('aria-label', both ? 'Szerokość terminala' : openBotVisible ? 'Szerokość OpenBot' : 'Szerokość przeglądarki');
+    surface.classList.toggle('has-workspace-tool', Boolean(tab || sidePanel));
+    surface.classList.toggle('has-workspace-browser', Boolean(sidePanel));
     $('AddChat').textContent = !multi && chatTabs(state).length ? 'Otwórz czat' : 'Nowy czat';
     $('AddBrowser').textContent = 'Nowa przeglądarka';
     renderTabs(state);
@@ -249,7 +264,7 @@
   }
 
   function renderTabs(state) {
-    const key = JSON.stringify([state.id, state.view, state.activeKey, state.tabs.map(tab => [
+    const key = JSON.stringify([openBotVisible, state.id, state.view, state.activeKey, state.tabs.map(tab => [
       tab.key, tabLabel(tab), Boolean(tab.chat?.busy), tab.chat?.state
     ])]);
     if (key === tabsKey) return syncTabSelection(state);
@@ -257,7 +272,9 @@
     window.workspacesUi?.render();
     const focused = document.activeElement?.closest?.('#workspaceTabs [data-key]')?.dataset.key;
     const container = $('Tabs');
-    container.replaceChildren(...state.tabs.map(tab => {
+    // The global tab is never persisted in the project's tab list.
+    const tabs = openBotVisible ? [...state.tabs, { kind: 'openbot', key: 'openbot', title: 'OpenBot' }] : state.tabs;
+    container.replaceChildren(...tabs.map(tab => {
       const group = element('div', '', 'tty-tab-group workspace-tab-group');
       group.dataset.key = tab.key;
       const button = element('button', tabLabel(tab), 'tty-tab hud-label workspace-tab');
@@ -268,6 +285,13 @@
       if (tab.kind === 'chat') {
         button.classList.toggle('is-busy', Boolean(tab.chat?.busy));
         button.addEventListener('click', () => showChat(tab));
+      } else if (tab.kind === 'openbot') {
+        button.classList.add('is-pane');
+        button.title = 'OpenBot • wszystkie projekty';
+        button.addEventListener('click', () => {
+          selectOpenBot();
+          api.focusOpenBot(state.id).catch(console.error);
+        });
       } else {
         button.classList.add('is-pane');
         button.addEventListener('click', () => { markBrowser(true); $('Address').focus(); $('Address').select(); });
@@ -284,8 +308,13 @@
       close.title = tab.kind === 'chat'
         ? (tab.chat?.busy ? 'Zamknij rozmowę i przerwij bieżące zadanie' : 'Zamknij rozmowę')
         : 'Zamknij przeglądarkę';
+      if (tab.kind === 'openbot') {
+        close.title = 'Ukryj OpenBot';
+        close.setAttribute('aria-label', 'Ukryj kartę OpenBot');
+      }
       close.addEventListener('click', event => {
         event.stopPropagation();
+        if (tab.kind === 'openbot') return toggleOpenBot(false);
         if (tab.kind === 'chat') closeChat(tab); else closeBrowser();
       });
       group.append(button, close);
@@ -298,10 +327,11 @@
   function syncTabSelection(state) {
     if (!state) return;
     const browser = state.browserOpened && state.browserSelected;
-    document.getElementById('ttyTabs').dataset.foreground = String(!browser && state.view !== 'chat');
+    document.getElementById('ttyTabs').dataset.foreground = String(!openBotSelected && !browser && state.view !== 'chat');
     for (const button of document.querySelectorAll('#ttyTabs .tty-tab, #workspaceTabs .workspace-tab')) {
       const terminal = Boolean(button.dataset.tabId);
-      const selected = browser ? button.dataset.kind === 'browser'
+      const selected = openBotSelected ? button.dataset.kind === 'openbot'
+        : browser ? button.dataset.kind === 'browser'
         : state.view === 'chat' ? button.dataset.key === state.activeKey
         : terminal && button.dataset.tabId === window.tabsApi.activeTabId;
       button.classList.toggle('is-active', selected);
@@ -333,6 +363,7 @@
 
   function showChat(tab) {
     const state = current();
+    openBotSelected = false;
     state.browserSelected = false;
     state.view = 'chat';
     state.activeKey = tab.key;
@@ -423,11 +454,7 @@
   };
 
   function openUrl(href, event) {
-    if (event?.altKey && window.terminalApi?.openLink) {
-      window.terminalApi.openLink(href).catch(console.error);
-    } else {
-      window.workbenchUi.openBrowser(href);
-    }
+    return window.openWorkspaceWebLink(event, href);
   }
 
   async function copyText(text, button) {
@@ -1053,23 +1080,26 @@
   function layout() {
     layoutFrame = undefined;
     const state = current();
-    if (!state?.browserOpened) return;
+    if (!state) return;
     const browser = state.browser;
-    const shown = browser?.url && !state.showHome && !browser.error && !dragging
-      && !$('Browser').hidden && !document.querySelector(modal);
-    let bounds = null;
-    if (shown) {
-      const rect = $('Viewport').getBoundingClientRect();
+    const visible = !dragging && !document.querySelector(modal);
+    function boundsFor(id) {
+      const rect = $(id).getBoundingClientRect();
       const x = Math.ceil(rect.left);
       const y = Math.ceil(rect.top);
       const width = Math.floor(Math.min(rect.right, innerWidth)) - x;
       const height = Math.floor(Math.min(rect.bottom, innerHeight)) - y;
-      if (width > 0 && height > 0) bounds = { x, y, width, height };
+      return width > 0 && height > 0 ? { x, y, width, height } : null;
     }
-    const key = JSON.stringify(bounds);
+    const web = visible && state.browserOpened && browser?.url && !state.showHome && !browser.error
+      ? boundsFor('Viewport') : null;
+    const bot = visible && openBotVisible ? boundsFor('OpenBotView') : null;
+    const key = JSON.stringify([state.id, web, bot]);
     if (key === lastBounds) return;
     lastBounds = key;
-    api.layoutBrowser(state.id, bounds).catch(console.error);
+    if (state.browserOpened) api.layoutBrowser(state.id, web).catch(console.error);
+    api.layoutOpenBot?.(state.id, bot, reloadOpenBot).catch(console.error);
+    if (bot) reloadOpenBot = false;
   }
 
   // ---- dzielnik przeglądarki ---------------------------------------------
@@ -1090,9 +1120,25 @@
   // dociętą do bieżącej szerokości (okno bywa węższe niż przy zapisie).
   function applySplit() {
     const divider = $('BrowserDivider');
-    if (divider.hidden || !current()?.browserOpened) return;
+    if (divider.hidden) return;
     const total = surfaceWidth();
     if (total <= 0) return;
+    if (!$('OpenBotDivider').hidden) {
+      const { space, min, side, bot, browser } = split.three(total, ...ratios);
+      surface.style.setProperty('--workspace-browser-width', browser + 'px');
+      surface.style.setProperty('--openbot-width', bot + 'px');
+      surface.dataset.browserWidth = String(browser);
+      for (const [node, low, high, value] of [
+        [divider, bot + min, space - min, side],
+        [$('OpenBotDivider'), min, side - min, bot]
+      ]) {
+        node.setAttribute('aria-valuemin', low);
+        node.setAttribute('aria-valuemax', high);
+        node.setAttribute('aria-valuenow', value);
+        node.setAttribute('aria-valuetext', (node === divider ? space - value : value) + ' px');
+      }
+      return;
+    }
     const minBrowser = preferredBrowserWidth();
     const { min, max } = split.bounds(total, minBrowser);
     const width = splitWidth === null ? split.defaultWidth(total, minBrowser) : split.clamp(splitWidth, total, minBrowser);
@@ -1100,13 +1146,24 @@
     divider.setAttribute('aria-valuemin', String(min));
     divider.setAttribute('aria-valuemax', String(max));
     divider.setAttribute('aria-valuenow', String(width));
-    divider.setAttribute('aria-valuetext', `Przeglądarka ${width} px`);
+    divider.setAttribute('aria-valuetext', `${openBotVisible ? 'OpenBot' : 'Przeglądarka'} ${width} px`);
     surface.dataset.browserWidth = String(width);
   }
 
-  function setSplit(width, { persist = true } = {}) {
-    splitWidth = split.clamp(width, surfaceWidth(), preferredBrowserWidth());
-    if (persist) saveSplit();
+  function setSplit(divider, width, { persist = true } = {}) {
+    if (!$('OpenBotDivider').hidden) {
+      const { space, side, bot } = split.three(surfaceWidth(), ...ratios);
+      if (!space) return;
+      const value = Math.max(Number(divider.getAttribute('aria-valuemin')),
+        Math.min(Number(divider.getAttribute('aria-valuemax')), width));
+      ratios = divider === $('OpenBotDivider') ? [side / space, value / space] : [value / space, bot / space];
+      if (persist) {
+        try { localStorage.setItem(THREE_KEY, JSON.stringify(ratios)); } catch { /* private storage */ }
+      }
+    } else {
+      splitWidth = split.clamp(width, surfaceWidth(), preferredBrowserWidth());
+      if (persist) saveSplit();
+    }
     applySplit();
     refitTerminals();
     scheduleLayout();
@@ -1123,8 +1180,8 @@
   function beginDrag(event) {
     if (event.button !== 0 || dragging) return;
     event.preventDefault();
-    const divider = $('BrowserDivider');
-    dragging = {
+    const divider = event.currentTarget;
+    dragging = { divider,
       id: event.pointerId, startX: event.clientX,
       startWidth: Number(divider.getAttribute('aria-valuenow')) || split.defaultWidth(surfaceWidth(), preferredBrowserWidth())
     };
@@ -1137,13 +1194,13 @@
 
   function moveDrag(event) {
     if (!dragging || event.pointerId !== dragging.id) return;
-    setSplit(dragging.startWidth + dragging.startX - event.clientX, { persist: false });
+    setSplit(dragging.divider, dragging.startWidth + dragging.startX - event.clientX, { persist: false });
   }
 
   function endDrag(event) {
     if (!dragging || (event && event.pointerId !== undefined && event.pointerId !== dragging.id)) return;
     if (event?.type === 'pointerup') moveDrag(event);
-    const divider = $('BrowserDivider');
+    const divider = dragging.divider;
     try {
       if (divider.hasPointerCapture(dragging.id)) divider.releasePointerCapture(dragging.id);
     } catch { /* brak przechwycenia */ }
@@ -1151,33 +1208,37 @@
     document.body.classList.remove('is-resizing-browser');
     $('Browser').classList.remove('is-resizing');
     divider.classList.remove('is-dragging');
-    setSplit(Number(divider.getAttribute('aria-valuenow')));
+    setSplit(divider, Number(divider.getAttribute('aria-valuenow')));
     lastBounds = undefined;
     layout();
     refitTerminals();
   }
 
-  {
-    const divider = $('BrowserDivider');
+  for (const divider of [$('BrowserDivider'), $('OpenBotDivider')]) {
     divider.addEventListener('pointerdown', beginDrag);
     document.addEventListener('pointermove', moveDrag, true);
     divider.addEventListener('pointercancel', endDrag);
     divider.addEventListener('lostpointercapture', () => endDrag());
     document.addEventListener('pointerup', endDrag, true);
-    window.addEventListener('blur', () => endDrag());
+    if (divider === $('BrowserDivider')) window.addEventListener('blur', () => endDrag());
     divider.addEventListener('dblclick', () => {
-      splitWidth = null;
-      try { localStorage.removeItem(SPLIT_KEY); } catch { /* tryb prywatny */ }
+      const both = !$('OpenBotDivider').hidden;
+      if (both) ratios = [];
+      else splitWidth = null;
+      try { localStorage.removeItem(both ? THREE_KEY : SPLIT_KEY); } catch { /* tryb prywatny */ }
       applySplit();
       refitTerminals();
       scheduleLayout();
     });
     divider.addEventListener('keydown', event => {
       const current = Number(divider.getAttribute('aria-valuenow')) || split.defaultWidth(surfaceWidth(), preferredBrowserWidth());
-      const next = split.keyboardWidth(current, event.key, event.shiftKey, surfaceWidth(), preferredBrowserWidth());
-      if (next === null) return;
+      const step = event.shiftKey ? 48 : 16;
+      const next = $('OpenBotDivider').hidden
+        ? split.keyboardWidth(current, event.key, event.shiftKey, surfaceWidth(), preferredBrowserWidth())
+        : ({ ArrowLeft: current + step, ArrowRight: current - step, Home: 0, End: surfaceWidth() })[event.key];
+      if (!Number.isFinite(next)) return;
       event.preventDefault();
-      setSplit(next);
+      setSplit(divider, next);
     });
   }
 
@@ -1278,10 +1339,35 @@
     }
   }
 
+  function toggleOpenBot(visible) {
+    closeMenu(false);
+    openBotVisible = visible;
+    openBotSelected = visible;
+    if (visible) current().browserSelected = false;
+    render();
+    refitTerminals();
+    if (!visible) focusTerminal();
+  }
+
+  $('AddOpenBot').addEventListener('click', () => toggleOpenBot(true));
+  $('OpenBotHide').addEventListener('click', () => toggleOpenBot(false));
+  $('OpenBotReload').addEventListener('click', () => {
+    $('OpenBotView').textContent = 'Łączenie z OpenBot…';
+    reloadOpenBot = true;
+    lastBounds = undefined;
+    scheduleLayout();
+  });
+  api.onOpenBotError?.(() => {
+    $('OpenBotView').textContent = 'Nie udało się otworzyć OpenBot. Użyj ↻, aby spróbować ponownie.';
+    api.layoutOpenBot(current().id, null).catch(console.error);
+  });
+
   async function openBrowser(url) {
+
     const state = current();
     if (!state.browserOpened) state.tabs.push({ kind: 'browser', key: 'browser', title: 'Przeglądarka' });
     state.browserOpened = true;
+    openBotSelected = false;
     state.browserSelected = true;
     state.browserError = '';
     const profile = library.active().browserProfile;
@@ -1975,6 +2061,7 @@
   });
 
   const resize = new ResizeObserver(() => { applySplit(); scheduleLayout(); });
+  resize.observe($('OpenBotView'));
   resize.observe($('Viewport'));
   resize.observe(surface);
   window.addEventListener('resize', () => { applySplit(); scheduleLayout(); });
@@ -2013,9 +2100,18 @@
     $('Address').focus();
     window.workspacesUi?.render();
   }
+  function selectOpenBot() {
+    if (!openBotVisible || !current()) return;
+    openBotSelected = true;
+    current().browserSelected = false;
+    syncTabSelection(current());
+    window.workspacesUi?.render();
+  }
+  api.onOpenBotFocus?.(selectOpenBot);
   function markBrowser(selected) {
     const state = current();
-    if (!state || Boolean(state.browserSelected) === selected) return;
+    if (!state || (!openBotSelected && Boolean(state.browserSelected) === selected)) return;
+    openBotSelected = false;
     state.browserSelected = selected;
     syncTabSelection(state);
     window.workspacesUi?.render();

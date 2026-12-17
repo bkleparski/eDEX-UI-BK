@@ -1407,7 +1407,6 @@ function registerFileBrowserActions() {
   register({
     id: 'files.filter',
     title: 'FILES: filtruj',
-    defaultKeys: ['Mod+KeyF'],
     when: panelFocused,
     run: openFileFilter
   });

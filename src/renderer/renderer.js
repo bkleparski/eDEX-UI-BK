@@ -454,13 +454,11 @@ function initializeControls() {
 
   document.addEventListener('keydown', handleFileBrowserKeydown, true);
 
-  // Skróty FILES rejestrują się przed globalnymi: ten sam ⌘F należy do panelu
-  // FILES, gdy fokus jest w nim, a w pozostałych przypadkach do wyszukiwania
-  // w terminalu (pierwsza pasująca akcja w kolejności rejestracji wygrywa).
   registerFileBrowserActions();
   registerShortcutActions();
   document.addEventListener('keydown', (event) => {
     if (bootActive || document.getElementById('appShell').inert) return;
+    if (event.code === 'KeyW' && (event.repeat || event.isComposing)) return;
     window.actionsApi.handleKeydown(event);
   }, true);
 }
@@ -489,13 +487,9 @@ function registerShortcutActions() {
   register({ id: 'pane.focus-down', title: 'Pane: fokus w dół', defaultKeys: ['Mod+Alt+ArrowDown'], run: focusPane('down') });
   // ⇧⌘⏎ - tymczasowy zoom panelu na cały tab, jak w iTerm2.
   register({ id: 'pane.zoom', title: 'Pane: zoom na cały tab', defaultKeys: ['Mod+Shift+Enter'], run: toggleActivePaneZoom });
-  // ⌘F należy do FILES, gdy panel ma fokus (file-browser.js); wszędzie indziej
-  // - a to zdecydowanie częstszy przypadek, bo terminal trzyma fokus DOM nawet
-  // przy otwartym FILES - ⌘F otwiera wyszukiwanie w terminalu, jak w iTerm2.
   register({
     id: 'terminal.search',
     title: 'Terminal: szukaj',
-    defaultKeys: ['Mod+KeyF'],
     when: notTypingInForeignInput,
     run: openTerminalSearch
   });
@@ -509,12 +503,8 @@ function registerShortcutActions() {
   });
   register({ id: 'pane.split-right', title: 'Pane: dodaj kolejny terminal w układzie 2×2', defaultKeys: ['Mod+KeyD'], run: split('cycle') });
   register({ id: 'pane.split-down', title: 'Pane: podziel jeden pod drugim', defaultKeys: ['Mod+Shift+KeyD'], run: split('column') });
-  register({ id: 'pane.close', title: 'Pane: zamknij', defaultKeys: ['Mod+Shift+KeyW'], run: closeActivePane });
-  // ⌘W zamyka pojedynczy terminal (z ostrzeżeniem przy pracującym agencie);
-  // zamknięcie ostatniego terminala kończy aplikację. Akcelerator obsługuje
-  // też menu aplikacji (app-menu.js -> app:close-terminal), a w trybie web
-  // ten rejestr jest jedyną ścieżką.
-  register({ id: 'terminal.close', title: 'Terminal: zamknij', defaultKeys: ['Mod+KeyW'], run: () => confirmCloseActiveTTY() });
+  register({ id: 'pane.close', title: 'Pane: zamknij', defaultKeys: ['Mod+Shift+KeyW'], when: notTypingInForeignInput, run: closeActivePane });
+  register({ id: 'terminal.close', title: 'Terminal: zamknij', defaultKeys: ['Mod+KeyW'], when: notTypingInForeignInput, run: () => confirmCloseActiveTTY() });
   register({ id: 'view.toggle-scanlines', title: 'Widok: scanlines', defaultKeys: ['Mod+Shift+KeyL'], run: toggleScanlines });
   register({
     id: 'files.toggle-dotfiles',
@@ -742,6 +732,20 @@ function initializeTerminalClipboard(container, terminal) {
   }, true);
 }
 
+window.openWorkspaceWebLink = (event, uri) => {
+  let target;
+  try { target = new URL(uri); } catch { return; }
+  if (target.protocol !== 'http:' && target.protocol !== 'https:') return;
+
+  const capabilities = window.edexCapabilities;
+  const macDesktop = capabilities?.platform === 'darwin' && capabilities.nativeDialogs;
+  const openInside = macDesktop ? event?.altKey : !event?.altKey;
+  if (window.workbenchUi && (openInside || !window.terminalApi?.openLink)) {
+    return window.workbenchUi.openBrowser(uri);
+  }
+  return window.terminalApi.openLink(uri).catch(error => console.warn('Failed to open link:', error));
+};
+
 async function createTerminalSession({
   tabId = null,
   splitFrom = null,
@@ -797,19 +801,12 @@ async function createTerminalSession({
   else tab.view.append(container);
 
   const appearance = window.themeApi?.appearance() || {};
-  const openWebLink = (event, uri) => {
-    if (window.workbenchUi && !event.altKey) {
-      window.workbenchUi.openBrowser(uri);
-      return;
-    }
-    window.terminalApi.openLink(uri).catch((error) => console.warn('Failed to open link:', error));
-  };
   const terminal = new Terminal({
     // SearchAddon's match highlighting uses registerDecoration, which xterm
     // gates behind this flag as a "proposed" (not yet stabilized) API.
     allowProposedApi: true,
     macOptionClickForcesSelection: true,
-    linkHandler: { activate: openWebLink },
+    linkHandler: { activate: window.openWorkspaceWebLink },
     cursorBlink: true,
     convertEol: false,
     fontFamily: appearance.fontFamily || '"Monaspace Neon NF", "Geist Mono", "SF Mono", Menlo, monospace',
@@ -853,7 +850,7 @@ async function createTerminalSession({
   terminal.loadAddon(fitAddon);
   const searchAddon = new SearchAddon.SearchAddon();
   terminal.loadAddon(searchAddon);
-  terminal.loadAddon(new WebLinksAddon.WebLinksAddon(openWebLink));
+  terminal.loadAddon(new WebLinksAddon.WebLinksAddon(window.openWorkspaceWebLink));
   // FitAddon measures its parent. Give it precisely the area below the worker heading.
   const terminalViewport = document.createElement('div');
   terminalViewport.className = 'terminal-viewport';

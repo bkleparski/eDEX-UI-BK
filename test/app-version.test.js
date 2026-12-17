@@ -11,3 +11,14 @@ test('HUD version uses the full macOS build number', () => {
   assert.equal(fullVersion({}), '');
   assert.equal(fullVersion(require('../package.json')), require('../package.json').build.mac.bundleVersion);
 });
+
+test('Desktop Next uses the same numeric build in source and packaged metadata', () => {
+  const { version, build } = require('../package.json');
+  assert.equal(build.extraMetadata.bundleVersion, build.mac.bundleVersion);
+  assert.equal(fullVersion({ version, ...build.extraMetadata }), build.mac.bundleVersion);
+  assert.equal(fullVersion({ version: '0.5.0-dev', bundleVersion: '0.5.0.2' }), '0.5.0.2');
+  for (const bundleVersion of ['0.5.1.2', '0.5.0-dev.2', '0.5.0.2x', '0.5.0.1.2', 2]) {
+    assert.equal(fullVersion({ version: '0.5.0-dev', bundleVersion }), '0.5.0-dev');
+  }
+  assert.equal(fullVersion({ version: '0.5.0-beta', bundleVersion: '0.5.0.2' }), '0.5.0-beta');
+});

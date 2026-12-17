@@ -21,7 +21,7 @@ function defaultConfig(platform = process.platform) {
     version: CONFIG_VERSION,
     agentEnvironment: platform === 'darwin' ? 'herdr' : 'direct',
     agentPermissions: 'default',
-    windowTheme: 'tron',
+    windowTheme: 'dark',
     appearance: null,
     chatProviders: ['codex'],
     secrets: {
@@ -71,7 +71,7 @@ function normalizeConfig(input, platform = process.platform) {
   if (Array.isArray(input.chatProviders)) {
     config.chatProviders = CHAT_PROVIDER_IDS.filter(id => input.chatProviders.includes(id));
   }
-  if (['light', 'dark', 'tron'].includes(input.windowTheme)) config.windowTheme = input.windowTheme;
+  if (['light', 'dark'].includes(input.windowTheme)) config.windowTheme = input.windowTheme;
   if (input.appearance !== undefined && input.appearance !== null) {
     config.appearance = normalizeAppearance(input.appearance);
   }

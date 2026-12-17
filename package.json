@@ -1,6 +1,6 @@
 {
   "name": "ebartnet-ui",
-  "version": "0.4.21",
+  "version": "0.5.0",
   "private": true,
   "author": "Bartłomiej Kleparski",
   "description": "EBARTNET-UI — a macOS terminal workspace with split panes, project browsers, agent chats and live telemetry.",
@@ -36,8 +36,6 @@
     "start": "electron .",
     "web": "node src/server/index.js",
     "dist": "electron-builder --mac --arm64",
-    "install:app": "bash scripts/update-macos.sh",
-    "publish:update:mac": "bash scripts/publish-update-macos.sh",
     "postinstall": "node node_modules/electron/install.js && npm run rebuild:native",
     "rebuild:native": "electron-builder install-app-deps",
     "lint": "eslint .",
@@ -88,6 +86,9 @@
   "build": {
     "appId": "pl.ebartnet.edex-ui-bk",
     "productName": "EBARTNET-UI",
+    "extraMetadata": {
+      "bundleVersion": "0.5.0.11"
+    },
     "asar": true,
     "asarUnpack": [
       "node_modules/node-pty/**/*"
@@ -110,10 +111,13 @@
           "eb-open",
           "open",
           "eb-browser-mcp",
-          "eb-task",
           "ai.cmd",
           "search.cmd"
         ]
+      },
+      {
+        "from": "src/main/windows-tasks/eb-task",
+        "to": "bin/eb-task"
       },
       {
         "from": "resources/shell-integration",
@@ -122,10 +126,6 @@
           "osc7-prompt.ps1",
           "zsh/.zshenv"
         ]
-      },
-      {
-        "from": "scripts/update-macos.sh",
-        "to": "update-macos.sh"
       }
     ],
     "directories": {
@@ -133,7 +133,7 @@
       "output": "dist"
     },
     "mac": {
-      "bundleVersion": "0.4.21.53",
+      "bundleVersion": "0.5.0.11",
       "entitlements": "build/entitlements.mac.plist",
       "extendInfo": {
         "NSMicrophoneUsageDescription": "EBARTNET-UI potrzebuje mikrofonu do funkcji głosowych programów uruchamianych w terminalu."
@@ -186,6 +186,7 @@
         }
       ]
     },
-    "artifactName": "${productName}-${version}-${arch}.${ext}"
+    "artifactName": "${productName}-${version}-${arch}.${ext}",
+    "npmRebuild": false
   }
 }

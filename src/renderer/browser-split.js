@@ -38,7 +38,16 @@ const browserSplit = (() => {
     return null;
   }
 
-  return Object.freeze({ DIVIDER, MIN_BROWSER, MIN_OTHER, bounds, clamp, defaultWidth, keyboardWidth });
+  // Widths are stored as fractions of usable space, independent of two-pane settings.
+  function three(total, sideRatio = 2/3, botRatio = 1/3) {
+    const space = Math.max(0, Math.floor(total) - 2 * DIVIDER);
+    const min = Math.min(280, Math.floor(space / 3));
+    const side = Math.max(2 * min, Math.min(space - min, Math.round(space * sideRatio)));
+    const bot = Math.max(min, Math.min(side - min, Math.round(space * botRatio)));
+    return { space, min, side, bot, browser: side - bot, terminal: space - side };
+  }
+
+  return Object.freeze({ three, DIVIDER, MIN_BROWSER, MIN_OTHER, bounds, clamp, defaultWidth, keyboardWidth });
 })();
 
 if (typeof window !== 'undefined') window.browserSplit = browserSplit;

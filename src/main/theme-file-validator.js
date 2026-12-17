@@ -16,7 +16,7 @@ const SAFE_NAME_PATTERN = /^[\p{L}\p{N} .,'_-]+$/u;
 const CUSTOM_THEME_ID_PREFIX = 'CUSTOM:';
 
 const APPEARANCE_ENUMS = Object.freeze({
-  style: ['tron', 'signal'],
+  style: ['signal', 'next'],
   mode: ['dark', 'light'],
   uiFont: ['mona', 'chakra', 'orbitron'],
   proseFont: ['mona', 'chakra'],
@@ -71,6 +71,7 @@ function normalizeAppearance(value) {
     result.terminalScrollback = Number(value.terminalScrollback);
   }
   if (typeof value.clipboardWrite === 'boolean') result.clipboardWrite = value.clipboardWrite;
+  if (value.desktopNextIntroduced === true) result.desktopNextIntroduced = true;
   return result;
 }
 
@@ -133,6 +134,7 @@ function validateThemeFile(data) {
   if (data.appearance !== undefined) {
     const appearance = normalizeAppearance(data.appearance);
     if (!appearance) return null;
+    delete appearance.desktopNextIntroduced;
     result.appearance = appearance;
   }
   return result;

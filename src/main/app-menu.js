@@ -1,11 +1,6 @@
 'use strict';
 
-// Menu aplikacji macOS — jedyne miejsce, które „posiada" akceleratory okna.
-// Domyślne menu Electrona ma „Close Window" (⌘W) i „Quit" (⌘Q), które zamykają
-// całe okno; tu oba klawisze idą dalej:
-//   ⌘W → IPC „app:close-terminal": renderer zamyka pojedynczy terminal
-//        (z ostrzeżeniem przy pracującym agencie), a okno tylko się ukrywa
-//        czerwonym krzyżykiem;
+// ⌘W sprawdza renderer. Menu udostępnia tylko jawne kliknięcie.
 //   ⌘Q przechwytuje lokalny monitor AppKit w native/quit-hold.
 // Pozycja 1 podmenu aplikacji jest celowo pusta: installMicrophoneMenu
 // wstawia tam „Dostęp do mikrofonu…" (src/main/microphone-access.js).
@@ -32,9 +27,7 @@ function installApplicationMenu({ Menu }, { onQuit, onCloseTerminal }) {
     {
       label: 'Plik',
       submenu: [
-        // ⌘W jedzie do renderera przez IPC — w menu Electrona nie może być
-        // roli 'close', bo domyślnie zamyka całe okno.
-        { label: 'Zamknij terminal', accelerator: 'CommandOrCtrl+W', click: () => onCloseTerminal() }
+        { label: 'Zamknij terminal', click: () => onCloseTerminal() }
       ]
     },
     {

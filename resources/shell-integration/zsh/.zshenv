@@ -50,8 +50,39 @@ _eb_files_init() {
 }
 autoload -Uz add-zsh-hook
 add-zsh-hook precmd _eb_files_init
+
 if [[ -r ${ZDOTDIR-$HOME}/.zshenv ]]; then
   source "${ZDOTDIR-$HOME}/.zshenv"
+fi
+
+# Run after login and interactive startup files. Use this bootstrap's own
+# Resources/bin even when the bundle path contains spaces.
+if [[ $OSTYPE == darwin* && -o interactive && -n $_eb_files_socket && -n ${EDEX_BROWSER_SESSION:-} ]]; then
+  typeset -g _eb_next_bin="${${(%):-%x}:a:h:h:h}/bin"
+  typeset -g _eb_next_browser_was_set=${+BROWSER} _eb_next_browser_before=${BROWSER-}
+
+  _eb_next_browser_init() {
+    emulate -L zsh
+    add-zsh-hook -d precmd _eb_next_browser_init
+    local old_bin=/Applications/EBARTNET-UI.app/Contents/Resources/bin
+    local -i old_index=${path[(ie)$old_bin]} next_index=${path[(ie)$_eb_next_bin]}
+
+    if [[ -x $_eb_next_bin/open && -x $_eb_next_bin/eb-open ]]; then
+      # The legacy zshrc block puts the old bundle first and exports eb-open.
+      # Undo that pair together and preserve a preexisting browser preference.
+      if (( old_index < next_index || (old_index == next_index && old_index <= $#path) )) && [[ ${BROWSER-} == eb-open ]]; then
+        if (( _eb_next_browser_was_set )); then
+          export BROWSER=$_eb_next_browser_before
+        else
+          unset BROWSER
+        fi
+      fi
+      path=("$_eb_next_bin" "${(@)path:#"$_eb_next_bin"}")
+    fi
+
+    unset _eb_next_bin _eb_next_browser_was_set _eb_next_browser_before
+  }
+  add-zsh-hook precmd _eb_next_browser_init
 fi
 
 # Install after user startup files, so direct mode can call the user's original

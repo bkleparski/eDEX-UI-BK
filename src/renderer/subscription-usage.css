@@ -1,5 +1,6 @@
 .subscription-badges {
   display: flex;
+  align-items: stretch;
   flex: none;
   gap: 4px;
 }
@@ -9,15 +10,16 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
-  min-height: 28px;
-  padding: 2px 6px;
+  gap: 5px;
+  min-height: 30px;
+  padding: 2px 7px;
   border: 1px solid var(--border-control);
   border-radius: 4px;
   background: var(--surface-field);
   color: var(--text-bright);
-  font: 600 11px var(--font-ui);
+  font: 600 10px/1.15 var(--font-ui);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -26,7 +28,7 @@
 }
 
 .subscription-badge:is(:hover, [aria-expanded="true"]),
-.subscription-dialog button:hover {
+.subscription-dialog__header button:hover {
   background: var(--surface-active);
 }
 
@@ -48,13 +50,49 @@
 }
 
 .subscription-badge > svg {
+  flex: none;
   width: 16px;
   height: 16px;
 }
 
-.subscription-badge > span {
-  width: 4ch;
-  text-align: center;
+.subscription-badge__metrics {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+  min-width: 0;
+}
+
+.subscription-badge__line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 3px;
+}
+
+.subscription-badge__line[hidden] {
+  display: none;
+}
+
+.subscription-badge__prefix {
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
+.subscription-badge[data-usage-provider="grok"] {
+  min-width: 39px;
+}
+
+.subscription-badge[data-usage-provider="grok"] .subscription-badge__line {
+  justify-content: center;
+}
+
+.subscription-badge__prefix:empty {
+  display: none;
+}
+
+.subscription-badge__value {
+  text-align: right;
 }
 
 .subscription-dialog {
@@ -100,7 +138,7 @@
   font-size: 13px;
 }
 
-.subscription-dialog button {
+.subscription-dialog__header button {
   align-self: center;
   flex: none;
   width: 28px;
@@ -172,9 +210,38 @@
 }
 
 @media (min-width: 821px) and (max-width: 1180px) {
+  .top-hud__content {
+    gap: 8px;
+    padding-inline: 10px;
+  }
+
+  .top-hud .brand-lockup {
+    padding-left: 62px;
+    gap: 8px;
+  }
+
+  .top-hud .top-status-zone {
+    gap: 6px;
+  }
+
+  .subscription-badges {
+    gap: 2px;
+  }
+
+  .subscription-badge {
+    gap: 3px;
+    padding-inline: 5px;
+  }
+
   .top-hud .session-telemetry {
     width: 100%;
     max-width: 24vw;
+  }
+}
+
+@media (min-width: 821px) and (max-width: 1080px) {
+  .top-hud .app-version {
+    display: none;
   }
 }
 
@@ -184,7 +251,7 @@
   }
 
   .subscription-badge {
-    gap: 2px;
-    padding-inline: 3px;
+    gap: 3px;
+    padding-inline: 4px;
   }
 }

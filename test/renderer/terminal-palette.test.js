@@ -66,6 +66,7 @@ function loadPaletteHelpers() {
   const context = vm.createContext({
     window: win,
     document: doc,
+    URL,
     URLSearchParams,
     ResizeObserver: class { observe() {} disconnect() {} },
     Event: class {},
@@ -107,7 +108,8 @@ function loadPaletteHelpers() {
     withAlpha: context.withAlpha,
     themedTerminalPalette: context.themedTerminalPalette,
     terminalTheme: vm.runInContext('terminalTheme', context),
-    legacySettings
+    legacySettings,
+    rendererWindow: win
   };
 }
 
@@ -117,6 +119,30 @@ test('startup discards the legacy saved on-screen keyboard setting', () => {
   assert.equal(legacySettings.has('edex-ui-bk.keyboard'), false);
   const markup = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'renderer', 'index.html'), 'utf8');
   assert.doesNotMatch(markup, /onscreenKeyboard|keyboardToggle|keyboardState/);
+});
+
+test('clicked web links route by desktop capability and Option while rejecting other protocols', async () => {
+  const { rendererWindow: win } = loadPaletteHelpers();
+  const calls = [];
+  win.workbenchUi = { openBrowser: uri => calls.push(['workspace', uri]) };
+  win.terminalApi.openLink = async uri => calls.push(['external', uri]);
+  const url = 'https://example.test/fixture';
+
+  for (const [platform, nativeDialogs, defaultDestination, altDestination] of [
+    ['darwin', true, 'external', 'workspace'],
+    ['darwin', false, 'workspace', 'external'],
+    ['linux', true, 'workspace', 'external']
+  ]) {
+    win.edexCapabilities = { platform, nativeDialogs };
+    await win.openWorkspaceWebLink({ altKey: false }, url);
+    await win.openWorkspaceWebLink({ altKey: true }, url);
+    assert.deepEqual(calls.splice(0), [[defaultDestination, url], [altDestination, url]]);
+  }
+  for (const uri of ['file:///tmp/fixture', 'javascript:void(0)', 'invalid-url']) {
+    await win.openWorkspaceWebLink({ altKey: true }, uri);
+    await win.openWorkspaceWebLink({ altKey: false }, uri);
+  }
+  assert.deepEqual(calls, []);
 });
 
 test('withAlpha obsługuje #rrggbb oraz rgb(r, g, b) i odrzuca błędne formaty', () => {
@@ -149,9 +175,10 @@ test('Signal normalizuje zapis, dobiera font i paletę obu trybów', () => {
   const source = fs.readFileSync(path.join(__dirname, '../../src/renderer/theme.js'), 'utf8');
   vm.runInNewContext(source, { window, document });
   const api = window.themeApi;
-  assert.equal(api.get().style, 'tron');
+  assert.equal(api.get().style, 'next');
   api.set({ style: 'invalid', mode: 'light' });
-  assert.equal(api.get().mode, 'dark');
+  assert.equal(api.get().style, 'next');
+  assert.equal(api.get().mode, 'light');
   for (const [mode, background] of [['invalid', '#111114'], ['light', '#ffffff']]) {
     api.set({ style: 'signal', mode });
     assert.equal(root.dataset.themeMode, mode === 'invalid' ? 'dark' : 'light');
@@ -162,7 +189,8 @@ test('Signal normalizuje zapis, dobiera font i paletę obu trybów', () => {
     assert.notEqual(palette.blue, terminalTheme.blue);
   }
   api.reset();
-  assert.equal(root.dataset.fxGlow, 'true');
+  assert.equal(api.get().style, 'next');
+  assert.equal(root.dataset.fxGlow, 'false');
   assert.equal(root.dataset.themeMode, 'dark');
 });
 
@@ -241,8 +269,11 @@ test('Signal adapts built-in and custom swatches to each surface and restores th
   assert.equal(window.themeApi.get().terminalColor, id);
   await new Promise(resolve => window.themeApi.onCatalogChange(resolve));
   window.themeApi.set({ style: 'tron' });
-  assert.equal(tokens.get('--cyan'), custom.tokens['--cyan']);
-  assert.equal(tokens.has('--s-accent'), false);
+  assert.equal(window.themeApi.get().style, 'next');
+  assert.equal(window.themeApi.get().accent, id);
+  assert.equal(window.themeApi.get().terminalColor, id);
+  assert.equal(root.dataset.desktopNext, '');
+  assert.equal(tokens.get('--s-accent'), window.themeApi.accentColor(window.themeApi.accents.find(a => a.id === id)));
 
   window.themeApi.set({ style: 'signal' });
   assert.equal(window.themeApi.get().panelRadius, 14);

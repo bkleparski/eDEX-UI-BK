@@ -17,8 +17,15 @@ app.commandLine.appendSwitch('use-mock-keychain');
 
 if (!live) {
   const resetsAt = Date.now() + 60 * 60_000;
-  usage.readOpenCodeUsage = async () => [{ name: 'OpenCode Go', weekly: { remaining: 78, resetsAt }, monthly: { remaining: 95, resetsAt } }];
+  usage.readOpenCodeUsage = async () => [{
+    name: 'OpenCode Go',
+    weekly: { remaining: 78, resetsAt },
+    fiveHour: { remaining: 64, resetsAt },
+    monthly: { remaining: 95, resetsAt }
+  }];
+  usage.readGrokUsage = async () => [{ name: 'Grok', account: 'grok-signed-out' }];
   usage.readCodexUsage = async () => [{ name: 'Codex', weekly: { remaining: 96, resetsAt } }];
+  usage.readClaudeUsage = async () => [{ name: 'Claude', weekly: { remaining: 32, resetsAt }, fiveHour: { remaining: 97, resetsAt } }];
   usage.readAgyUsage = async () => [
     { name: 'Gemini Models', gemini: true, weekly: { remaining: 0, resetsAt }, fiveHour: { disabled: true } },
     { name: 'Claude and GPT models', weekly: { remaining: 21, resetsAt }, fiveHour: { remaining: 61, resetsAt } }
@@ -38,6 +45,7 @@ async function run() {
   const js = code => hud.executeJavaScript(code);
   const el = id => `document.getElementById('${id}')`;
   const badge = provider => `document.querySelector('[data-usage-provider="${provider}"]')`;
+  const line = (provider, key) => `${badge(provider)}.querySelector('[data-usage-window="${key}"]')`;
   const popover = el('subscriptionUsage');
   const agyContent = el('subscriptionLimits');
   const wait = async (condition, label) => {
@@ -53,18 +61,49 @@ async function run() {
 
   try {
     await wait("document.body.classList.contains('boot-complete')", 'Start HUD-u');
-    await wait(`${badge('codex')}.textContent.includes('%') && ${badge('agy')}.textContent.includes('%')`, 'Oba limity przez IPC');
+    assert.deepEqual(
+      await js("[...document.querySelectorAll('[data-usage-provider]')].map(el => el.dataset.usageProvider)"),
+      ['codex', 'agy', 'claude', 'opencode', 'grok'],
+      'Kolejność limitów: Codex, Gemini, Claude, OpenCode Go, Grok'
+    );
+    await wait(`${badge('codex')}.textContent.includes('%') && ${badge('agy')}.textContent.includes('%') && ${badge('claude')}.textContent.includes('%')`, 'Limity Codex, Gemini i Claude przez IPC');
     if (!live) {
-      assert.equal(await js(`${badge('codex')}.querySelector('span').textContent`), '96%');
-      assert.equal(await js(`${badge('agy')}.querySelector('span').textContent`), '0%');
+      assert.equal(await js(`${line('codex', 'weekly')}.textContent`), 'T- 96%');
+      assert.equal(await js(`${line('codex', 'fiveHour')}.hidden`), true);
+      assert.equal(await js(`${line('agy', 'weekly')}.textContent`), 'T- 0%');
+      assert.equal(await js(`${line('agy', 'fiveHour')}.hidden`), true);
+      assert.equal(await js(`${line('claude', 'weekly')}.textContent`), 'T- 32%');
+      assert.equal(await js(`${line('claude', 'fiveHour')}.hidden`), false);
+      assert.equal(await js(`${line('claude', 'fiveHour')}.textContent`), '5h- 97%');
+    } else {
+      assert.match(await js(`${line('codex', 'weekly')}.textContent`), /^T- \d+%$/);
+      assert.match(await js(`${line('claude', 'weekly')}.textContent`), /^T- \d+%$/);
     }
+    assert.match(await js(`${badge('codex')}.getAttribute('aria-label')`), /Codex · Pozostały limit tygodniowy:/);
     assert.match(await js(`${badge('agy')}.getAttribute('aria-label')`), /Antigravity · Gemini · Pozostały limit tygodniowy/);
+    assert.match(await js(`${badge('claude')}.getAttribute('aria-label')`), /Claude · Pozostały limit tygodniowy:.*Pozostały limit w oknie 5 h:/);
 
-    await wait(`${badge('opencode')}.textContent.includes('%')`, 'Tygodniowy limit OpenCode Go');
-    if (!live) assert.equal(await js(`${badge('opencode')}.querySelector('span').textContent`), '78%');
+    await js(`${badge('claude')}.click()`);
+    assert.match(await js(`${agyContent}.textContent`), /Pozostało w tygodniu.*Odnowienie:.*Pozostało w oknie 5 h/);
+    await js(`${el('subscriptionClose')}.click()`);
+
+    await wait(`${badge('opencode')}.textContent.includes('%')`, 'Limity OpenCode Go');
+    if (!live) {
+      assert.equal(await js(`${line('opencode', 'weekly')}.textContent`), 'T- 78%');
+      assert.equal(await js(`${line('opencode', 'fiveHour')}.hidden`), false);
+      assert.equal(await js(`${line('opencode', 'fiveHour')}.textContent`), '5h- 64%');
+    }
     await js(`${badge('opencode')}.click()`);
     assert.match(await js(`${agyContent}.textContent`), /Pozostało w miesiącu[0-9]+%/);
     await js(`${el('subscriptionClose')}.click()`);
+
+    if (!live) {
+      await wait(`${badge('grok')}.textContent.includes('Wylog.')`, 'Czytelny stan wylogowania Grok');
+      await js(`${badge('grok')}.click()`);
+      assert.match(await js(`${agyContent}.textContent`), /grok login/);
+      assert.equal(await js(`${agyContent}.querySelectorAll('progress').length`), 0);
+      await js(`${el('subscriptionClose')}.click()`);
+    }
 
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     const fixtureUrl = 'http://127.0.0.1:' + server.address().port;
@@ -90,18 +129,20 @@ async function run() {
     for (const [width, height] of [[1440, 900], [960, 640]]) {
       window.setContentSize(width, height);
       await wait(`innerWidth === ${width} && innerHeight === ${height}`, 'Zmiana rozmiaru okna');
-      for (const [style, mode] of [['tron', 'dark'], ['signal', 'dark'], ['signal', 'light']]) {
+      for (const [style, mode] of [['next', 'dark'], ['next', 'light'], ['signal', 'dark'], ['signal', 'light']]) {
         const layout = await js(`(() => {
           window.themeApi.set({ style: '${style}', mode: '${mode}' });
-          const [codex, agy] = document.querySelectorAll('.subscription-badge');
+          const badges = Array.from(document.querySelectorAll('.subscription-badge'), el => el.getBoundingClientRect());
           const boxes = Array.from(document.querySelectorAll(
-            '.brand-lockup > :last-child, .session-telemetry, .top-status-zone > button, .subscription-badge'),
-            el => el.getBoundingClientRect());
+            '.brand-lockup, .session-telemetry, .top-status-zone > button, .subscription-badge'))
+            .filter(el => !el.matches('.session-telemetry') || el.getBoundingClientRect().width > 0)
+            .map(el => el.getBoundingClientRect());
           const bounds = ${popover}.getBoundingClientRect();
-          const fits = codex.getBoundingClientRect().top === agy.getBoundingClientRect().top
+          const aligned = badges.every(box => box.top === badges[0].top && box.height === badges[0].height);
+          const fits = aligned
             && boxes.every((box, i) => box.width > 0 && box.right <= innerWidth && (!i || box.left >= boxes[i - 1].right))
             && bounds.left >= 0 && bounds.right <= innerWidth && bounds.bottom <= innerHeight;
-          return { fits, boxes: boxes.map(box => [box.left, box.right]), dialog: bounds.toJSON() };
+          return { fits, aligned, badgeHeights: badges.map(b => b.height), boxes: boxes.map(box => [box.left, box.right]), dialog: bounds.toJSON() };
         })()`);
         assert(layout.fits, `HUD i popower w granicach ${width}×${height}, ${style}/${mode} · ${JSON.stringify(layout)}`);
       }
@@ -109,6 +150,7 @@ async function run() {
 
     await js(`${badge('codex')}.click()`);
     assert.match(await js(`${agyContent}.textContent`), /Pozostało w tygodniu.*Odnowienie:.*Pozostało w oknie 5 h/);
+
     hud.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
     hud.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
     await wait(`!${popover}.open && document.activeElement === ${badge('codex')}`, 'Escape i oddanie fokusu');

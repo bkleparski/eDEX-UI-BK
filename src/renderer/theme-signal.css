@@ -305,6 +305,7 @@
 [data-theme-style="signal"] #workspaceAddTerminal {
   --menu-icon: url("assets/menu-terminal.svg");
 }
+[data-theme-style="signal"] #workspaceAddOpenBot,
 [data-theme-style="signal"] #workspaceAddChat {
   --menu-icon: url("assets/menu-chat.svg");
 }

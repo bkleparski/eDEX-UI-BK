@@ -48,7 +48,7 @@ const { createWorkspaceProjects } = require('./main/workspace-projects');
 const { registerWorkspaceTools } = require('./main/workspace-tools');
 const { createClient: createWindowsTasksClient } = require('./main/windows-tasks/client');
 const { installMicrophoneMenu } = require('./main/microphone-access');
-const { createUsageReader, readAgyUsage, readCodexUsage, readOpenCodeUsage } = require('./main/subscription-usage');
+const { createUsageReader, readAgyUsage, readClaudeUsage, readCodexUsage, readGrokUsage, readOpenCodeUsage } = require('./main/subscription-usage');
 
 const isSmokeTest = process.env.EDEX_SMOKE_TEST === '1';
 // EDEX_VISUAL_TEST: '1' = pełny test wizualny; 'compare' / 'update-golden' =
@@ -182,6 +182,20 @@ if (isAutomatedTest) {
     if (!testDirectory || !path.isAbsolute(testDirectory)) throw new Error('Missing OS storage test directory.');
     app.setPath('userData', testDirectory);
   }
+} else {
+  // Select the profile before Electron takes its process lock or starts Chromium.
+  const profile = path.join(app.getPath('appData'), require('../package.json').name);
+  fs.mkdirSync(profile, { recursive: true, mode: 0o700 });
+  app.setPath('userData', profile);
+  app.setPath('sessionData', profile);
+  if (!app.requestSingleInstanceLock()) app.exit(0);
+  app.on('second-instance', () => {
+    const [window] = BrowserWindow.getAllWindows();
+    if (!window || window.isDestroyed()) return;
+    if (window.isMinimized()) window.restore();
+    window.show();
+    window.focus();
+  });
 }
 
 function isTrustedSender(event) {
@@ -457,7 +471,7 @@ function registerTerminalIpc() {
       env: {
         ...sanitizePtyEnv(process.env),
         EDEX_BROWSER_SESSION: browserSession,
-        ...(process.platform !== 'win32' && { BROWSER: 'eb-open' }),
+        ...(process.platform !== 'darwin' && process.platform !== 'win32' && { BROWSER: 'eb-open' }),
         SHELL: shell,
         TERM: 'xterm-256color',
         COLORTERM: 'truecolor',
@@ -990,7 +1004,7 @@ function registerWorkspaceProjectsIpc() {
 
 function registerWindowsTasksIpc() {
   const client = createWindowsTasksClient({
-    ...(isAutomatedTest && { directory: path.join(app.getPath('userData'), 'windows-tasks') })
+    directory: path.join(app.getPath('userData'), 'windows-tasks')
   });
   for (const method of ['listTargets', 'create', 'list', 'get', 'acknowledge']) {
     ipcMain.handle('windows-tasks:' + method, (event, argument) => {
@@ -1138,19 +1152,12 @@ function createWindow() {
   );
 
   if (!isAutomatedTest) {
-    const updates = require('./main/release-updates');
-    const postUpdate = updates.hasInstalledUpdateNotice(app);
+    const postUpdate = false;
     // Keep the normal boot animation. On the first launch after installation
     // the first visible frame must already contain the HUD behind the sheet.
     Promise.all([loading, firstPaint, postUpdate && hudReady]).then(async () => {
       if (window.isDestroyed()) return;
       window.show();
-      await hudReady;
-      if (window.isDestroyed() || process.platform !== 'darwin') return;
-      const stopUpdates = updates.createReleaseUpdateController({
-        app, dialog, browserWindow: window, spawn: require('node:child_process').spawn
-      });
-      if (stopUpdates) window.once('closed', stopUpdates);
     }).catch(() => {
       if (window.isDestroyed() || gracefulShutdownStarted) return;
       dialog.showErrorBox('EBARTNET-UI', 'Nie udało się wczytać interfejsu aplikacji.');
@@ -1194,25 +1201,6 @@ function createWindow() {
   }
 }
 
-// The npm package was renamed from `edex-ui-bk` to `ebartnet-ui`, which moves the
-// Electron userData directory. Carry the existing configuration over once so the
-// stored provider credentials survive the rename.
-function migrateLegacyUserData() {
-  if (isAutomatedTest) return;
-  const currentPath = app.getPath('userData');
-  const legacyPath = path.join(path.dirname(currentPath), 'edex-ui-bk');
-  if (legacyPath === currentPath) return;
-  const currentConfig = path.join(currentPath, 'config.json');
-  const legacyConfig = path.join(legacyPath, 'config.json');
-  if (!fs.existsSync(legacyConfig)) return;
-  // Protect the retained legacy copy too, before copying it to the new profile.
-  new ConfigStore(legacyPath, { secretStorage: safeStorage }).get();
-  if (fs.existsSync(currentConfig)) return;
-  fs.mkdirSync(currentPath, { recursive: true, mode: 0o700 });
-  fs.copyFileSync(legacyConfig, currentConfig, fs.constants.COPYFILE_EXCL);
-  fs.chmodSync(currentConfig, 0o600);
-}
-
 app.whenReady().then(async () => {
   if (!isAutomatedTest) {
     // Menu aplikacji „posiada" ⌘W/⌘Q i przekazuje je dalej (app-menu.js).
@@ -1237,7 +1225,7 @@ app.whenReady().then(async () => {
     return;
   }
   if (isSmokeTest) require('./main/e2e/smoke-test').prepareLightStartup();
-  migrateLegacyUserData();
+
   ensureThemesDirectory(themesDirectory());
   configStore = new ConfigStore(app.getPath('userData'), { secretStorage: safeStorage });
   providerRegistry = new ProviderRegistry([new OllamaProvider(), new LMStudioProvider()]);
@@ -1288,7 +1276,9 @@ app.whenReady().then(async () => {
   const usageReaders = new Map([
     ['codex', createUsageReader(() => readCodexUsage(app.getVersion()))],
     ['agy', createUsageReader(readAgyUsage)],
-    ['opencode', createUsageReader(() => readOpenCodeUsage(configStore.get().secrets.openCodeGoApiKey))]
+    ['claude', createUsageReader(() => readClaudeUsage())],
+    ['opencode', createUsageReader(() => readOpenCodeUsage(configStore.get().secrets.openCodeGoApiKey))],
+    ['grok', createUsageReader(() => readGrokUsage())]
   ]);
   ipcMain.handle('subscription-usage:read', (event, provider) => {
     requireTrustedSender(event);

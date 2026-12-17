@@ -2,7 +2,7 @@
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { createUsageReader, parseAgyUsage, parseCodexUsage, parseOpenCodeUsage } = require('../src/main/subscription-usage');
+const { createUsageReader, parseAgyUsage, parseClaudeUsage, parseCodexUsage, parseOpenCodeUsage } = require('../src/main/subscription-usage');
 
 test('Codex uses window durations, prioritizes its own bucket and converts used to remaining', () => {
   const resetsAt = 1_800_000_000;
@@ -133,4 +133,31 @@ test('OpenCode retries a rejected configured key with the CLI profile', async t 
   const [result] = await require('../src/main/subscription-usage').readOpenCodeUsage('fixture-old');
   assert.equal(result.weekly.remaining, 93);
   assert.deepEqual(calls, ['Bearer fixture-old', 'Bearer fixture-cli']);
+});
+
+test('Claude converts utilization to remaining, prefers precise values and includes scoped pools', () => {
+  const weekReset = '2026-12-17T09:59:59.853070+00:00';
+  const shortReset = '2026-12-15T12:59:59.853018+00:00';
+  assert.deepEqual(parseClaudeUsage({
+    rate_limits_available: true,
+    rate_limits: {
+      seven_day: { utilization: 68, utilization_precise: 67.5, resets_at: weekReset },
+      five_hour: { utilization: 3, resets_at: shortReset },
+      seven_day_sonnet: { utilization: 10, resets_at: weekReset },
+      seven_day_opus: null
+    }
+  }), [
+    {
+      name: 'Claude',
+      weekly: { remaining: 32.5, resetsAt: Date.parse(weekReset) },
+      fiveHour: { remaining: 97, resetsAt: Date.parse(shortReset) }
+    },
+    {
+      name: 'Sonnet',
+      weekly: { remaining: 90, resetsAt: Date.parse(weekReset) }
+    }
+  ]);
+  assert.deepEqual(parseClaudeUsage({ rate_limits_available: false, rate_limits: { seven_day: { utilization: 10 } } }), []);
+  assert.deepEqual(parseClaudeUsage({ rate_limits: { seven_day: { utilization: 105 } } }), []);
+  assert.deepEqual(parseClaudeUsage(null), []);
 });

@@ -105,6 +105,13 @@ class BrowserPage {
         this.endFullscreen();
         return;
       }
+      if (process.platform === 'darwin' && input.code === 'KeyF' && input.meta
+        && !input.shift && !input.alt && !input.control) {
+        event.preventDefault();
+        this.window.webContents.focus();
+        this.window.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'F', modifiers: ['meta'] });
+        return;
+      }
       const address = input.key.toLowerCase() === 'l' && (process.platform === 'darwin' ? input.meta : input.control);
       const browserShortcut = input.code === 'KeyB' && input.shift && !input.alt
         && (process.platform === 'darwin' ? input.meta && !input.control : input.control && !input.meta);
