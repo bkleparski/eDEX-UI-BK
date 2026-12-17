@@ -217,15 +217,25 @@
     render();
   }
 
+  function browserVisible(state) {
+    return Boolean(state?.browserOpened && !state.browserHidden);
+  }
+
+  function focusWorkspace() {
+    if (activeChat(current())) $('Prompt').focus();
+    else focusTerminal();
+  }
+
   function render() {
     const state = current();
     const tab = activeChat(state);
     $('Chat').hidden = !tab;
     terminals.hidden = Boolean(tab);
-    const sidePanel = openBotVisible || state.browserOpened;
+    const browser = browserVisible(state);
+    const sidePanel = openBotVisible || browser;
     $('OpenBot').hidden = !openBotVisible;
-    const both = Boolean(openBotVisible && state.browserOpened);
-    $('Browser').hidden = !state.browserOpened;
+    const both = openBotVisible && browser;
+    $('Browser').hidden = !browser;
     $('OpenBotDivider').hidden = !both;
     surface.classList.toggle('has-both-tools', both);
     $('BrowserDivider').hidden = !sidePanel;
@@ -264,7 +274,8 @@
   }
 
   function renderTabs(state) {
-    const key = JSON.stringify([openBotVisible, state.id, state.view, state.activeKey, state.tabs.map(tab => [
+    const visibleTabs = state.tabs.filter(tab => tab.kind !== 'browser' || browserVisible(state));
+    const key = JSON.stringify([openBotVisible, state.id, state.view, state.activeKey, visibleTabs.map(tab => [
       tab.key, tabLabel(tab), Boolean(tab.chat?.busy), tab.chat?.state
     ])]);
     if (key === tabsKey) return syncTabSelection(state);
@@ -273,7 +284,7 @@
     const focused = document.activeElement?.closest?.('#workspaceTabs [data-key]')?.dataset.key;
     const container = $('Tabs');
     // The global tab is never persisted in the project's tab list.
-    const tabs = openBotVisible ? [...state.tabs, { kind: 'openbot', key: 'openbot', title: 'OpenBot' }] : state.tabs;
+    const tabs = openBotVisible ? [...visibleTabs, { kind: 'openbot', key: 'openbot', title: 'OpenBot' }] : visibleTabs;
     container.replaceChildren(...tabs.map(tab => {
       const group = element('div', '', 'tty-tab-group workspace-tab-group');
       group.dataset.key = tab.key;
@@ -326,7 +337,7 @@
 
   function syncTabSelection(state) {
     if (!state) return;
-    const browser = state.browserOpened && state.browserSelected;
+    const browser = browserVisible(state) && state.browserSelected;
     document.getElementById('ttyTabs').dataset.foreground = String(!openBotSelected && !browser && state.view !== 'chat');
     for (const button of document.querySelectorAll('#ttyTabs .tty-tab, #workspaceTabs .workspace-tab')) {
       const terminal = Boolean(button.dataset.tabId);
@@ -954,7 +965,7 @@
     const preview = state.images.get(attachment?.id);
     $('ChatSend').disabled = !canSend(state, tab);
     $('Prompt').readOnly = tab.submitting;
-    $('AttachPage').hidden = !state.browserOpened;
+    $('AttachPage').hidden = !browserVisible(state);
     $('AttachPage').disabled = $('Capture').disabled;
     const image = $('AttachmentImage');
     $('Attachment').hidden = !attachment;
@@ -1091,7 +1102,7 @@
       const height = Math.floor(Math.min(rect.bottom, innerHeight)) - y;
       return width > 0 && height > 0 ? { x, y, width, height } : null;
     }
-    const web = visible && state.browserOpened && browser?.url && !state.showHome && !browser.error
+    const web = visible && browserVisible(state) && browser?.url && !state.showHome && !browser.error
       ? boundsFor('Viewport') : null;
     const bot = visible && openBotVisible ? boundsFor('OpenBotView') : null;
     const key = JSON.stringify([state.id, web, bot]);
@@ -1346,7 +1357,7 @@
     if (visible) current().browserSelected = false;
     render();
     refitTerminals();
-    if (!visible) focusTerminal();
+    if (!visible) focusWorkspace();
   }
 
   $('AddOpenBot').addEventListener('click', () => toggleOpenBot(true));
@@ -1362,21 +1373,37 @@
     api.layoutOpenBot(current().id, null).catch(console.error);
   });
 
-  async function openBrowser(url) {
+  function showBrowserPanel(state) {
+    state.browserHidden = false;
+    openBotSelected = false;
+    state.browserSelected = true;
+    render();
+    refitTerminals();
+    $('Address').focus();
+  }
 
+  function toggleBrowser() {
+    closeMenu(false);
+    const state = current();
+    if (!state.browserOpened) return openBrowser();
+    if (!browserVisible(state)) return showBrowserPanel(state);
+    hideBrowserContextMenu();
+    state.browserHidden = true;
+    state.browserSelected = false;
+    render();
+    focusWorkspace();
+  }
+
+  async function openBrowser(url) {
     const state = current();
     if (!state.browserOpened) state.tabs.push({ kind: 'browser', key: 'browser', title: 'Przeglądarka' });
     state.browserOpened = true;
-    openBotSelected = false;
-    state.browserSelected = true;
     state.browserError = '';
     const profile = library.active().browserProfile;
     let saved;
     try { saved = JSON.parse(localStorage.getItem('browser-tabs-' + profile)); } catch { /* Storage unavailable. */ }
-    window.workspacesUi?.render();
     const opening = api.openBrowser(state.id, profile, saved);
-    render();
-    $('Address').focus();
+    showBrowserPanel(state);
     try {
       await opening;
       if (url && state === current()) {
@@ -1392,6 +1419,7 @@
     hideBrowserContextMenu();
     const state = current();
     state.browserOpened = false;
+    state.browserHidden = false;
     state.browserSelected = false;
     state.showHome = false;
     state.browser = null;
@@ -1422,7 +1450,7 @@
   function showBrowserContextMenu(workspaceId, index, clientX, clientY, closeAll = false) {
     const state = workspaces.get(workspaceId);
     const tabs = state?.browser?.tabs || [];
-    if (state !== current() || !state.browserOpened || (!closeAll && (!Number.isInteger(index) || index < 0 || index >= tabs.length))) return false;
+    if (state !== current() || !browserVisible(state) || (!closeAll && (!Number.isInteger(index) || index < 0 || index >= tabs.length))) return false;
     const menu = $('BrowserContextMenu');
     browserContextTarget = { workspaceId, index, closeAll: Boolean(closeAll) };
     menu.hidden = false;
@@ -1550,15 +1578,40 @@
   function openWorkspaceBrowser() {
     closeMenu(false);
     if (!current().browserOpened) return openBrowser();
-    markBrowser(true);
-    $('Address').focus();
+    showBrowserPanel(current());
     return browserAction('tab-new');
   }
   $('AddBrowser').addEventListener('click', openWorkspaceBrowser);
   $('AddWindows').addEventListener('click', () => closeMenu(false));
-  window.actionsApi.register({
-    id: 'workspace.open-browser', title: 'Otwórz przeglądarkę workspace',
-    defaultKeys: ['Mod+Shift+KeyB'], run: () => openBrowser()
+  const panelActions = [
+    { id: 'workspace.open-browser', title: 'Pokaż lub ukryj przeglądarkę projektu',
+      defaultKeys: ['Mod+Shift+KeyB'], run: toggleBrowser }
+  ];
+  if (api.layoutOpenBot) {
+    panelActions.push({ id: 'workspace.toggle-openbot', title: 'Pokaż lub ukryj panel OpenBot',
+      defaultKeys: ['Mod+Shift+KeyO'], run: () => toggleOpenBot(!openBotVisible) });
+  }
+  for (const action of panelActions) window.actionsApi.register({ ...action, repeat: false });
+
+  let sentPanelBindings;
+  function syncPanelBindings() {
+    if (!api.setPanelShortcuts || !current()) return;
+    const bindings = Object.fromEntries(panelActions.map(({ id }) => [id, window.actionsApi.getKeys(id)]));
+    const key = JSON.stringify(bindings);
+    if (key === sentPanelBindings) return;
+    sentPanelBindings = key;
+    api.setPanelShortcuts(current().id, bindings).catch(error => {
+      if (key === sentPanelBindings) sentPanelBindings = undefined;
+      console.error(error);
+    });
+  }
+  window.actionsApi.onBindingsChange(id => {
+    if (panelActions.some(action => action.id === id)) syncPanelBindings();
+  });
+  api.onPanelShortcut?.(id => {
+    if (!document.getElementById('appShell').inert && panelActions.some(action => action.id === id)) {
+      window.actionsApi.run(id);
+    }
   });
   window.actionsApi.register({
     id: 'workspace.new-chat', title: 'Nowy czat w obszarze roboczym',
@@ -2051,8 +2104,8 @@
     }
     if (type === 'browser' || (type === 'chat' && state !== current())) window.workspacesUi?.render();
     if (state !== current()) return;
-    if (type === 'browser-focus') return markBrowser(true);
-    if (type === 'address-focus') {
+    if (type === 'browser-focus' && browserVisible(state)) return markBrowser(true);
+    if (type === 'address-focus' && browserVisible(state)) {
       $('Address').focus();
       $('Address').select();
     } else {
@@ -2085,7 +2138,7 @@
 
   function browserEntries(id) {
     const state = workspaces.get(id);
-    if (!state?.browserOpened) return [];
+    if (!browserVisible(state)) return [];
     return (state.browser?.tabs || ['']).map((url, index) => ({
       index, title: state.browser?.titles?.[index] || url || '',
       selected: id === active && state.browserSelected && index === (state.browser?.active ?? 0)
@@ -2093,7 +2146,7 @@
   }
   async function selectBrowser(index) {
     const state = current();
-    if (!state.browserOpened) return;
+    if (!browserVisible(state)) return;
     markBrowser(true);
     await browserAction('tab-select', String(index));
     if (state !== current()) return;
@@ -2122,4 +2175,5 @@
   terminals.addEventListener('focusin', () => markBrowser(false));
   window.workbenchUi = Object.freeze({ showTerminal, syncWorkspace, openBrowser, chatEntries, selectChat, browserEntries, selectBrowser, showBrowserContextMenu });
   syncWorkspace();
+  syncPanelBindings();
 })();

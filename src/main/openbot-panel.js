@@ -32,6 +32,9 @@ function layoutOpenBot(owner, window, bounds, reload = false) {
       webSecurity: true, navigateOnDragDrop: false, devTools: false
     } });
     const page = view.webContents;
+    page.on('before-input-event', (event, input) => {
+      if (owner.openBot === view && view.getVisible()) owner.handlePanelShortcut?.(event, input);
+    });
     page.on('focus', () => {
       if (owner.openBot === view && !window.isDestroyed()) window.webContents.send('openbot-focus');
     });

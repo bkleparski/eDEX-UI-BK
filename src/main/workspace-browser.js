@@ -28,7 +28,7 @@ function browserSession(profileId) {
 }
 
 class BrowserPage {
-  constructor(window, publish, exitFocus, profileId, openTab) {
+  constructor(window, publish, exitFocus, profileId, openTab, handlePanelShortcut) {
     this.window = window;
     this.publish = publish;
     this.visible = false;
@@ -100,6 +100,10 @@ class BrowserPage {
 
     this.contents.on('before-input-event', (event, input) => {
       if (input.type !== 'keyDown') return;
+      if (this.visible && handlePanelShortcut?.(event, input)) {
+        if (!input.isAutoRepeat && !input.isComposing) this.endFullscreen();
+        return;
+      }
       if (input.key === 'Escape' && this.fullscreen) {
         event.preventDefault();
         this.endFullscreen();
@@ -113,9 +117,7 @@ class BrowserPage {
         return;
       }
       const address = input.key.toLowerCase() === 'l' && (process.platform === 'darwin' ? input.meta : input.control);
-      const browserShortcut = input.code === 'KeyB' && input.shift && !input.alt
-        && (process.platform === 'darwin' ? input.meta && !input.control : input.control && !input.meta);
-      if (input.key !== 'F6' && !address && !browserShortcut) return;
+      if (input.key !== 'F6' && !address) return;
       event.preventDefault();
       this.endFullscreen();
       this.window.webContents.focus();
@@ -233,7 +235,7 @@ class BrowserPage {
 }
 
 class WorkspaceBrowser {
-  constructor(window, publish, exitFocus, profileId, saved, onPageFocus) {
+  constructor(window, publish, exitFocus, profileId, saved, onPageFocus, handlePanelShortcut) {
     this.profileId = profileId;
     this.pages = [];
     this.makePage = url => {
@@ -245,7 +247,7 @@ class WorkspaceBrowser {
         if (changed && this.page && this.page !== page && this.pages.includes(page)) this.page.update();
         if (this.page === page) publish({ ...state, active: this.pages.indexOf(page),
           titles: this.pages.map(item => item.title || ''), tabs: this.pages.map(item => item.address || '') });
-      }, exitFocus, profileId, target => { if (this.pages.length < 64) this.add(target); });
+      }, exitFocus, profileId, target => { if (this.pages.length < 64) this.add(target); }, handlePanelShortcut);
       page.contents.on('focus', () => { if (this.page === page) onPageFocus?.(); });
       page.address = webUrl(url) || '';
       this.pages.push(page);

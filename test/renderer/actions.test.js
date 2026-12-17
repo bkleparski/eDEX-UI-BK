@@ -417,3 +417,28 @@ test('inwentarz skrótów w createActionRegistry = klawisze sprzed refaktoru, be
   const shared = registry.conflicts().map(({ keys, ids }) => [keys, [...ids].sort()]);
   assert.deepEqual(shared, []);
 });
+
+test('panel bindings can be changed or disabled and ignore repeated or composing events', () => {
+  const registry = makeRegistry();
+  let calls = 0;
+  let changes = 0;
+  const id = 'workspace.open-browser';
+  registry.register({ id, title: 'Browser', defaultKeys: ['Mod+Shift+KeyB'], repeat: false, run: () => calls++ });
+  registry.onBindingsChange(() => changes++);
+  const mod = { metaKey: true, shiftKey: true };
+  for (const flags of [mod, { ...mod, repeat: true }, { ...mod, isComposing: true }]) {
+    const event = makeEvent('KeyB', flags);
+    assert.equal(registry.handleKeydown(event), true);
+    assert.equal(event.prevented, true);
+  }
+  assert.equal(calls, 1);
+  assert.throws(() => registry.setKeys(id, ['KeyB']), /modyfikatora/);
+  registry.setKeys(id, ['Shift+Mod+KeyY']);
+  assert.equal(changes, 1);
+  assert.equal(registry.handleKeydown(makeEvent('KeyB', mod)), false);
+  assert.equal(registry.handleKeydown(makeEvent('KeyY', mod)), true);
+  registry.setKeys(id, []);
+  assert.equal(changes, 2);
+  assert.equal(registry.handleKeydown(makeEvent('KeyY', mod)), false);
+  assert.equal(calls, 2);
+});

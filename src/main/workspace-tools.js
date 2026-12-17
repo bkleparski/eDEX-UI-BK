@@ -1,5 +1,6 @@
 'use strict';
 
+const { createPanelShortcuts } = require('./panel-shortcuts');
 const { layoutOpenBot, disposeOpenBot } = require('./openbot-panel');
 const fs = require('node:fs/promises');
 const { randomUUID } = require('node:crypto');
@@ -516,6 +517,14 @@ function registerWorkspaceTools({ requireTrustedSender, activeProjectCwd, launch
     return chat.snapshot(true);
   });
 
+  handle('panel-shortcuts', ({ window, owner, payload }) => {
+    owner.handlePanelShortcut = createPanelShortcuts(payload.bindings, id => {
+      if (window.isDestroyed()) return;
+      window.webContents.focus();
+      window.webContents.send('workspace-panel-shortcut', id);
+    });
+  });
+
   handle('openbot-focus', ({ owner, workspace }) => {
     if (owner.active === workspace && owner.openBot?.getVisible()) owner.openBot.webContents.focus();
   });
@@ -527,7 +536,9 @@ function registerWorkspaceTools({ requireTrustedSender, activeProjectCwd, launch
   handle('browser-open', ({ window, owner, workspace, entry, send, payload }) => {
     if (owner.active !== workspace) throw Error('Workspace został przełączony.');
     if (!entry.browser) {
-      entry.browser = new WorkspaceBrowser(window, value => send('browser', value), () => send('address-focus'), payload.profileId, payload.saved, () => send('browser-focus'));
+      entry.browser = new WorkspaceBrowser(window, value => send('browser', value), () => send('address-focus'),
+        payload.profileId, payload.saved, () => send('browser-focus'),
+        (event, input) => owner.active === workspace && owner.handlePanelShortcut?.(event, input));
     }
     entry.browser.update();
   });

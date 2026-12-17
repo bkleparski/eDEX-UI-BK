@@ -230,6 +230,8 @@ contextBridge.exposeInMainWorld('workspaceToolsApi', Object.freeze({
   cancel: (workspace, chatId) => workspaceInvoke('chat-cancel', workspace, { chatId }),
   decide: (workspace, key, allow, chatId) => workspaceInvoke('chat-decide', workspace, { key, allow, chatId }),
   removeAttachment: (workspace, id, chatId) => workspaceInvoke('chat-remove', workspace, { id, chatId }),
+  setPanelShortcuts: (workspace, bindings) => workspaceInvoke('panel-shortcuts', workspace, { bindings }),
+  onPanelShortcut: callback => subscribe('workspace-panel-shortcut', callback),
   layoutOpenBot: (workspace, bounds, reload) => workspaceInvoke('openbot-layout', workspace, { bounds, reload }),
   focusOpenBot: workspace => workspaceInvoke('openbot-focus', workspace, {}),
   onOpenBotFocus: callback => subscribe('openbot-focus', callback),

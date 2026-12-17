@@ -29,6 +29,7 @@
   const MODIFIER_ORDER = ['Mod', 'Alt', 'Shift'];
   const CODE_ALIASES = Object.freeze({ Enter: ['Enter', 'NumpadEnter'] });
   const CANONICAL_CODES = Object.freeze({ NumpadEnter: 'Enter' });
+  const PANEL_ACTION_IDS = Object.freeze(['workspace.open-browser', 'workspace.toggle-openbot']);
   const RESERVED_KEYS = Object.freeze(['Mod+Shift+KeyP']);
 
   function parseKeys(spec) {
@@ -37,7 +38,7 @@
     }
     const parts = spec.split('+').map((part) => part.trim());
     const rawCode = parts.pop();
-    const code = CANONICAL_CODES[rawCode] || rawCode;
+    const code = Object.hasOwn(CANONICAL_CODES, rawCode) ? CANONICAL_CODES[rawCode] : rawCode;
     const modifiers = new Set(parts);
     const unknown = [...modifiers].filter((part) => !MODIFIER_ORDER.includes(part));
     if (!code || MODIFIER_ORDER.includes(code) || unknown.length > 0 || modifiers.size !== parts.length) {
@@ -63,9 +64,19 @@
     const reserved = new Set(reservedKeys.map(normalizeKeys));
     const actions = [];
     const byId = new Map();
+    const bindingListeners = new Set();
+
+    function notifyBindings(id) {
+      for (const listener of bindingListeners) listener(id);
+    }
+
+    function onBindingsChange(listener) {
+      bindingListeners.add(listener);
+      return () => bindingListeners.delete(listener);
+    }
 
     function matchesEvent(event, spec) {
-      const codes = CODE_ALIASES[spec.code] || [spec.code];
+      const codes = Object.hasOwn(CODE_ALIASES, spec.code) ? CODE_ALIASES[spec.code] : [spec.code];
       return codes.includes(event.code)
         && primaryModifier(event) === spec.mod
         && !secondaryModifier(event)
@@ -96,7 +107,36 @@
       }
     }
 
-    function register({ id, title, defaultKeys = [], run, when, stopPropagation = true } = {}) {
+    function validateKeys(id, candidates, when) {
+      if (!Array.isArray(candidates)) throw new TypeError(`Akcja "${id}": skróty muszą być tablicą`);
+      const panel = PANEL_ACTION_IDS.includes(id);
+      if (panel && (candidates.length > 8 || candidates.some(key => typeof key !== 'string' || key.length > 80))) {
+        throw new TypeError('Nieprawidłowa konfiguracja skrótów paneli.');
+      }
+      const keys = [...new Set(candidates.map(normalizeKeys))];
+      for (const key of keys) {
+        if (panel && !parseKeys(key).mod) {
+          throw new Error(`Skrót panelu musi używać modyfikatora platformowego: ${key}`);
+        }
+        if (reserved.has(key) && !(id === 'palette.toggle' && key === 'Mod+Shift+KeyP')) throw new Error(`Skrót ${key} jest zarezerwowany (akcja "${id}")`);
+        for (const other of actions) {
+          if (other.id === id || !other.keys.includes(key)) continue;
+          if (other.when && when) continue;
+          throw new Error(`Konflikt skrótu ${key}: "${other.id}" i "${id}" (współdzielenie wymaga when w obu akcjach)`);
+        }
+      }
+      return keys;
+    }
+
+    function setKeys(id, candidates) {
+      const action = byId.get(id);
+      if (!action) throw new Error(`Nieznana akcja "${id}"`);
+      action.keys = validateKeys(id, candidates, action.when);
+      action.specs = action.keys.map(parseKeys);
+      notifyBindings(id);
+    }
+
+    function register({ id, title, defaultKeys = [], run, when, stopPropagation = true, repeat = true } = {}) {
       if (typeof id !== 'string' || id.trim() === '') throw new TypeError('Akcja wymaga niepustego id');
       if (typeof title !== 'string' || title.trim() === '') throw new TypeError(`Akcja "${id}" wymaga tytułu`);
       if (typeof run !== 'function') throw new TypeError(`Akcja "${id}" wymaga funkcji run`);
@@ -104,19 +144,15 @@
       if (!Array.isArray(defaultKeys)) throw new TypeError(`Akcja "${id}": defaultKeys musi być tablicą`);
       if (byId.has(id)) throw new Error(`Akcja "${id}" jest już zarejestrowana`);
 
-      const keys = [...new Set(defaultKeys.map(normalizeKeys))];
-      for (const key of keys) {
-        if (reserved.has(key) && !(id === 'palette.toggle' && key === 'Mod+Shift+KeyP')) throw new Error(`Skrót ${key} jest zarezerwowany (akcja "${id}")`);
-        for (const other of actions) {
-          if (!other.keys.includes(key)) continue;
-          if (other.when && when) continue;
-          throw new Error(`Konflikt skrótu ${key}: "${other.id}" i "${id}" (współdzielenie wymaga when w obu akcjach)`);
-        }
-      }
-
-      const action = { id, title, keys, specs: keys.map(parseKeys), run, when, stopPropagation };
+      const keys = validateKeys(id, defaultKeys, when);
+      const action = { id, title, keys, specs: keys.map(parseKeys), run, when, stopPropagation, repeat };
       actions.push(action);
       byId.set(id, action);
+      notifyBindings(id);
+    }
+
+    function getKeys(id) {
+      return [...(byId.get(id)?.keys || [])];
     }
 
     function list() {
@@ -154,7 +190,7 @@
         if (!isEnabled(action)) continue;
         event.preventDefault();
         if (action.stopPropagation) event.stopPropagation();
-        execute(action);
+        if (action.repeat || (!event.repeat && !event.isComposing)) execute(action);
         return true;
       }
       return false;
@@ -165,12 +201,13 @@
       if (!action) return;
       actions.splice(actions.indexOf(action), 1);
       byId.delete(id);
+      notifyBindings(id);
     }
-    return Object.freeze({ register, unregister, list, run, handleKeydown, conflicts });
+    return Object.freeze({ register, unregister, list, run, handleKeydown, conflicts, setKeys, getKeys, onBindingsChange });
   }
 
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { createActionRegistry, normalizeKeys, parseKeys, RESERVED_KEYS };
+    module.exports = { createActionRegistry, normalizeKeys, parseKeys, RESERVED_KEYS, PANEL_ACTION_IDS };
   }
   // primaryModifier / secondaryPlatformModifier pochodzą z platform-utils.js,
   // ładowanego jako pierwszy skrypt (index.html).

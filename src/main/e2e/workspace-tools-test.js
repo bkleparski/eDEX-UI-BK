@@ -9,7 +9,7 @@ const https = require('node:https');
 const os = require('node:os');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
-const { app, nativeImage, shell } = require('electron');
+const { app, nativeImage, session, shell } = require('electron');
 const { waitForRendererCondition } = require('./visual-test');
 const { BrowserCredentials } = require('../browser-credentials');
 
@@ -184,6 +184,7 @@ async function run(window, ownerFor, cwd) {
   const { server, requests, root } = await startFixture();
   let credentialFixture;
   let credentialSession;
+  let openBotProtocol;
   const hud = window.webContents;
   const js = code => hud.executeJavaScript(code);
   const el = id => `document.getElementById('workspace${id}')`;
@@ -475,11 +476,12 @@ async function run(window, ownerFor, cwd) {
     await wait(el('Transcript') + ".textContent.includes('Odpowiedź syntetyczna')", 'wynik i odrzucenie wywołania narzędzia');
     assert.match(await js(el('Transcript') + '.textContent'), /Zatwierdzono.*Odmówiono.*Odrzucono/s);
 
-    const browserKey = { keyCode: 'B', modifiers: [process.platform === 'darwin' ? 'meta' : 'control', 'shift'] };
-    const pressBrowserKey = contents => {
-      contents.sendInputEvent({ type: 'keyDown', ...browserKey });
-      contents.sendInputEvent({ type: 'keyUp', ...browserKey });
+    const modifiers = [process.platform === 'darwin' ? 'meta' : 'control', 'shift'];
+    const pressPanelKey = (contents, keyCode) => {
+      contents.sendInputEvent({ type: 'keyDown', keyCode, modifiers });
+      contents.sendInputEvent({ type: 'keyUp', keyCode, modifiers });
     };
+    const pressBrowserKey = contents => pressPanelKey(contents, 'B');
     hud.focus();
     pressBrowserKey(hud);
     await wait(el('Address') + ' === document.activeElement', 'fokus adresu');
@@ -761,9 +763,60 @@ async function run(window, ownerFor, cwd) {
     await click('PageFocus');
     assert(await waitForRendererCondition(page, 'document.hasFocus()'));
     pressBrowserKey(page);
-    await wait(el('Address') + ' === document.activeElement', 'skrót przeglądarki wraca do adresu');
-    assert.equal(browser().contents, page);
+    await wait(el('Browser') + '.hidden', 'skrót z natywnej strony ukrywa panel');
+    await waitBrowserVisibility(false);
+    assert.equal(browser().contents, page, 'ukrycie zachowuje natywną kartę');
     assert.equal(page.getURL(), root + '/one');
+    pressBrowserKey(hud);
+    await wait('!' + el('Browser') + '.hidden && ' + el('Address') + ' === document.activeElement',
+      'ponowne naciśnięcie pokazuje panel i ustawia fokus adresu');
+    await waitBrowserVisibility(true);
+    assert.equal(browser().contents, page);
+    await js(`(() => {
+      const address = ${el('Address')};
+      address.dispatchEvent(new KeyboardEvent('keydown', {
+        code: 'KeyB', shiftKey: true, ${process.platform === 'darwin' ? 'metaKey' : 'ctrlKey'}: true,
+        bubbles: true, repeat: true
+      }));
+    })()`);
+    assert.equal(await js(el('Browser') + '.hidden'), false, 'autorepeat w pasku adresu nie przełącza');
+    pressBrowserKey(hud);
+    await wait(el('Browser') + '.hidden', 'skrót działa także z paska adresu');
+    pressBrowserKey(hud);
+    await waitBrowserVisibility(true);
+
+    openBotProtocol = session.fromPartition('persist:desktop-next-openbot').protocol;
+    openBotProtocol.handle('https', () => new Response('<title>OpenBot fixture</title><textarea></textarea>',
+      { headers: { 'Content-Type': 'text/html' } }));
+    await click('PageFocus');
+    assert(await waitForRendererCondition(page, 'document.hasFocus()'));
+    pressPanelKey(page, 'O');
+    await wait('!' + el('OpenBot') + '.hidden && !' + el('Browser') + '.hidden', 'OpenBot otwiera się obok przeglądarki');
+    const botDeadline = Date.now() + 5_000;
+    while (!ownerFor(window).openBot?.getVisible() && Date.now() < botDeadline) await delay(50);
+    const botView = ownerFor(window).openBot;
+    assert(botView?.getVisible(), 'natywna treść OpenBot jest widoczna');
+    const bot = botView.webContents;
+    assert(await waitForRendererCondition(bot, "document.title === 'OpenBot fixture'"));
+    await js("document.querySelector('#workspaceTabs .workspace-tab[data-kind=openbot]').click()");
+    assert(await waitForRendererCondition(bot, 'document.hasFocus()'));
+    await bot.executeJavaScript("document.querySelector('textarea').value = 'zachowaj wersję roboczą'");
+    pressBrowserKey(bot);
+    await wait(el('Browser') + '.hidden && !' + el('OpenBot') + '.hidden', 'przeglądarka ukryta z treści OpenBot');
+    await waitBrowserVisibility(false);
+    pressBrowserKey(hud);
+    await waitBrowserVisibility(true);
+    await js("document.querySelector('#workspaceTabs .workspace-tab[data-kind=openbot]').click()");
+    assert(await waitForRendererCondition(bot, 'document.hasFocus()'));
+    pressPanelKey(bot, 'O');
+    await wait(el('OpenBot') + '.hidden && !' + el('Browser') + '.hidden', 'OpenBot ukryty z własnej treści');
+    pressPanelKey(hud, 'O');
+    await wait('!' + el('OpenBot') + '.hidden', 'ponowne otwarcie OpenBot');
+    assert.equal(ownerFor(window).openBot, botView);
+    assert.equal(await bot.executeJavaScript("document.querySelector('textarea').value"), 'zachowaj wersję roboczą');
+    pressPanelKey(hud, 'O');
+    await wait(el('OpenBot') + '.hidden', 'powrót do widoku z samą przeglądarką');
+    await waitBrowserVisibility(true);
 
     const expectedBounds = await js(`(() => {
       const r = ${el('Viewport')}.getBoundingClientRect();
@@ -1204,6 +1257,7 @@ async function run(window, ownerFor, cwd) {
     credentialFixture?.secondServer.closeAllConnections();
     credentialFixture?.secondServer.close();
     credentialSession?.setCertificateVerifyProc(null);
+    openBotProtocol?.unhandle('https');
     if (credentialFixture) fs.rmSync(credentialFixture.directory, { recursive: true, force: true });
   }
 }
