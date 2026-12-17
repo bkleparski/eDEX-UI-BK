@@ -30,7 +30,7 @@
   "license": "MIT",
   "main": "src/main.js",
   "engines": {
-    "node": "^22.13.0 || >=24"
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
   },
   "scripts": {
     "start": "electron .",
@@ -200,8 +200,8 @@
     "app-builder-lib": {
       "semver": "^7.8.6"
     },
-    "node-gyp@12": {
-      "tar": "^8.0.2"
+    "@electron/rebuild": {
+      "node-gyp": "13.2.0"
     }
   }
 }
