@@ -30,7 +30,7 @@
   "license": "MIT",
   "main": "src/main.js",
   "engines": {
-    "node": ">=22"
+    "node": "^22.13.0 || >=24"
   },
   "scripts": {
     "start": "electron .",
@@ -67,7 +67,7 @@
     "@xterm/xterm": "^6.0.0",
     "node-pty": "^1.1.0",
     "systeminformation": "^5.33.19",
-    "ws": "^8.21.3"
+    "ws": "^8.23.0"
   },
   "optionalDependencies": {
     "eb-macos-quit-hold": "file:native/quit-hold"
@@ -78,69 +78,33 @@
     "@codemirror/view": "^6.44.2",
     "@eslint/js": "^10.0.1",
     "electron": "^43.8.6",
-    "electron-builder": "^26.18.0",
+    "electron-builder": "27.0.0-alpha.17",
     "esbuild": "^0.28.2",
-    "eslint": "^10.14.0",
+    "eslint": "^10.17.0",
     "globals": "^17.11.0"
   },
   "build": {
     "appId": "pl.ebartnet.edex-ui-bk",
     "productName": "EBARTNET-UI",
     "extraMetadata": {
-      "bundleVersion": "0.5.0.12"
+      "bundleVersion": "0.5.0.13"
     },
-    "asar": true,
-    "asarUnpack": [
-      "node_modules/node-pty/**/*"
-    ],
-    "files": [
-      "src/**/*",
-      "package.json"
-    ],
-    "extraResources": [
-      {
-        "from": "resources/bin",
-        "to": "bin",
-        "filter": [
-          "ai",
-          "search",
-          "eb-herdr*",
-          "eb-team",
-          "eb-delegate",
-          "eb-browser",
-          "eb-open",
-          "open",
-          "eb-browser-mcp",
-          "ai.cmd",
-          "search.cmd"
-        ]
-      },
-      {
-        "from": "src/main/windows-tasks/eb-task",
-        "to": "bin/eb-task"
-      },
-      {
-        "from": "resources/shell-integration",
-        "to": "shell-integration",
-        "filter": [
-          "osc7-prompt.ps1",
-          "zsh/.zshenv"
-        ]
-      }
-    ],
+    "asar": {
+      "unpack": [
+        "node_modules/node-pty/**/*"
+      ]
+    },
     "directories": {
       "buildResources": "build",
       "output": "dist"
     },
     "mac": {
-      "bundleVersion": "0.5.0.12",
-      "entitlements": "build/entitlements.mac.plist",
+      "bundleVersion": "0.5.0.13",
       "extendInfo": {
         "NSMicrophoneUsageDescription": "EBARTNET-UI potrzebuje mikrofonu do funkcji głosowych programów uruchamianych w terminalu."
       },
       "category": "public.app-category.developer-tools",
       "icon": "build/icon.icns",
-      "identity": "-",
       "target": [
         {
           "target": "dmg",
@@ -154,7 +118,11 @@
             "arm64"
           ]
         }
-      ]
+      ],
+      "sign": {
+        "identity": "-",
+        "entitlements": "build/entitlements.mac.plist"
+      }
     },
     "linux": {
       "category": "TerminalEmulator",
@@ -187,6 +155,53 @@
       ]
     },
     "artifactName": "${productName}-${version}-${arch}.${ext}",
-    "npmRebuild": false
+    "nativeModules": {
+      "npmRebuild": false
+    },
+    "fileOptions": {
+      "files": [
+        "src/**/*",
+        "package.json"
+      ],
+      "extraResources": [
+        {
+          "from": "resources/bin",
+          "to": "bin",
+          "filter": [
+            "ai",
+            "search",
+            "eb-herdr*",
+            "eb-team",
+            "eb-delegate",
+            "eb-browser",
+            "eb-open",
+            "open",
+            "eb-browser-mcp",
+            "ai.cmd",
+            "search.cmd"
+          ]
+        },
+        {
+          "from": "src/main/windows-tasks/eb-task",
+          "to": "bin/eb-task"
+        },
+        {
+          "from": "resources/shell-integration",
+          "to": "shell-integration",
+          "filter": [
+            "osc7-prompt.ps1",
+            "zsh/.zshenv"
+          ]
+        }
+      ]
+    }
+  },
+  "overrides": {
+    "app-builder-lib": {
+      "semver": "^7.8.6"
+    },
+    "node-gyp@12": {
+      "tar": "^8.0.2"
+    }
   }
 }

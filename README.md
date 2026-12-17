@@ -37,7 +37,7 @@ The system panel displays live CPU, GPU, memory, disk, network and process data.
 
 ## Run from source
 
-On a Mac with Node.js 22 or newer and Xcode Command Line Tools installed:
+On a Mac with Node.js 22.13+ (22.x) or 24+ and Xcode Command Line Tools installed:
 
 ```sh
 git clone https://github.com/bkleparski/eDEX-UI-BK.git
