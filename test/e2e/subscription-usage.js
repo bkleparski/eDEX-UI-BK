@@ -12,6 +12,8 @@ const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'edex-subscriptions-'));
 const live = process.env.EDEX_USAGE_LIVE === '1';
 const usage = require('../../src/main/subscription-usage');
 
+// The main process derives its profile from appData before taking the instance lock.
+app.setPath('appData', directory);
 app.setPath('userData', directory);
 app.commandLine.appendSwitch('use-mock-keychain');
 
@@ -145,6 +147,17 @@ async function run() {
           return { fits, aligned, badgeHeights: badges.map(b => b.height), boxes: boxes.map(box => [box.left, box.right]), dialog: bounds.toJSON() };
         })()`);
         assert(layout.fits, `HUD i popower w granicach ${width}×${height}, ${style}/${mode} · ${JSON.stringify(layout)}`);
+        if (!live) {
+          const borders = await js(`[...document.querySelectorAll('.subscription-badge')].map(badge => {
+            const css = getComputedStyle(badge);
+            return [css.borderTopWidth, css.borderTopColor];
+          })`);
+          const blue = mode === 'light' ? 'rgb(36, 95, 174)' : 'rgb(97, 159, 255)';
+          const red = mode === 'light' ? 'rgb(180, 35, 24)' : 'rgb(255, 119, 119)';
+          const neutral = borders[0][1];
+          assert.equal(new Set([neutral, red, blue]).size, 3);
+          assert.deepEqual(borders, [neutral, red, blue, neutral, neutral].map(color => ['1px', color]));
+        }
       }
     }
 

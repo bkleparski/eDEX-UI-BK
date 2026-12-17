@@ -87,7 +87,7 @@
     "appId": "pl.ebartnet.edex-ui-bk",
     "productName": "EBARTNET-UI",
     "extraMetadata": {
-      "bundleVersion": "0.5.0.11"
+      "bundleVersion": "0.5.0.12"
     },
     "asar": true,
     "asarUnpack": [
@@ -133,7 +133,7 @@
       "output": "dist"
     },
     "mac": {
-      "bundleVersion": "0.5.0.11",
+      "bundleVersion": "0.5.0.12",
       "entitlements": "build/entitlements.mac.plist",
       "extendInfo": {
         "NSMicrophoneUsageDescription": "EBARTNET-UI potrzebuje mikrofonu do funkcji głosowych programów uruchamianych w terminalu."

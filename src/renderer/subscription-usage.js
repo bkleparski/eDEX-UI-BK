@@ -22,6 +22,15 @@
     return Number.isFinite(limit?.remaining) ? `${Math.round(limit.remaining)}%` : '—';
   }
 
+  function weeklyUsageTone(limit) {
+    if (limit?.disabled || !Number.isFinite(limit?.remaining)) return 'neutral';
+    const used = 100 - limit.remaining;
+    if (used >= 95) return 'red';
+    if (used > 85) return 'yellow';
+    if (used >= 50) return 'blue';
+    return 'neutral';
+  }
+
   const GROK_WINDOWS = [
     { key: 'weekly', short: 'T-', label: 'Pozostało w tygodniu', aria: 'Pozostały limit tygodniowy' },
     { key: 'monthly', short: 'M-', label: 'Pozostało w miesiącu', aria: 'Pozostały limit miesięczny' }
@@ -47,7 +56,8 @@
     const staleSuffix = snapshot?.stale && Number.isFinite(snapshot.readAt)
       ? ` · Ostatni odczyt: ${formatDate(snapshot.readAt)}`
       : '';
-    if (provider === 'grok') return formatGrokBadge(group, snapshot, staleSuffix);
+    const tone = weeklyUsageTone(group?.weekly);
+    if (provider === 'grok') return { ...formatGrokBadge(group, snapshot, staleSuffix), tone };
 
     const weeklyValue = formatPercent(group?.weekly);
     const fiveHourValue = formatPercent(group?.fiveHour);
@@ -63,6 +73,7 @@
     return {
       weekly,
       fiveHour,
+      tone,
       ariaLabel: `${name} · Pozostały limit tygodniowy: ${weeklyReading}${fiveHourSuffix}${staleSuffix}`,
       stale: Boolean(snapshot?.stale && (hasWeekly || hasFiveHour))
     };
@@ -129,6 +140,7 @@
     setBadgeLine(button, 'fiveHour', state.fiveHour);
     button.dataset.hasFiveHour = String(Boolean(state.fiveHour));
     button.dataset.stale = String(state.stale);
+    button.dataset.weeklyUsageTone = state.tone;
     button.setAttribute('aria-label', state.ariaLabel);
     button.title = state.ariaLabel;
   }

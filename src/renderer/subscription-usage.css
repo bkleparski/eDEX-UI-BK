@@ -23,6 +23,18 @@
   cursor: pointer;
 }
 
+.subscription-badge[data-weekly-usage-tone="blue"] {
+  border-color: light-dark(#245fae, #619fff);
+}
+
+.subscription-badge[data-weekly-usage-tone="yellow"] {
+  border-color: light-dark(#896200, #eac54f);
+}
+
+.subscription-badge[data-weekly-usage-tone="red"] {
+  border-color: light-dark(#b42318, #ff7777);
+}
+
 [data-theme-style="signal"] .subscription-badge {
   border-radius: 7px;
 }
